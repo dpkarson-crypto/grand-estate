@@ -1,4 +1,5 @@
-/** Shared data types and tuning tables. No Three.js or React imports belong here. */
+/** Shared data types and object rules. No Three.js or React imports belong here. */
+import { COST, STANDING, SURFACE_COST, TRADE } from './GameBalanceConfig'
 
 /** Tiles per side of the map. Vertices per side is GRID + 1. */
 export const GRID = 96
@@ -19,6 +20,7 @@ export const Surface = {
   Beach: 5,
   Path: 6,
   Pier: 7,
+  CartPath: 8,
 } as const
 export type Surface = (typeof Surface)[keyof typeof Surface]
 
@@ -41,29 +43,45 @@ const cleanLie = { wood: 1, iron: 1, wedge: 1, putter: 1 }
 const sandLie = { wood: 0.45, iron: 0.6, wedge: 0.85, putter: 0.35 }
 
 export const SURFACES: Record<Surface, SurfaceDef> = {
-  [Surface.Grass]: { name: 'Grass', color: '#6cb83f', cost: 10, rollDrag: 3.2, bounce: 0.28, grip: 0.52, liePower: { wood: 0.9, iron: 0.95, wedge: 1, putter: 0.7 } },
-  [Surface.Fairway]: { name: 'Fairway', color: '#7fd13b', cost: 40, rollDrag: 2.4, bounce: 0.33, grip: 0.6, liePower: cleanLie },
-  [Surface.Green]: { name: 'Putting Green', color: '#34b52c', cost: 120, rollDrag: 0.7, bounce: 0.22, grip: 0.55, liePower: cleanLie },
-  [Surface.Rough]: { name: 'Rough', color: '#3f8a35', cost: 15, rollDrag: 4.5, bounce: 0.18, grip: 0.4, liePower: { wood: 0.75, iron: 0.85, wedge: 0.95, putter: 0.45 } },
-  [Surface.Bunker]: { name: 'Sand Bunker', color: '#e3c07a', cost: 80, rollDrag: 11, bounce: 0.02, grip: 0.15, liePower: sandLie },
-  [Surface.Beach]: { name: 'Beach Sand', color: '#f3e0a6', cost: 10, rollDrag: 8, bounce: 0.05, grip: 0.25, liePower: sandLie },
-  [Surface.Path]: { name: 'Path', color: '#cfc4b2', cost: 25, rollDrag: 0.9, bounce: 0.6, grip: 0.9, liePower: cleanLie },
-  [Surface.Pier]: { name: 'Marina Pier', color: '#a9743f', cost: 150, rollDrag: 1.2, bounce: 0.5, grip: 0.85, liePower: cleanLie },
+  [Surface.Grass]: { name: 'Grass', color: '#6cb83f', cost: SURFACE_COST.Grass, rollDrag: 3.2, bounce: 0.28, grip: 0.52, liePower: { wood: 0.9, iron: 0.95, wedge: 1, putter: 0.7 } },
+  [Surface.Fairway]: { name: 'Fairway', color: '#7fd13b', cost: SURFACE_COST.Fairway, rollDrag: 2.4, bounce: 0.33, grip: 0.6, liePower: cleanLie },
+  [Surface.Green]: { name: 'Putting Green', color: '#34b52c', cost: SURFACE_COST.Green, rollDrag: 0.7, bounce: 0.22, grip: 0.55, liePower: cleanLie },
+  [Surface.Rough]: { name: 'Rough', color: '#3f8a35', cost: SURFACE_COST.Rough, rollDrag: 4.5, bounce: 0.18, grip: 0.4, liePower: { wood: 0.75, iron: 0.85, wedge: 0.95, putter: 0.45 } },
+  [Surface.Bunker]: { name: 'Sand Bunker', color: '#e3c07a', cost: SURFACE_COST.Bunker, rollDrag: 11, bounce: 0.02, grip: 0.15, liePower: sandLie },
+  [Surface.Beach]: { name: 'Beach Sand', color: '#f3e0a6', cost: SURFACE_COST.Beach, rollDrag: 8, bounce: 0.05, grip: 0.25, liePower: sandLie },
+  [Surface.Path]: { name: 'Stone Walkway', color: '#cfc4b2', cost: SURFACE_COST.Path, rollDrag: 0.9, bounce: 0.6, grip: 0.9, liePower: cleanLie },
+  [Surface.Pier]: { name: 'Marina Pier', color: '#a9743f', cost: SURFACE_COST.Pier, rollDrag: 1.2, bounce: 0.5, grip: 0.85, liePower: cleanLie },
+  [Surface.CartPath]: { name: 'Golf Cart Path', color: '#8b8f94', cost: SURFACE_COST.CartPath, rollDrag: 0.8, bounce: 0.65, grip: 0.92, liePower: cleanLie },
 }
 
-export type Category = 'golf' | 'food' | 'shop' | 'leisure' | 'rooms' | 'marina'
-export const CATEGORY_NAMES: Record<Category, string> = { golf: 'Golf', food: 'Food and drink', shop: 'Shopping', leisure: 'Leisure', rooms: 'Rooms', marina: 'Marina' }
+export type Category = 'golf' | 'food' | 'shop' | 'leisure' | 'rooms' | 'marina' | 'racket' | 'beach' | 'hunting'
+export const CATEGORY_NAMES: Record<Category, string> = {
+  golf: 'Golf', food: 'Food and drink', shop: 'Shopping', leisure: 'Leisure', rooms: 'Rooms', marina: 'Marina', racket: 'Racket club', beach: 'Beach', hunting: 'Hunting',
+}
+
+/** Kinds of guest. Each wants different things and arrives a different way. */
+export type Archetype = 'member' | 'yachter' | 'vacationer' | 'outdoorsman' | 'spectator' | 'athlete'
+export const ARCHETYPE_NAMES: Record<Archetype, string> = { member: 'Country Club Member', yachter: 'Yachting VIP', vacationer: 'Weekend Vacationer', outdoorsman: 'Outdoorsman', spectator: 'Tournament Spectator', athlete: 'Visiting Athlete' }
+
+/** Jobs the player can hire for. */
+export type Role = 'groundskeeper' | 'housekeeper' | 'dockhand' | 'pro' | 'guide'
+export const ROLES: Role[] = ['groundskeeper', 'housekeeper', 'dockhand', 'pro', 'guide']
+
+/** What a visit restores. 100 is fully satisfied, so a hunger of 100 means well fed. */
+export type Need = 'energy' | 'hunger' | 'fun'
 
 export type ObjectType =
   | 'tee' | 'pin' | 'pine' | 'palm' | 'flowers' | 'fountain'
-  | 'clubhouse' | 'proshop' | 'restaurant' | 'beachbar' | 'hotel' | 'cottage' | 'pool' | 'tennis' | 'spa'
+  | 'clubhouse' | 'proshop' | 'restaurant' | 'beachbar' | 'hotel' | 'cottage' | 'villa' | 'pool' | 'spa' | 'gate' | 'shed'
   | 'yachtclub' | 'slipsmall' | 'slipmedium' | 'slipsuper' | 'fueldock' | 'buoy'
+  | 'tennis' | 'tennisgrass' | 'tennisclay' | 'padel' | 'racketclub' | 'cabana' | 'volleyball' | 'watershack' | 'slalom' | 'ramp'
+  | 'lodge' | 'treestand' | 'duckblind' | 'clays' | 'feeder'
 
 /** Quarter turns clockwise, seen from above. */
 export type Turn = 0 | 1 | 2 | 3
 
 export interface MarinaDef {
-  kind: 'slip' | 'fuel' | 'buoy'
+  kind: 'slip' | 'fuel' | 'buoy' | 'course'
   /** Water needed over every tile. */
   minDepth: number
   /** Must touch a pier. */
@@ -85,7 +103,16 @@ export interface BuildingDef {
   draw: number
   /** Guests stay visible, as at a pool or a court. */
   openAir?: boolean
+  /** Overnight rooms, paid by the night. */
+  lodging?: boolean
+  /** Points of each need a visit restores. */
+  gives: Partial<Record<Need, number>>
+  /** How much each kind of guest likes it. 1 is neutral, and a missing kind uses `base`. */
+  likes: Partial<Record<Archetype, number>> & { base: number }
 }
+
+/** Where an object may stand, beyond being on dry land. */
+export type GroundRule = 'flat' | 'sand' | 'shore' | 'waterfront' | 'woods'
 
 export interface ObjectDef {
   name: string
@@ -100,36 +127,66 @@ export interface ObjectDef {
   height: number
   /** How much it pleases guests who walk past. */
   scenery: number
+  /** Club Prestige points while it stands. */
+  standing?: number
+  ground?: GroundRule
+  /** Who keeps it in condition. Nothing listed means it never wears. */
+  care?: Role
+  /** Guests can walk through it. */
+  walkable?: boolean
   building?: BuildingDef
   marina?: MarinaDef
 }
 
 const small = { size: [1, 1] as [number, number], levels: false, protected: false, height: 0, scenery: 0 }
 const large = { levels: true, protected: true, scenery: 0 }
+const court = { category: 'racket' as const, openAir: true, gives: { fun: 60, energy: -14 }, likes: { base: 0.15, member: 1.5, vacationer: 0.9 } }
+const hunt = { category: 'hunting' as const, openAir: true, gives: { fun: 75, energy: -8 }, likes: { base: 0, outdoorsman: 2.2 } }
 
 export const OBJECT_DEFS: Record<ObjectType, ObjectDef> = {
-  tee: { ...small, name: 'Tee Box', cost: 500, levels: true, protected: true },
-  pin: { ...small, name: 'Pin & Flag', cost: 500, protected: true },
-  pine: { ...small, name: 'Pine Tree', cost: 60, height: 1.7, scenery: 1 },
-  palm: { ...small, name: 'Palm Tree', cost: 80, height: 1.7, scenery: 1 },
-  flowers: { ...small, name: 'Flower Bed', cost: 150, scenery: 3 },
-  fountain: { ...large, name: 'Fountain', size: [2, 2], cost: 4000, height: 0.8, scenery: 8 },
-  clubhouse: { ...large, name: 'Clubhouse', size: [5, 3], cost: 50_000, height: 1.7, building: { category: 'food', price: 18, upkeep: 350, capacity: 14, stay: 8, draw: 4 } },
-  proshop: { ...large, name: 'Pro Shop', size: [2, 2], cost: 16_000, height: 1.1, building: { category: 'shop', price: 55, upkeep: 120, capacity: 6, stay: 6, draw: 1 } },
-  restaurant: { ...large, name: 'Restaurant', size: [3, 3], cost: 32_000, height: 1.2, building: { category: 'food', price: 48, upkeep: 320, capacity: 16, stay: 12, draw: 3 } },
-  beachbar: { ...large, name: 'Beach Bar', size: [2, 2], cost: 11_000, height: 1.3, building: { category: 'food', price: 22, upkeep: 90, capacity: 8, stay: 7, draw: 2, openAir: true } },
-  hotel: { ...large, name: 'Hotel', size: [5, 4], cost: 95_000, height: 2.6, building: { category: 'rooms', price: 190, upkeep: 900, capacity: 24, stay: 14, draw: 8 } },
-  cottage: { ...large, name: 'Cottage', size: [2, 2], cost: 20_000, height: 1.1, building: { category: 'rooms', price: 260, upkeep: 130, capacity: 3, stay: 14, draw: 1 } },
-  pool: { ...large, name: 'Pool', size: [4, 3], cost: 26_000, height: 0, building: { category: 'leisure', price: 25, upkeep: 180, capacity: 18, stay: 14, draw: 5, openAir: true } },
-  tennis: { ...large, name: 'Tennis Court', size: [4, 3], cost: 15_000, height: 0, building: { category: 'leisure', price: 40, upkeep: 80, capacity: 4, stay: 14, draw: 3, openAir: true } },
-  spa: { ...large, name: 'Spa', size: [3, 3], cost: 42_000, height: 1.6, building: { category: 'leisure', price: 110, upkeep: 380, capacity: 8, stay: 14, draw: 4 } },
-  yachtclub: { ...large, name: 'Yacht Club', size: [4, 3], cost: 60_000, height: 1.8, building: { category: 'food', price: 65, upkeep: 420, capacity: 14, stay: 10, draw: 4 } },
-  slipsmall: { ...small, name: 'Small Slip', size: [1, 2], cost: 3_000, protected: true, marina: { kind: 'slip', minDepth: 0.4, onPier: true } },
-  slipmedium: { ...small, name: 'Medium Slip', size: [2, 3], cost: 9_000, protected: true, marina: { kind: 'slip', minDepth: 0.8, onPier: true } },
-  slipsuper: { ...small, name: 'Superyacht Slip', size: [3, 6], cost: 40_000, protected: true, marina: { kind: 'slip', minDepth: 1.8, onPier: true } },
-  fueldock: { ...small, name: 'Fuel Dock', size: [2, 2], cost: 14_000, protected: true, marina: { kind: 'fuel', minDepth: 0.4, onPier: true } },
-  buoy: { ...small, name: 'Regatta Buoy', cost: 200, protected: true, marina: { kind: 'buoy', minDepth: 0.4, onPier: false } },
+  tee: { ...small, name: 'Tee Box', cost: COST.tee, levels: true, protected: true },
+  pin: { ...small, name: 'Pin & Flag', cost: COST.pin, protected: true },
+  pine: { ...small, name: 'Pine Tree', cost: COST.pine, height: 1.7, scenery: 1 },
+  palm: { ...small, name: 'Palm Tree', cost: COST.palm, height: 1.7, scenery: 1 },
+  flowers: { ...small, name: 'Flower Bed', cost: COST.flowers, scenery: 3 },
+  fountain: { ...large, name: 'Fountain', size: [2, 2], cost: COST.fountain, height: 0.8, scenery: 8 },
+  gate: { ...large, name: 'Resort Entrance Gate', size: [3, 1], cost: COST.gate, height: 0, scenery: 3, standing: STANDING.gate, walkable: true },
+  shed: { ...large, name: 'Staff Maintenance Shed', size: [2, 2], cost: COST.shed, height: 1.1 },
+  clubhouse: { ...large, name: 'Grand Clubhouse', size: [5, 3], cost: COST.clubhouse, height: 1.7, standing: STANDING.clubhouse, care: 'housekeeper', building: { category: 'food', gives: { hunger: 35, fun: 12, energy: 12 }, likes: { base: 0.6, member: 1.3 }, ...TRADE.clubhouse } },
+  proshop: { ...large, name: 'Pro Shop & Spa', size: [2, 2], cost: COST.proshop, height: 1.1, standing: STANDING.proshop, care: 'housekeeper', building: { category: 'shop', gives: { fun: 24, energy: 10 }, likes: { base: 0.7, vacationer: 1.3 }, ...TRADE.proshop } },
+  restaurant: { ...large, name: 'Clubhouse Bar & Grill', size: [3, 3], cost: COST.restaurant, height: 1.2, standing: STANDING.restaurant, care: 'housekeeper', building: { category: 'food', gives: { hunger: 75, fun: 25 }, likes: { base: 1, member: 1.2, yachter: 1.6 }, ...TRADE.restaurant } },
+  beachbar: { ...large, name: 'Beach Bar', size: [2, 2], cost: COST.beachbar, height: 1.3, standing: STANDING.beachbar, care: 'housekeeper', building: { category: 'food', openAir: true, gives: { hunger: 45, fun: 18 }, likes: { base: 0.8, vacationer: 1.4 }, ...TRADE.beachbar } },
+  hotel: { ...large, name: 'Boutique Hotel Wing', size: [5, 4], cost: COST.hotel, height: 2.6, standing: STANDING.hotel, care: 'housekeeper', building: { category: 'rooms', lodging: true, gives: { energy: 100 }, likes: { base: 1, yachter: 0.2, outdoorsman: 0.4 }, ...TRADE.hotel } },
+  cottage: { ...large, name: 'Cottage', size: [2, 2], cost: COST.cottage, height: 1.1, standing: STANDING.cottage, care: 'housekeeper', building: { category: 'rooms', lodging: true, gives: { energy: 100 }, likes: { base: 1.1, yachter: 0.5 }, ...TRADE.cottage } },
+  villa: { ...large, name: 'Luxury Waterfront Villa', size: [3, 3], cost: COST.villa, height: 1.8, standing: STANDING.villa, ground: 'waterfront', care: 'housekeeper', building: { category: 'rooms', lodging: true, gives: { energy: 100, fun: 20 }, likes: { base: 0.4, yachter: 2.4 }, ...TRADE.villa } },
+  pool: { ...large, name: 'Pool', size: [4, 3], cost: COST.pool, height: 0, standing: STANDING.pool, care: 'housekeeper', building: { category: 'leisure', openAir: true, gives: { fun: 45, energy: 20 }, likes: { base: 0.8, vacationer: 1.6 }, ...TRADE.pool } },
+  spa: { ...large, name: 'Day Spa', size: [3, 3], cost: COST.spa, height: 1.6, standing: STANDING.spa, care: 'housekeeper', building: { category: 'leisure', gives: { energy: 45, fun: 35 }, likes: { base: 0.8, yachter: 1.5, vacationer: 1.1 }, ...TRADE.spa } },
+  yachtclub: { ...large, name: 'Yacht Club', size: [4, 3], cost: COST.yachtclub, height: 1.8, standing: STANDING.yachtclub, care: 'housekeeper', building: { category: 'food', gives: { hunger: 60, fun: 30 }, likes: { base: 0.8, yachter: 1.8 }, ...TRADE.yachtclub } },
+  tennis: { ...large, name: 'Tennis Court, Hardcourt', size: [4, 3], cost: COST.tennis, height: 0, standing: STANDING.tennis, ground: 'flat', care: 'groundskeeper', building: { ...court, ...TRADE.tennis } },
+  tennisgrass: { ...large, name: 'Tennis Court, Championship Grass', size: [4, 3], cost: COST.tennisgrass, height: 0, standing: STANDING.tennisgrass, ground: 'flat', care: 'groundskeeper', building: { ...court, ...TRADE.tennisgrass } },
+  tennisclay: { ...large, name: 'Tennis Court, European Red Clay', size: [4, 3], cost: COST.tennisclay, height: 0, standing: STANDING.tennisclay, ground: 'flat', care: 'groundskeeper', building: { ...court, ...TRADE.tennisclay } },
+  padel: { ...large, name: 'Padel Court', size: [3, 2], cost: COST.padel, height: 0, standing: STANDING.padel, ground: 'flat', care: 'groundskeeper', building: { ...court, ...TRADE.padel } },
+  racketclub: { ...large, name: 'Racket Club Pavilion', size: [3, 2], cost: COST.racketclub, height: 1.2, standing: STANDING.racketclub, ground: 'flat', care: 'housekeeper', building: { category: 'racket', gives: { hunger: 25, energy: 15, fun: 8 }, likes: { base: 0.6, member: 1.1 }, ...TRADE.racketclub } },
+  cabana: { ...small, name: 'Beach Cabana & Loungers', size: [2, 1], cost: COST.cabana, protected: true, height: 0, standing: STANDING.cabana, ground: 'sand', care: 'housekeeper', building: { category: 'beach', openAir: true, gives: { energy: 40, fun: 28 }, likes: { base: 0.8, vacationer: 1.7 }, ...TRADE.cabana } },
+  volleyball: { ...large, name: 'Beach Volleyball Court', size: [3, 2], cost: COST.volleyball, height: 0, standing: STANDING.volleyball, ground: 'sand', care: 'groundskeeper', building: { category: 'beach', openAir: true, gives: { fun: 50, energy: -8 }, likes: { base: 0.7, vacationer: 1.5, yachter: 0.3 }, ...TRADE.volleyball } },
+  watershack: { ...large, name: 'Water Sports Shack', size: [2, 2], cost: COST.watershack, height: 1.2, standing: STANDING.watershack, ground: 'shore', care: 'housekeeper', building: { category: 'beach', openAir: true, gives: { fun: 70, energy: -12 }, likes: { base: 0.7, vacationer: 1.7, yachter: 1.2 }, ...TRADE.watershack } },
+  slalom: { ...small, name: 'Slalom Gate Buoys', size: [3, 1], cost: COST.slalom, protected: true, marina: { kind: 'course', minDepth: 0.15, onPier: false } },
+  ramp: { ...small, name: 'Water Jump Ramp', size: [1, 2], cost: COST.ramp, protected: true, marina: { kind: 'course', minDepth: 0.15, onPier: false } },
+  lodge: { ...large, name: 'Timber Hunting Lodge', size: [4, 3], cost: COST.lodge, height: 1.8, standing: STANDING.lodge, care: 'housekeeper', building: { category: 'hunting', lodging: true, gives: { energy: 100, hunger: 40 }, likes: { base: 0.2, outdoorsman: 2.4 }, ...TRADE.lodge } },
+  treestand: { ...small, name: 'Elevated Tree Stand', cost: COST.treestand, protected: true, height: 0, standing: STANDING.treestand, ground: 'woods', care: 'guide', building: { ...hunt, ...TRADE.treestand } },
+  duckblind: { ...small, name: 'Marsh Duck Blind', size: [2, 1], cost: COST.duckblind, protected: true, height: 0, standing: STANDING.duckblind, ground: 'shore', care: 'guide', building: { ...hunt, ...TRADE.duckblind } },
+  clays: { ...large, name: 'Sporting Clays Station', size: [2, 2], cost: COST.clays, height: 0, standing: STANDING.clays, care: 'guide', building: { category: 'hunting', openAir: true, gives: { fun: 45 }, likes: { base: 0.15, member: 0.6, outdoorsman: 1.6 }, ...TRADE.clays } },
+  feeder: { ...small, name: 'Wildlife Grain Feeder', cost: COST.feeder, protected: true, height: 0, care: 'guide' },
+  slipsmall: { ...small, care: 'dockhand', name: 'Small Slip', size: [1, 2], cost: COST.slipsmall, protected: true, marina: { kind: 'slip', minDepth: 0.4, onPier: true } },
+  slipmedium: { ...small, care: 'dockhand', name: 'Medium Slip', size: [2, 3], cost: COST.slipmedium, protected: true, marina: { kind: 'slip', minDepth: 0.8, onPier: true } },
+  slipsuper: { ...small, care: 'dockhand', name: 'Superyacht Slip', size: [3, 6], cost: COST.slipsuper, protected: true, marina: { kind: 'slip', minDepth: 1.8, onPier: true } },
+  fueldock: { ...small, care: 'dockhand', name: 'Fuel Dock', size: [2, 2], cost: COST.fueldock, protected: true, marina: { kind: 'fuel', minDepth: 0.4, onPier: true } },
+  buoy: { ...small, name: 'Regatta Buoy', cost: COST.buoy, protected: true, marina: { kind: 'buoy', minDepth: 0.4, onPier: false } },
 }
+
+export type CourtType = 'tennis' | 'tennisgrass' | 'tennisclay' | 'padel'
+export const isCourt = (type: ObjectType): type is CourtType => type === 'tennis' || type === 'tennisgrass' || type === 'tennisclay' || type === 'padel'
+export const isLodging = (type: ObjectType) => OBJECT_DEFS[type].building?.lodging === true
 
 export type SlipType = 'slipsmall' | 'slipmedium' | 'slipsuper'
 export const isSlip = (type: ObjectType): type is SlipType => OBJECT_DEFS[type].marina?.kind === 'slip'

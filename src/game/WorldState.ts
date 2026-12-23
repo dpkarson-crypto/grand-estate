@@ -1,10 +1,12 @@
 import { sizeOf } from './CourseManager'
 import type { CourseManager } from './CourseManager'
-import { CATEGORIES, MAX_LOAN, MAX_PRICE, MIN_PRICE } from './Economy'
-import type { DayRecord, Economy, EconomyState } from './Economy'
+import { CATEGORIES, SHELF_SIZE, TIERS, emptyDay, newEconomy } from './EconomyManager'
+import type { DayRecord, EconomyManager, EconomyState } from './EconomyManager'
+import { parseEvents } from './EventManager'
+import { MAX_LOAN, MAX_PER_ROLE, MAX_PRICE, MIN_PRICE, PERFECT, WORN_OUT } from './GameBalanceConfig'
 import type { MarinaManager } from './MarinaManager'
 import { MAX_HEIGHT, MIN_HEIGHT, TerrainManager } from './TerrainManager'
-import { GRID, OBJECT_DEFS, SURFACES, Surface, VERTS, isSlip } from './types'
+import { GRID, OBJECT_DEFS, ROLES, SURFACES, Surface, VERTS, isSlip } from './types'
 import type { Category, Hole, ObjectType, PlacedObject, Turn } from './types'
 
 /** Everything the player has built. New systems add their data here to gain undo and saving. */
@@ -23,7 +25,7 @@ export interface World {
   terrain: TerrainManager
   course: CourseManager
   marina: MarinaManager
-  economy: Economy
+  economy: EconomyManager
 }
 
 export function captureWorld({ terrain, course, marina, economy }: World): WorldState {
@@ -105,7 +107,9 @@ export class History {
 // ---- Save format ----
 
 const FORMAT = 'grand-estate'
-const VERSION = 2
+const VERSION = 3
+/** Version 2 lacks staff, trophies and events, which start fresh. */
+const READABLE = [1, 2, VERSION]
 /** Version 1 maps were 64 tiles wide. They are pasted into the middle of the larger map. */
 const OLD_GRID = 64
 const OLD_OFFSET = (GRID - OLD_GRID) / 2
@@ -145,7 +149,7 @@ export function parseWorld(text: string): ParsedWorld {
   }
   if (!isRecord(data) || data.format !== FORMAT) throw new Error('That file is not a Grand Estate save')
   const old = data.version === 1
-  if (!old && data.version !== VERSION) throw new Error('That save is from a different version of the game')
+  if (!READABLE.includes(data.version as number)) throw new Error('That save is from a different version of the game')
 
   const heights = listOf(data.heights, (h) => isInt(h, MIN_HEIGHT * 1000, MAX_HEIGHT * 1000))
   const surfaces = listOf(data.surfaces, (s) => isInt(s, 0, Object.keys(SURFACES).length - 1))
@@ -216,15 +220,26 @@ function parseEconomy(v: unknown): EconomyState {
     return n
   }
   const within = (n: unknown, min: number, max: number) => Math.min(max, Math.max(min, money(n)))
-  const perCategory = (r: unknown, read: (n: unknown) => number) => {
+  /** Categories added since the save was made fall back to a default. */
+  const perCategory = (r: unknown, missing: number, read: (n: unknown) => number) => {
     if (!isRecord(r)) throw damaged()
-    return Object.fromEntries(CATEGORIES.map((c) => [c, read(r[c])])) as Record<Category, number>
+    return Object.fromEntries(CATEGORIES.map((c) => [c, r[c] === undefined ? missing : read(r[c])])) as Record<Category, number>
   }
   const day = (d: unknown): DayRecord => {
     if (!isRecord(d)) throw damaged()
-    return { income: perCategory(d.income, money), upkeep: money(d.upkeep), interest: money(d.interest), build: money(d.build), rewards: money(d.rewards) }
+    return { ...emptyDay(), income: perCategory(d.income, 0, money), upkeep: money(d.upkeep), wages: money(d.wages ?? 0), interest: money(d.interest), build: money(d.build), rewards: money(d.rewards) }
+  }
+  const table = <T>(r: unknown, read: (value: unknown) => T): Record<string, T> => {
+    if (r === undefined) return {}
+    if (!isRecord(r)) throw damaged()
+    return Object.fromEntries(Object.entries(r).slice(0, 20_000).map(([k, value]) => [k, read(value)]))
   }
   const { regatta } = v
+  const fresh = newEconomy()
+  const staff = isRecord(v.staff) ? v.staff : fresh.staff
+  const trophies = table(v.trophies, money)
+  const shown = new Set<string>()
+  const shelf = Array.isArray(v.shelf) ? v.shelf : []
   return {
     courseId: money(v.courseId),
     cash: money(v.cash),
@@ -236,10 +251,25 @@ function parseEconomy(v: unknown): EconomyState {
     prestige: within(v.prestige, 0, 1e6),
     boatVisits: within(v.boatVisits, 0, 1e12),
     regatta: isRecord(regatta) ? { course: String(regatta.course), best: within(regatta.best, 0, 1e6), prizeDay: money(regatta.prizeDay) } : null,
-    prices: perCategory(v.prices, (n) => within(n, MIN_PRICE, MAX_PRICE)),
+    prices: perCategory(v.prices, 1, (n) => within(n, MIN_PRICE, MAX_PRICE)),
     today: day(v.today),
     past: listOf(v.past, isRecord).slice(-30).map(day),
     goalsDone: listOf(v.goalsDone, (g): g is string => typeof g === 'string'),
+    staff: Object.fromEntries(ROLES.map((r) => [r, Math.round(within(staff[r] ?? 0, 0, MAX_PER_ROLE))])) as EconomyState['staff'],
+    condition: table(v.condition, (n) => within(n, WORN_OUT, PERFECT)),
+    tiers: table(v.tiers, (t) => TIERS.find((known) => known === t) ?? 'fair'),
+    trophies,
+    // Only trophies that were won can be on show, and only once each.
+    shelf: Array.from({ length: SHELF_SIZE }, (_, i) => {
+      const id: unknown = shelf[i]
+      if (typeof id !== 'string' || !Object.hasOwn(trophies, id) || shown.has(id)) return null
+      shown.add(id)
+      return id
+    }),
+    records: table(v.records, money),
+    prizeDays: table(v.prizeDays, money),
+    engraved: table(v.engraved, (name) => String(name).slice(0, 60)),
+    events: parseEvents(v.events),
   }
 }
 

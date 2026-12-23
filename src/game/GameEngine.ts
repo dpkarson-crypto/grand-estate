@@ -1,17 +1,19 @@
 import { CourseManager, tilesIn } from './CourseManager'
-import { Economy, GOALS, demolitionRefund, newEconomy, profitOf, surfaceCost, upkeepPerDay } from './Economy'
-import type { DayRecord, EconomyState, GoalFacts } from './Economy'
-import { GuestSimulator } from './GuestSimulator'
-import { greenFee } from './HoleRating'
-import { BOATS, MarinaManager, SLIP_TERMS, connectedPiers, fitTurn, tDockTiles } from './MarinaManager'
+import { EconomyManager, GOALS, demolitionRefund, newEconomy, profitOf, surfaceCost, upkeepPerDay } from './EconomyManager'
+import type { DayRecord, EconomyState, GoalFacts, Tier } from './EconomyManager'
+import { AgentManager } from './AgentManager'
+import { StaffManager } from './StaffManager'
+import { EventManager } from './EventManager'
+import { DREDGE_COST, EARTH_COST, MEDAL_SHARE, PAVILION_FEE, PRIZE_PER_STAR, REGATTA_MAX_TILES, REGATTA_PER_TILE, REGATTA_PRESTIGE, SLIP_TERMS, greenFee } from './GameBalanceConfig'
+import { BOATS, MarinaManager, connectedPiers, fitTurn, tDockTiles } from './MarinaManager'
 import type { SlipStatus } from './MarinaManager'
 import { SailingSimulator, Wind, bestBoom, pointOfSail, raceLength } from './SailingSimulator'
 import type { Medal, Sea } from './SailingSimulator'
 import { GolfRound } from './GolfRound'
 import type { RoundPhase } from './GolfRound'
 import { TerrainManager } from './TerrainManager'
-import { CLUB_ORDER, OBJECT_DEFS, Surface, isSlip } from './types'
-import type { BrushSize, Category, ClubId, Hole, PlacedObject, Result, Tile, TileRect, Tool, Turn } from './types'
+import { CLUB_ORDER, OBJECT_DEFS, ROLES, Surface, isCourt, isLodging, isSlip } from './types'
+import type { BrushSize, Category, ClubId, Hole, PlacedObject, Result, Role, Tile, TileRect, Tool, Turn } from './types'
 import { WorldRenderer } from './WorldRenderer'
 import { History, captureWorld, parseWorld, restoreWorld, serializeWorld } from './WorldState'
 import type { World, WorldState } from './WorldState'
@@ -32,6 +34,7 @@ export interface PlayView {
 export interface HoleView extends Hole {
   quality: number
   tip: string
+  condition: number
   fee: number
 }
 
@@ -41,6 +44,12 @@ export interface EstateView {
   day: number
   /** Share of the current day that has passed. */
   dayPart: number
+  /** Time of day in hours. */
+  hour: number
+  /** Club Prestige, 1 to 5. */
+  stars: number
+  staff: { role: Role; count: number; block: string | null }[]
+  wages: number
   rating: number
   reviews: number
   prestige: number
@@ -65,7 +74,14 @@ export interface SelectedView {
   name: string
   facts: [string, string][]
   refund: number
-  slip: { status: SlipStatus; boat: string; cost: number } | null
+  /** Null for things that never wear out. */
+  condition: number | null
+  /** Null for things that charge nothing. */
+  tier: Tier | null
+  /** Takings less running costs for the last full day. */
+  profit: number | null
+  hole: { id: number; number: number } | null
+  slip: { status: SlipStatus; boat: string; cost: number; note: string | null } | null
 }
 
 export interface SailView {
@@ -83,7 +99,7 @@ export interface SailView {
   race: { gate: number; gates: number; time: number | null; finished: boolean; medal: Medal; prize: number; best: number | null; par: { gold: number; silver: number; bronze: number } } | null
 }
 
-export type Speed = 0 | 1 | 2 | 4
+export type Speed = 0 | 1 | 2 | 3
 
 /** Immutable picture of the game for React. */
 export interface GameView {
@@ -111,21 +127,11 @@ const AUTOSAVE_DELAY_MS = 600
 /** A second finger this soon after the first means a pinch, not an edit. */
 const PINCH_GRACE_MS = 300
 const BRUSHES: BrushSize[] = [1, 3, 5]
-/** Price of moving one tile of earth by one unit of height. */
-const EARTH_COST = 10
-const DREDGE_COST = 20
 const TDOCK_SIZE = 8
 const MAX_STEP_SECONDS = 0.1
 const VIEW_MS = 250
 const SAIL_VIEW_MS = 100
 const AUTOSAVE_EVERY_MS = 10_000
-/** Prize money per tile of regatta course, up to a limit, once a day. */
-const PRIZES: Record<Exclude<Medal, null>, { cash: number; prestige: number }> = {
-  gold: { cash: 60, prestige: 5 },
-  silver: { cash: 35, prestige: 3 },
-  bronze: { cash: 18, prestige: 1.5 },
-}
-const MAX_PRIZE_LENGTH = 120
 const LOANER = -1
 
 interface Point {
@@ -141,9 +147,11 @@ export class GameEngine {
   private touchStartedAt = 0
   readonly terrain: TerrainManager
   readonly course: CourseManager
-  readonly economy = new Economy()
+  readonly economy = new EconomyManager()
   readonly marina: MarinaManager
-  readonly guests: GuestSimulator
+  readonly agents: AgentManager
+  readonly staff: StaffManager
+  readonly events: EventManager
   readonly wind = new Wind()
   /** The boat being sailed, if any. */
   sail: { boat: SailingSimulator; slipId: number; message: string; messageUntil: number; prize: number } | null = null
@@ -182,11 +190,20 @@ export class GameEngine {
     this.terrain = new TerrainManager()
     this.course = new CourseManager(this.terrain)
     this.marina = new MarinaManager(this.terrain, this.course, this.economy)
-    this.guests = new GuestSimulator(this.terrain, this.course, this.economy)
+    this.agents = new AgentManager(this.terrain, this.course, this.economy)
+    this.staff = new StaffManager(this.course, this.economy, this.agents, this.marina)
+    this.events = new EventManager(this.course, this.economy, this.agents, this.staff)
+    this.marina.onBerth = (slip, party) => this.agents.disembark(slip, party)
     const resumed = this.resume()
     if (!resumed.ok) this.plantTrees(42)
     this.renderer = new WorldRenderer(container, this.terrain, this.course, this.marina)
-    this.guests.onSale = this.marina.onSale = ({ x, z, amount }) => this.renderer.floatMoney(x, z, amount)
+    this.agents.onSale = ({ x, z, amount }) => this.renderer.floatMoney(x, z, amount)
+    this.marina.onSale = ({ x, z, amount }, slipId) => {
+      const stats = this.agents.statsOf(slipId)
+      stats.visits++
+      stats.income += amount
+      this.renderer.floatMoney(x, z, amount)
+    }
     this.publish()
     if (!resumed.ok && resumed.reason) this.say(resumed.reason)
     this.listen()
@@ -236,6 +253,23 @@ export class GameEngine {
 
   setPrice(category: Category, level: number): void {
     this.economy.setPrice(category, level)
+    this.publish()
+  }
+
+  /** Set the price at one building, hole or slip. */
+  setTier(id: number, tier: Tier): void {
+    this.economy.setTier(id, tier)
+    this.publish()
+  }
+
+  hire(role: Role): void {
+    const result = this.staff.hire(role)
+    if (!result.ok) this.say(result.reason)
+    this.publish()
+  }
+
+  fire(role: Role): void {
+    this.staff.fire(role)
     this.publish()
   }
 
@@ -463,31 +497,37 @@ export class GameEngine {
     this.frame = requestAnimationFrame(this.tick)
     const dt = Math.min((now - this.lastTime) / 1000, 0.05)
     this.lastTime = now
-    this.live(dt, now)
+    this.live(dt)
     if (this.round) this.updateRound(this.round, dt)
     else if (this.sail) this.updateSail(this.sail, dt, now)
     else this.updateBuild(now)
     this.renderer.render({
       round: this.round,
       sail: this.sail && { boat: this.sail.boat, slipId: this.sail.slipId, flogging: this.sail.boat.efficiency < 0.12 },
-      guests: this.guests.guests,
+      guests: this.agents.guests,
+      staff: this.staff.members,
+      rallies: this.agents.rallies.values(),
+      hour: this.economy.hour,
+      shot: null,
     })
     if (now - this.publishedAt > (this.sail ? SAIL_VIEW_MS : VIEW_MS)) this.publish()
     if (now - this.savedAt > AUTOSAVE_EVERY_MS && !this.stroke) this.saveNow()
   }
 
   /** The estate keeps running in every mode. */
-  private live(dt: number, now: number): void {
+  private live(dt: number): void {
     this.wind.step(dt)
     if (!this.speed) return
-    this.guests.beginFrame(now)
+    this.agents.beginFrame()
     const { buildings, grounds } = this.dailyUpkeep()
     for (let left = dt * this.speed; left > 1e-6; left -= MAX_STEP_SECONDS) {
       const step = Math.min(left, MAX_STEP_SECONDS)
-      this.guests.step(step)
+      this.agents.step(step)
+      this.staff.step(step)
       this.marina.step(step)
-      if (this.economy.advance(step, buildings + grounds)) {
-        this.guests.endDay()
+      this.events.step()
+      if (this.economy.advance(step, { upkeep: buildings + grounds, wages: this.economy.wagesPerDay })) {
+        this.agents.endDay()
         if (this.economy.state.cash < 0) this.say('You are in debt. Raise income, take a loan or demolish something')
       }
     }
@@ -496,7 +536,10 @@ export class GameEngine {
 
   private dailyUpkeep(): { buildings: number; grounds: number } {
     const key = `${this.course.version}/${this.terrain.surfaceVersion}`
-    if (key !== this.upkeep.key) this.upkeep = { key, ...upkeepPerDay(this.course.objects.values(), this.terrain.surfaces) }
+    if (key !== this.upkeep.key) {
+      this.upkeep = { key, ...upkeepPerDay(this.course.objects.values(), this.terrain.surfaces) }
+      this.economy.standing = [...this.course.objects.values()].reduce((sum, o) => sum + (OBJECT_DEFS[o.type].standing ?? 0), 0)
+    }
     return this.upkeep
   }
 
@@ -512,9 +555,15 @@ export class GameEngine {
       buildings,
       slips,
       holes: this.course.holes.length,
-      guests: this.guests.guests.length,
-      rooms: this.guests.rooms.total,
-      rating: state.rating,
+      guests: this.agents.guests.length,
+      rooms: this.agents.rooms.total,
+      staff: ROLES.reduce((sum, role) => sum + state.staff[role], 0),
+      stars: this.economy.stars,
+      matches: state.records.matches ?? 0,
+      slaloms: state.records.slaloms ?? 0,
+      hunts: state.records.hunts ?? 0,
+      shown: state.shelf.filter(Boolean).length,
+      eventsHeld: state.events.held,
       reviews: state.totalGuests,
       bestProfit: Math.max(0, ...state.past.map(profitOf)),
       boatVisits: state.boatVisits,
@@ -556,10 +605,10 @@ export class GameEngine {
     const best = last?.course === key ? Math.min(last.best, race.time) : race.time
     const paid = last?.prizeDay === today
     if (race.medal && !paid) {
-      const prize = PRIZES[race.medal]
-      sail.prize = Math.round(Math.min(MAX_PRIZE_LENGTH, raceLength(race.gates)) * prize.cash)
+      const share = MEDAL_SHARE[race.medal]
+      sail.prize = Math.round(Math.min(REGATTA_MAX_TILES, raceLength(race.gates)) * REGATTA_PER_TILE * share * (1 + (this.economy.stars - 1) * PRIZE_PER_STAR))
       this.economy.reward(sail.prize)
-      state.prestige += prize.prestige
+      state.prestige += REGATTA_PRESTIGE * share
     }
     state.regatta = { course: key, best, prizeDay: race.medal ? today : (last?.prizeDay ?? -1) }
     if (!race.medal) return 'Finished, but outside the medal times'
@@ -683,7 +732,7 @@ export class GameEngine {
       if (result.ok && tool.object === 'pin' && this.terrain.tileSurface(tile.x, tile.z) !== Surface.Green) {
         this.say('Paint a Putting Green around the pin so putts roll true')
       }
-      if (result.ok && tool.object === 'clubhouse') this.say('The Clubhouse is open and guests are on their way')
+      if (result.ok && tool.object === 'clubhouse') this.say('The Clubhouse is open. Guests arrive from 6 in the morning until 8 at night')
     }
     if (!result.ok) this.say(result.reason)
     this.publish()
@@ -937,7 +986,8 @@ export class GameEngine {
 
   /** Clear guests and boats when the course under them is replaced. */
   private resetLife(): void {
-    this.guests.reset()
+    this.agents.reset()
+    this.staff.reset()
     this.marina.reset()
     this.selectedId = null
   }
@@ -1043,8 +1093,8 @@ export class GameEngine {
       tool: this.tool,
       brush: this.brush,
       holes: this.course.holes.map((h) => {
-        const { quality, tip } = this.guests.ratingOf(h.id)
-        return { ...h, quality, tip, fee: this.economy.priceOf('golf', greenFee(quality)) }
+        const { quality, tip } = this.agents.ratingOf(h.id)
+        return { ...h, quality, tip, condition: Math.round(this.economy.conditionOf(h.id)), fee: this.holeFee(h.id) }
       }),
       hasTee: tee !== null,
       hasPin: pin !== null,
@@ -1074,12 +1124,19 @@ export class GameEngine {
       loan: s.loan,
       day: Math.floor(s.time) + 1,
       dayPart: s.time % 1,
+      hour: this.economy.hour,
+      stars: this.economy.stars,
+      staff: ROLES.map((role) => {
+        const check = this.staff.canHire(role)
+        return { role, count: s.staff[role], block: check.ok ? null : check.reason }
+      }),
+      wages: this.economy.wagesPerDay,
       rating: s.rating,
       reviews: s.totalGuests,
-      prestige: s.prestige,
-      guests: this.guests.guests.length,
-      rooms: this.guests.rooms,
-      arrivals: this.guests.demand,
+      prestige: this.economy.prestigePoints,
+      guests: this.agents.guests.length,
+      rooms: this.agents.rooms,
+      arrivals: this.agents.demandPerDay,
       boats: this.marina.boats.length,
       slips: this.marina.slips.length,
       upkeep: this.dailyUpkeep(),
@@ -1088,10 +1145,14 @@ export class GameEngine {
       today: { ...s.today, income: { ...s.today.income } },
       yesterday: s.past.at(-1) ?? null,
       profits: s.past.slice(-14).map(profitOf),
-      wants: [...this.guests.wants].filter(([, n]) => n >= 2).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([want]) => want),
+      wants: [...this.agents.wants].filter(([, n]) => n >= 2).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([want]) => want),
       goals: GOALS.filter((g) => !s.goalsDone.includes(g.id)).slice(0, 3).map(({ id, text, reward }) => ({ id, text, reward })),
       goalsDone: s.goalsDone.length,
     }
+  }
+
+  private holeFee(id: number): number {
+    return this.economy.priceOf('golf', greenFee(this.agents.playingQuality(id)), id)
   }
 
   private selectedView(): SelectedView | null {
@@ -1100,28 +1161,42 @@ export class GameEngine {
     const def = OBJECT_DEFS[o.type]
     const usd = (n: number) => `$${Math.round(n).toLocaleString('en-US')}`
     const facts: [string, string][] = []
+    const index = this.course.holes.findIndex((h) => h.teeId === o.id || h.pinId === o.id)
+    const hole = this.course.holes[index]
+    // Prices, wear and takings belong to the hole, not to its tee.
+    const place = hole?.id ?? o.id
+    const s = this.agents.statsOf(place)
+    const base = { id: o.id, name: hole ? `Hole ${index + 1}, Par ${hole.par}` : def.name, facts, refund: this.refundOf(o), hole: hole ? { id: hole.id, number: index + 1 } : null }
+    const tier = this.economy.state.tiers[place] ?? 'fair'
+    const condition = hole || def.care ? Math.round(this.economy.conditionOf(place)) : null
+    if (hole) {
+      facts.push(['Golfers now', String(s.inUse)], ['Green fee', usd(this.holeFee(hole.id))], ['Rounds today', String(s.visits)], ['Income today', usd(s.income)], ['Income yesterday', usd(s.lastIncome)])
+      return { ...base, condition, tier, profit: s.lastIncome, slip: null }
+    }
     if (def.building) {
       const b = def.building
-      const s = this.guests.statsOf(o.id)
-      const rooms = b.category === 'rooms'
+      const rooms = isLodging(o.type)
+      const club = isCourt(o.type) && [...this.course.objects.values()].some((c) => c.type === 'racketclub') ? PAVILION_FEE : 1
       facts.push(
         [rooms ? 'Rooms taken' : 'Guests', `${s.inUse} of ${b.capacity}`],
-        [rooms ? 'Per night' : 'Per visit', usd(this.economy.priceOf(b.category, b.price))],
+        [rooms ? 'Per night' : 'Per visit', usd(this.economy.priceOf(b.category, b.price * club, o.id))],
         ['Income today', usd(s.income)],
-        ['Income yesterday', usd(s.lastIncome)],
         ['Running cost', `${usd(b.upkeep)} a day`],
       )
       if (o.type === 'yachtclub') facts.push(['Memberships', `${usd(this.marina.membershipPerDay)} a day`])
+      return { ...base, condition, tier, profit: s.lastIncome - b.upkeep, slip: null }
     }
-    let slip: SelectedView['slip'] = null
     if (isSlip(o.type)) {
       const terms = SLIP_TERMS[o.type]
-      facts.push(['Rent per visit', usd(this.economy.priceOf('marina', terms.rent))], ['Depth needed', String(def.marina?.minDepth)])
-      if (this.marina.hasClub) facts.push(['Membership', `${usd(this.economy.priceOf('marina', terms.membership))} a day`])
-      slip = { status: this.marina.status(o.id), boat: BOATS[terms.own].name, cost: terms.ownCost }
+      facts.push(['Rent per visit', usd(this.economy.priceOf('marina', terms.rent, o.id))], ['Income today', usd(s.income)], ['Depth needed', String(def.marina?.minDepth)])
+      if (this.marina.hasClub) facts.push(['Membership', `${usd(this.economy.priceOf('marina', terms.membership, o.id))} a day`])
+      const slip = { status: this.marina.status(o.id), boat: BOATS[terms.own].name, cost: terms.ownCost, note: this.marina.waitingFor(o) }
+      return { ...base, condition, tier, profit: s.lastIncome, slip }
     }
     if (o.type === 'fueldock') facts.push(['Fuels', 'Visiting boats as they leave'])
-    return { id: o.id, name: def.name, facts, refund: this.refundOf(o), slip }
+    if (o.type === 'gate') facts.push(['Guests arrive', 'Here, on foot'])
+    if (o.type === 'shed') facts.push(['Team', `${this.staff.members.length} on duty`], ['Wages', `${usd(this.economy.wagesPerDay)} a day`])
+    return { ...base, condition, tier: null, profit: null, slip: null }
   }
 
   private refundOf(o: PlacedObject): number {

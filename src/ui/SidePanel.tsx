@@ -31,7 +31,7 @@ export function SidePanel({ engine, view, side, setSide }: Props) {
     <div className="flex min-h-0 flex-col items-end gap-2.5">
       <div className="flex gap-1.5">
         <button type="button" className={tab(shown === 'office')} aria-expanded={shown === 'office'} onClick={() => open('office')}>
-          <Landmark size={17} className="compact:hidden" /> Office
+          <Landmark size={17} className="compact:hidden" /> <span className="compact:hidden">Staff &amp; Finances</span><span className="hidden compact:inline">Office</span>
         </button>
         {ready ? (
           <button
@@ -54,10 +54,10 @@ export function SidePanel({ engine, view, side, setSide }: Props) {
         </button>
       </div>
       {shown && (
-        <section aria-label={selected?.name ?? (side === 'office' ? 'Estate office' : 'Golf holes')} className="panel flex max-h-[58vh] w-70 short:!w-60 flex-col gap-2.5 overflow-y-auto p-3 compact:max-h-[60vh]">
+        <section aria-label={selected?.name ?? (side === 'office' ? 'Staff & Finances' : 'Golf holes')} className="panel flex max-h-[58vh] w-70 short:!w-60 flex-col gap-2.5 overflow-y-auto p-3 compact:max-h-[60vh]">
           {(selected || compact) && (
             <div className="-mb-1 flex items-center justify-between">
-              <h2 className="font-semibold">{selected?.name ?? (side === 'office' ? 'Estate office' : 'Golf holes')}</h2>
+              <h2 className="font-semibold">{selected?.name ?? (side === 'office' ? 'Staff & Finances' : 'Golf holes')}</h2>
               <button type="button" aria-label="Close panel" onClick={() => (selected ? engine.select(null) : setSide(null))} className="-m-1.5 grid size-10 place-items-center">
                 <X size={18} />
               </button>

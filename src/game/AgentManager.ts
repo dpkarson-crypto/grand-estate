@@ -1,0 +1,1254 @@
+import { tilesIn, toWorld } from './CourseManager'
+import type { CourseManager } from './CourseManager'
+import type { EconomyManager } from './EconomyManager'
+import {
+  CLINIC_FEE, DAY_SECONDS, GUIDED_FEE, MAX_GUESTS, NEED_DECAY, PAVILION_FEE, SHABBY, VIP_STARS, VISIT_WEAR, WALK_FATIGUE, WALK_SPEED, WALLETS, greenFee,
+} from './GameBalanceConfig'
+import { Heap } from './Heap'
+import { rateHole } from './HoleRating'
+import type { HoleRating } from './HoleRating'
+import type { TerrainManager } from './TerrainManager'
+import { GRID, OBJECT_DEFS, Surface, isCourt, isLodging } from './types'
+import type { Archetype, Category, Hole, Need, ObjectType, PlacedObject, Tile, TileRect } from './types'
+
+// ---- Routes ----
+
+const STEPS = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]
+const ROUTES_PER_FRAME = 5
+/** Corner to corner drop on one tile that nobody will climb. */
+const CLIFF = 1.15
+const TREES: ObjectType[] = ['pine', 'palm', 'flowers', 'feeder']
+
+/** A* over the map. Slopes, woods and sand cost more, and cliffs, water and buildings are closed. */
+export class PathFinder {
+  private readonly terrain: TerrainManager
+  private readonly course: CourseManager
+  private readonly cost = new Float32Array(GRID * GRID)
+  /** Connected areas, so a hopeless search is refused before it starts. */
+  private readonly area = new Int32Array(GRID * GRID)
+  private readonly score = new Float32Array(GRID * GRID)
+  private readonly from = new Int32Array(GRID * GRID)
+  private readonly stamp = new Uint32Array(GRID * GRID)
+  private run = 0
+  private seen = -1
+  private budget = ROUTES_PER_FRAME
+
+  constructor(terrain: TerrainManager, course: CourseManager) {
+    this.terrain = terrain
+    this.course = course
+  }
+
+  beginFrame(): void {
+    this.budget = ROUTES_PER_FRAME
+  }
+
+  isOpen(x: number, z: number): boolean {
+    this.refresh()
+    return this.terrain.inBounds(x, z) && this.cost[z * GRID + x] < Infinity
+  }
+
+  speedAt(x: number, z: number): number {
+    const s = this.terrain.inBounds(x, z) ? this.terrain.tileSurface(x, z) : Surface.Grass
+    return s === Surface.CartPath ? WALK_SPEED.cart : s === Surface.Path || s === Surface.Pier ? WALK_SPEED.path : WALK_SPEED.grass
+  }
+
+  /** The way to any tile of an area. Null means wait for a turn, and an empty list means there is no way. */
+  find(from: Tile, goal: TileRect): Tile[] | null {
+    this.refresh()
+    if (this.budget <= 0) return null
+    const inside = (x: number, z: number) => x >= goal.x && z >= goal.z && x < goal.x + goal.w && z < goal.z + goal.d
+    if (inside(from.x, from.z)) return [from]
+    const around = (r: TileRect) => {
+      const areas = new Set<number>()
+      for (const t of tilesIn({ x: r.x - 1, z: r.z - 1, w: r.w + 2, d: r.d + 2 })) {
+        const a = this.area[t.z * GRID + t.x]
+        if (a) areas.add(a)
+      }
+      return areas
+    }
+    const own = this.area[from.z * GRID + from.x]
+    const start = own ? new Set([own]) : around({ ...from, w: 1, d: 1 })
+    if (![...around(goal)].some((a) => start.has(a))) return []
+
+    this.budget--
+    this.run++
+    const guess = (x: number, z: number) => {
+      const dx = Math.max(goal.x - x, 0, x - goal.x - goal.w + 1)
+      const dz = Math.max(goal.z - z, 0, z - goal.z - goal.d + 1)
+      return 0.45 * (Math.max(dx, dz) + 0.414 * Math.min(dx, dz))
+    }
+    const heap = new Heap()
+    const first = from.z * GRID + from.x
+    this.score[first] = 0
+    this.from[first] = -1
+    this.stamp[first] = this.run
+    heap.push(guess(from.x, from.z), first)
+    const done = new Set<number>()
+    while (heap.size) {
+      const i = heap.pop()[1]
+      if (done.has(i)) continue
+      done.add(i)
+      const x = i % GRID
+      const z = Math.floor(i / GRID)
+      if (inside(x, z)) {
+        const route: Tile[] = []
+        for (let n = i; n >= 0; n = this.from[n]) route.push({ x: n % GRID, z: Math.floor(n / GRID) })
+        return route.reverse()
+      }
+      for (const [dx, dz] of STEPS) {
+        const nx = x + dx
+        const nz = z + dz
+        if (!this.terrain.inBounds(nx, nz)) continue
+        const n = nz * GRID + nx
+        const target = inside(nx, nz)
+        const c = this.cost[n]
+        if (c === Infinity && !target) continue
+        // Cutting a corner needs both sides clear, so nobody clips a wall or a pier edge.
+        if (dx && dz && (this.cost[z * GRID + nx] === Infinity || this.cost[nz * GRID + x] === Infinity)) continue
+        const next = this.score[i] + (c === Infinity ? 1 : c) * (dx && dz ? 1.414 : 1)
+        if (this.stamp[n] === this.run && next >= this.score[n]) continue
+        this.stamp[n] = this.run
+        this.score[n] = next
+        this.from[n] = i
+        heap.push(next + guess(nx, nz), n)
+      }
+    }
+    return []
+  }
+
+  private refresh(): void {
+    const version = this.terrain.heightVersion + this.terrain.surfaceVersion + this.course.version
+    if (version === this.seen) return
+    this.seen = version
+    for (let z = 0; z < GRID; z++) {
+      for (let x = 0; x < GRID; x++) this.cost[z * GRID + x] = this.costOf(x, z)
+    }
+    this.area.fill(0)
+    let label = 0
+    for (let i = 0; i < this.cost.length; i++) {
+      if (this.area[i] || this.cost[i] === Infinity) continue
+      const queue = [i]
+      this.area[i] = ++label
+      while (queue.length) {
+        const n = queue.pop()!
+        const x = n % GRID
+        for (const m of [x > 0 ? n - 1 : -1, x < GRID - 1 ? n + 1 : -1, n - GRID, n + GRID]) {
+          if (m < 0 || m >= this.cost.length || this.area[m] || this.cost[m] === Infinity) continue
+          this.area[m] = label
+          queue.push(m)
+        }
+      }
+    }
+  }
+
+  private costOf(x: number, z: number): number {
+    const s = this.terrain.tileSurface(x, z)
+    const o = this.course.objectAt({ x, z })
+    if (o && !TREES.includes(o.type) && !OBJECT_DEFS[o.type].walkable && o.type !== 'tee' && o.type !== 'pin') return Infinity
+    if (s === Surface.Pier) return 0.67
+    if (this.terrain.tileHeight(x, z) <= 0.01) return Infinity
+    const corners = this.terrain.corners(x, z)
+    const drop = Math.max(...corners) - Math.min(...corners)
+    if (drop > CLIFF) return Infinity
+    const footing = s === Surface.CartPath ? 0.45 : s === Surface.Path ? 0.67 : s === Surface.Rough || s === Surface.Bunker || s === Surface.Beach ? 1.6 : 1.2
+    return footing + Math.max(0, drop - 0.3) * 2 + (o && TREES.includes(o.type) ? 3 : 0)
+  }
+}
+
+// ---- People ----
+
+export type Pose = 'stand' | 'walk' | 'sit' | 'lounge' | 'swing' | 'putt' | 'racket' | 'work' | 'cart' | 'jetski' | 'paddle' | 'aim' | 'cheer'
+export type Prop = 'suitcase' | 'club' | 'racket' | 'mower' | 'broom' | 'gun' | 'sack' | null
+
+/** Anyone drawn on the estate: guests and staff alike. */
+export interface Person {
+  id: number
+  x: number
+  z: number
+  /** Where the person is drawn, which differs from x and z in a chair or on a court. */
+  shownX: number
+  shownZ: number
+  heading: number
+  visible: boolean
+  moving: boolean
+  pose: Pose
+  prop: Prop
+  shirt: string
+  hat: string
+  route: Tile[] | null
+  leg: number
+  goal: string
+  tripTime: number
+}
+
+const TRIP_TIMEOUT = 150
+
+export function newPerson(id: number, x: number, z: number, shirt: string, hat: string): Person {
+  return { id, x, z, shownX: x, shownZ: z, heading: Math.PI / 2, visible: true, moving: false, pose: 'stand', prop: null, shirt, hat, route: null, leg: 0, goal: '', tripTime: 0 }
+}
+
+/** Move someone along their route, asking for a new one when the goal or the map changes. */
+export function walkTo(p: Person, rect: TileRect, finder: PathFinder, dt: number, pace = 1): 'walking' | 'arrived' | 'stuck' {
+  const goal = `${rect.x},${rect.z},${rect.w},${rect.d}`
+  if (p.goal !== goal) {
+    p.goal = goal
+    p.route = null
+    p.tripTime = 0
+  }
+  p.tripTime += dt
+  const last = p.route?.length ?? 0
+  const ahead = p.route?.[p.leg]
+  // Only the last tile may be closed, because it belongs to the building being visited.
+  if (ahead && p.leg < last - 1 && !finder.isOpen(ahead.x, ahead.z)) p.route = null
+  if (!p.route) {
+    const route = finder.find({ x: Math.floor(p.x), z: Math.floor(p.z) }, rect)
+    if (!route) return 'walking'
+    if (!route.length) return 'stuck'
+    p.route = route
+    p.leg = Math.min(1, route.length - 1)
+  }
+  if (p.tripTime > TRIP_TIMEOUT) return 'stuck'
+
+  const next = p.route[p.leg]
+  // A fixed offset per person keeps crowds from walking in single file.
+  const dx = next.x + 0.3 + ((p.id * 0.618) % 1) * 0.4 - p.x
+  const dz = next.z + 0.3 + ((p.id * 0.383) % 1) * 0.4 - p.z
+  const length = Math.hypot(dx, dz)
+  const tileX = Math.floor(p.x)
+  const tileZ = Math.floor(p.z)
+  const step = Math.min(length, finder.speedAt(tileX, tileZ) * pace * dt)
+  if (length > 1e-4) {
+    p.x += (dx / length) * step
+    p.z += (dz / length) * step
+    p.heading = Math.atan2(dz, dx)
+  }
+  p.shownX = p.x
+  p.shownZ = p.z
+  p.moving = true
+  if (length - step < 0.05) {
+    if (p.leg >= p.route.length - 1) return 'arrived'
+    p.leg++
+  }
+  return 'walking'
+}
+
+// ---- Rallies ----
+
+const SHOT_SECONDS = 1.15
+const noise = (n: number) => {
+  const v = Math.sin(n * 127.1) * 43758.5453
+  return v - Math.floor(v)
+}
+
+/** Where shot n is struck. Along runs from -1 to 1 between baselines, across from -1 to 1 between sidelines. */
+function strikeAt(seed: number, n: number): { along: number; across: number } {
+  return { along: (n % 2 ? 1 : -1) * (0.62 + 0.26 * noise(seed + n * 1.7)), across: (noise(seed + n * 3.1 + 5) - 0.5) * 1.3 }
+}
+
+/** The ball in a guests' rally at a given time. Drawn and played from the same maths, so they always agree. */
+export function rallyBall(seed: number, time: number): { along: number; across: number; height: number } {
+  const n = Math.floor(time / SHOT_SECONDS)
+  const f = time / SHOT_SECONDS - n
+  const a = strikeAt(seed, n)
+  const b = strikeAt(seed, n + 1)
+  const bounce = 0.74
+  const height = f < bounce ? 0.3 * (1 - f / bounce) + 1.5 * (f / bounce) * (1 - f / bounce) : 0.3 * Math.sin(((f - bounce) / (1 - bounce)) * (Math.PI / 2))
+  return { along: a.along + (b.along - a.along) * f, across: a.across + (b.across - a.across) * f, height }
+}
+
+/** Playing area as a share of the footprint, in tiles from the centre: along the court, then across. */
+export const COURT_HALF: Partial<Record<ObjectType, [number, number]>> = {
+  tennis: [1.5, 0.75], tennisgrass: [1.5, 0.75], tennisclay: [1.5, 0.75], padel: [1.25, 0.72], volleyball: [1.25, 0.8],
+}
+
+export interface Rally {
+  id: number
+  time: number
+  /** Guest ids. Even places play one end and odd places the other. */
+  players: number[]
+}
+
+// ---- Guests ----
+
+type Activity = 'idle' | 'walk' | 'use' | 'tee' | 'fairway' | 'putt' | 'stroll' | 'pause' | 'checkin' | 'sleep' | 'wait' | 'rally' | 'ride' | 'leave' | 'gone'
+export type Tone = 'good' | 'bad' | 'info'
+
+export interface Guest extends Person {
+  kind: Archetype
+  energy: number
+  hunger: number
+  fun: number
+  mood: number
+  wallet: number
+  activity: Activity
+  timer: number
+  /** Outings left before heading home. */
+  plans: number
+  visited: Set<number>
+  targetId: number
+  roomId: number
+  nights: number
+  /** The slip a yachting guest came ashore from. */
+  slipId: number
+  seat: number
+  /** Where a stroll leads, or the course of a jet ski ride. */
+  waypoints: { x: number; z: number }[]
+  thought: { text: string; tone: Tone; age: number } | null
+  sceneryJoy: number
+  guided: boolean
+}
+
+export interface PlaceStats {
+  inUse: number
+  visits: number
+  income: number
+  lastVisits: number
+  lastIncome: number
+}
+
+export type Sale = { x: number; z: number; amount: number }
+
+/** What a running tournament asks of the crowd. Set by the EventManager. */
+export interface Gathering {
+  /** Spots worth watching. */
+  venues: TileRect[]
+  /** Extra arrivals per day while the event is on. */
+  spectators: number
+  athletes: number
+  ticket: number
+  category: Category
+}
+
+const GOLFERS_PER_HOLE = 8
+const SCENERY_RADIUS = 3
+const LOOK: Record<Archetype, { shirts: string[]; hat: string }> = {
+  member: { shirts: ['#ffffff', '#2f6fd0', '#e4572e', '#35a07a'], hat: '#ffffff' },
+  yachter: { shirts: ['#1d3f66', '#ffffff', '#274257'], hat: '#1d3f66' },
+  vacationer: { shirts: ['#ff8fa3', '#f2b632', '#c86bff', '#35b8c9', '#ff8c42'], hat: '#f6e7bf' },
+  outdoorsman: { shirts: ['#7a6a3a', '#5f7a3a', '#8a5c33'], hat: '#ff7f2a' },
+  spectator: { shirts: ['#e4572e', '#2f6fd0', '#f2b632', '#ffffff', '#c86bff'], hat: '#d8463c' },
+  athlete: { shirts: ['#ffffff', '#ffe14d'], hat: '#103a2c' },
+}
+/** How much each kind of guest likes golf. */
+const GOLF_LIKING: Record<Archetype, number> = { member: 2, yachter: 0.7, vacationer: 0.6, outdoorsman: 0.15, spectator: 0, athlete: 1.8 }
+/** Chance of wanting a room for the night. */
+const STAYS_OVER: Record<Archetype, number> = { member: 0.12, yachter: 0.6, vacationer: 0.8, outdoorsman: 0.95, spectator: 0.12, athlete: 0.4 }
+const SURCHARGE_TOLERANCE: Record<Archetype, number> = { member: 0.12, yachter: 0.45, vacationer: -0.05, outdoorsman: 0.15, spectator: 0, athlete: 0 }
+
+/** Chairs and loungers in model space, with the way each faces. */
+const SEATS: Partial<Record<ObjectType, { pose: Pose; at: [number, number, number][] }>> = {
+  restaurant: { pose: 'sit', at: [[-0.95, 0.6], [0, 0.75], [0.95, 0.6], [-0.5, 1.15], [0.5, 1.15]].flatMap(([x, z]): [number, number, number][] => [[x - 0.27, z, 0], [x + 0.27, z, Math.PI]]) },
+  beachbar: { pose: 'sit', at: [[-0.87, 0.75, 0], [-0.33, 0.75, Math.PI], [0.33, 0.75, 0], [0.87, 0.75, Math.PI], [-0.4, 0.42, -Math.PI / 2], [0, 0.42, -Math.PI / 2], [0.4, 0.42, -Math.PI / 2]] },
+  yachtclub: { pose: 'sit', at: [-1.2, -0.4, 0.4].flatMap((x): [number, number, number][] => [[x - 0.27, 0.95, 0], [x + 0.27, 0.95, Math.PI]]) },
+  racketclub: { pose: 'sit', at: [[-0.87, 0.65, 0], [-0.33, 0.65, Math.PI], [0.33, 0.65, 0], [0.87, 0.65, Math.PI]] },
+  pool: { pose: 'lounge', at: [-1.5, -1, -0.5, 0, 0.5].map((x): [number, number, number] => [x, 1, Math.PI / 2]) },
+  cabana: { pose: 'lounge', at: [[-0.45, 0.12, Math.PI / 2], [0.45, 0.12, Math.PI / 2]] },
+}
+
+/** Guests who arrive, look after their own needs, walk, pay and leave a review. */
+export class AgentManager {
+  guests: Guest[] = []
+  readonly rallies = new Map<number, Rally>()
+  readonly stats = new Map<number, PlaceStats>()
+  /** What guests complained about recently, with a count that fades. */
+  readonly wants = new Map<string, number>()
+  readonly finder: PathFinder
+  /** Places closed to guests, such as a court the player is using. */
+  readonly closed = new Set<number>()
+  gathering: Gathering | null = null
+  /** 0 to 100, from the PreserveManager. Decides how well guided hunts go. */
+  habitat = 0
+  /** Wear multiplier, raised on tournament days. */
+  wear = 1
+
+  onSale: (sale: Sale) => void = () => {}
+  onTicket: (price: number) => void = () => {}
+  onThought: (tone: Tone, guest: Guest) => void = () => {}
+  /** Ask for a guide. Returns whether one is coming. */
+  callGuide: (guest: Guest) => boolean = () => false
+  /** Whether a coach is running a clinic on this court. */
+  hasPro: (courtId: number) => boolean = () => false
+
+  private readonly terrain: TerrainManager
+  private readonly course: CourseManager
+  private readonly economy: EconomyManager
+  private readonly random: () => number
+  private nextId = 1
+  private arrivals = 0
+  private ratings = new Map<number, HoleRating>()
+  private scenery = new Uint8Array(GRID * GRID)
+  private strolls: Tile[] = []
+  private seen = ''
+
+  constructor(terrain: TerrainManager, course: CourseManager, economy: EconomyManager, random: () => number = Math.random) {
+    this.terrain = terrain
+    this.course = course
+    this.economy = economy
+    this.finder = new PathFinder(terrain, course)
+    this.random = random
+  }
+
+  reset(): void {
+    this.guests = []
+    this.rallies.clear()
+    this.stats.clear()
+    this.wants.clear()
+    this.arrivals = 0
+  }
+
+  // ---- Questions other systems ask ----
+
+  ratingOf(holeId: number): HoleRating {
+    this.refresh()
+    return this.ratings.get(holeId) ?? { quality: 0, tip: '' }
+  }
+
+  /** Hole quality after wear. This is what golfers pay for. */
+  playingQuality(holeId: number): number {
+    return this.ratingOf(holeId).quality * (0.45 + 0.55 * (this.economy.conditionOf(holeId) / 100))
+  }
+
+  statsOf(id: number): PlaceStats {
+    let s = this.stats.get(id)
+    if (!s) this.stats.set(id, (s = { inUse: 0, visits: 0, income: 0, lastVisits: 0, lastIncome: 0 }))
+    return s
+  }
+
+  get rooms(): { total: number; taken: number } {
+    let total = 0
+    let taken = 0
+    for (const o of this.course.objects.values()) {
+      if (!isLodging(o.type)) continue
+      total += OBJECT_DEFS[o.type].building!.capacity
+      taken += this.statsOf(o.id).inUse
+    }
+    return { total, taken }
+  }
+
+  /** Expected arrivals per day by kind. Yachting guests come by boat instead. */
+  get demand(): Record<'member' | 'vacationer' | 'outdoorsman' | 'spectator' | 'athlete', number> {
+    const none = { member: 0, vacationer: 0, outdoorsman: 0, spectator: 0, athlete: 0 }
+    if (!this.entrance()) return none
+    this.refresh()
+    let member = 1
+    let vacationer = 1
+    let outdoorsman = 0
+    let lodge = false
+    for (const o of this.course.objects.values()) {
+      const def = OBJECT_DEFS[o.type].building
+      if (!def) continue
+      if (def.category === 'hunting') {
+        if (o.type === 'lodge') lodge = true
+        else outdoorsman += o.type === 'clays' ? 2.5 : 1.5
+      } else if (def.category === 'racket' || o.type === 'clubhouse') member += def.draw
+      else vacationer += def.draw
+    }
+    for (const h of this.course.holes) member += 3 + this.playingQuality(h.id) * 0.09
+    const pull = (0.35 + (this.economy.state.rating / 100) * 1.3) * (0.85 + (this.economy.stars - 1) * 0.12)
+    const crowd = this.gathering
+    return {
+      member: member * pull,
+      vacationer: vacationer * pull,
+      outdoorsman: lodge ? (3 + outdoorsman) * (0.5 + this.habitat / 100) * pull : 0,
+      spectator: crowd?.spectators ?? 0,
+      athlete: crowd?.athletes ?? 0,
+    }
+  }
+
+  get demandPerDay(): number {
+    return Object.values(this.demand).reduce((a, b) => a + b, 0)
+  }
+
+  /** Clear the guests off a court so the player can use it. */
+  reserve(id: number): void {
+    this.closed.add(id)
+    this.rallies.delete(id)
+    for (const g of this.guests) if (g.targetId === id) this.free(g)
+  }
+
+  // ---- Time ----
+
+  /** Settle overnight stays and roll the daily figures over. */
+  endDay(): void {
+    for (const g of this.guests) {
+      const room = this.course.objects.get(g.roomId)
+      if (!room || --g.nights <= 0) continue
+      const def = OBJECT_DEFS[room.type].building!
+      this.take(g, room.id, def.category, this.economy.priceOf(def.category, def.price, room.id))
+    }
+    for (const s of this.stats.values()) {
+      s.lastVisits = s.visits
+      s.lastIncome = s.income
+      s.visits = s.income = 0
+    }
+    for (const [want, n] of this.wants) {
+      if (n < 1) this.wants.delete(want)
+      else this.wants.set(want, n * 0.6)
+    }
+  }
+
+  /** Call once per rendered frame, before any steps. */
+  beginFrame(): void {
+    this.finder.beginFrame()
+    this.refresh()
+  }
+
+  step(dt: number): void {
+    const { hour } = this.economy
+    // Arrivals are spread over the hours from six until eight in the evening.
+    if (hour >= 6 && hour < 20) {
+      const demand = this.demand
+      this.arrivals += (this.demandPerDay * dt * (24 / 14)) / DAY_SECONDS
+      while (this.arrivals >= 1) {
+        this.arrivals--
+        if (this.guests.length < MAX_GUESTS) this.arrive(this.pickKind(demand))
+      }
+    }
+    this.stepRallies(dt)
+    for (const g of this.guests) this.update(g, dt)
+    this.guests = this.guests.filter((g) => g.activity !== 'gone')
+  }
+
+  private pickKind(demand: AgentManager['demand']): Archetype {
+    let roll = this.random() * Object.values(demand).reduce((a, b) => a + b, 0)
+    for (const [kind, n] of Object.entries(demand)) {
+      roll -= n
+      if (roll <= 0) return kind as Archetype
+    }
+    return 'member'
+  }
+
+  // ---- World lookups ----
+
+  private refresh(): void {
+    const version = `${this.terrain.heightVersion}/${this.terrain.surfaceVersion}/${this.course.version}`
+    if (version === this.seen) return
+    this.seen = version
+    this.ratings = new Map(this.course.holes.map((h) => [h.id, rateHole(h, this.terrain, this.course)]))
+    this.scenery.fill(0)
+    for (const o of this.course.objects.values()) {
+      const joy = OBJECT_DEFS[o.type].scenery
+      if (!joy) continue
+      const c = this.course.centerOf(o)
+      for (const t of tilesIn({ x: Math.floor(c.x - SCENERY_RADIUS), z: Math.floor(c.z - SCENERY_RADIUS), w: SCENERY_RADIUS * 2 + 1, d: SCENERY_RADIUS * 2 + 1 })) {
+        this.scenery[t.z * GRID + t.x] = Math.min(20, this.scenery[t.z * GRID + t.x] + joy)
+      }
+    }
+    this.strolls = []
+    for (let z = 0; z < GRID; z++) {
+      for (let x = 0; x < GRID; x++) {
+        const s = this.terrain.tileSurface(x, z)
+        if ((s === Surface.Beach || s === Surface.Pier || s === Surface.Path) && this.finder.isOpen(x, z)) this.strolls.push({ x, z })
+      }
+    }
+    for (const id of this.stats.keys()) if (!this.course.objects.has(id) && !this.ratings.has(id)) this.stats.delete(id)
+  }
+
+  /** Guests come through the gate if there is one, or else by the Clubhouse door. */
+  private entrance(): PlacedObject | undefined {
+    let club: PlacedObject | undefined
+    for (const o of this.course.objects.values()) {
+      if (o.type === 'gate') return o
+      if (o.type === 'clubhouse') club ??= o
+    }
+    return club
+  }
+
+  private has(type: ObjectType): boolean {
+    for (const o of this.course.objects.values()) if (o.type === type) return true
+    return false
+  }
+
+  private want(what: string): void {
+    this.wants.set(what, (this.wants.get(what) ?? 0) + 1)
+  }
+
+  /** Show a thought bubble. A fresh one is not replaced, so each can be read. */
+  think(g: Guest, tone: Tone, text: string): void {
+    if (g.thought && g.thought.age < 2) return
+    g.thought = { text, tone, age: 0 }
+    this.onThought(tone, g)
+  }
+
+  // ---- Arriving ----
+
+  private arrive(kind: Archetype): void {
+    const door = this.entrance()
+    if (!door) return
+    const p = toWorld(door, (this.random() - 0.5) * 0.8, door.type === 'gate' ? 0 : 1.2)
+    this.admit(kind, p.x, p.z, -1)
+  }
+
+  /** Yachting guests step ashore from a boat that has just tied up. */
+  disembark(slip: PlacedObject, party: number): void {
+    const middle = this.course.centerOf(slip)
+    const r = this.course.rectOf(slip)
+    // They step onto the pier beside the boat, not into the water under it.
+    const [pier] = [...tilesIn({ x: r.x - 1, z: r.z - 1, w: r.w + 2, d: r.d + 2 })]
+      .filter((t) => this.finder.isOpen(t.x, t.z))
+      .sort((a, b) => Math.hypot(a.x + 0.5 - middle.x, a.z + 0.5 - middle.z) - Math.hypot(b.x + 0.5 - middle.x, b.z + 0.5 - middle.z))
+    if (!pier) return
+    const c = { x: pier.x + 0.5, z: pier.z + 0.5 }
+    for (let i = 0; i < party && this.guests.length < MAX_GUESTS; i++) this.admit('yachter', c.x, c.z, slip.id)
+  }
+
+  private admit(kind: Archetype, x: number, z: number, slipId: number): Guest {
+    const r = this.random
+    const look = LOOK[kind]
+    const [least, most] = WALLETS[kind]
+    const id = this.nextId++
+    const g: Guest = {
+      ...newPerson(id, x, z, look.shirts[id % look.shirts.length], look.hat),
+      kind,
+      energy: 75 + r() * 25,
+      hunger: 45 + r() * 45,
+      fun: 35 + r() * 30,
+      mood: 58,
+      wallet: least + r() * (most - least),
+      activity: 'idle',
+      timer: r(),
+      plans: 4 + Math.floor(r() * 3),
+      visited: new Set(),
+      targetId: -1,
+      roomId: -1,
+      nights: 0,
+      slipId,
+      seat: -1,
+      waypoints: [],
+      thought: null,
+      sceneryJoy: 0,
+      guided: false,
+    }
+    if (kind === 'yachter' && this.economy.stars < VIP_STARS) {
+      g.mood -= 14
+      this.think(g, 'bad', 'I expected something grander')
+      this.want('a more prestigious club')
+    }
+    if (kind === 'spectator' && this.gathering) {
+      const { ticket, category } = this.gathering
+      g.wallet += ticket
+      this.economy.earn(category, ticket)
+      this.onTicket(ticket)
+      this.onSale({ x, z, amount: ticket })
+    }
+    if (r() < STAYS_OVER[kind]) this.bookRoom(g)
+    this.guests.push(g)
+    return g
+  }
+
+  private bookRoom(g: Guest): void {
+    const likes = (o: PlacedObject) => {
+      const { likes: l } = OBJECT_DEFS[o.type].building!
+      return l[g.kind] ?? l.base
+    }
+    const all = [...this.course.objects.values()].filter((o) => isLodging(o.type) && likes(o) > 0.15 && !this.closed.has(o.id))
+    if (!all.length) {
+      if (g.kind === 'spectator' || g.kind === 'athlete' || g.kind === 'member') return
+      g.mood -= 2
+      return this.want(g.kind === 'yachter' ? 'a waterfront villa' : 'somewhere to stay the night')
+    }
+    const free = all.filter((o) => this.statsOf(o.id).inUse < OBJECT_DEFS[o.type].building!.capacity)
+    if (!free.length) return this.want('more rooms')
+    const score = new Map(free.map((o) => [o, likes(o) * (0.6 + this.random() * 0.8)]))
+    const room = free.reduce((a, b) => (score.get(b)! > score.get(a)! ? b : a))
+    const def = OBJECT_DEFS[room.type].building!
+    g.wallet += def.price * 1.6
+    if (!this.pay(g, room.id, def.category, def.price)) return
+    if (this.economy.conditionOf(room.id) < SHABBY) {
+      g.mood -= 6
+      this.think(g, 'bad', 'This room needs cleaning')
+    } else g.mood += 5
+    this.statsOf(room.id).inUse++
+    g.roomId = room.id
+    g.nights = 1 + Math.floor(this.random() * 2)
+    g.plans += 6
+    g.prop = 'suitcase'
+    g.activity = 'checkin'
+  }
+
+  // ---- Paying ----
+
+  /** Charge a guest unless the price puts them off. */
+  private pay(g: Guest, placeId: number, category: Category, base: number): boolean {
+    const level = this.economy.levelOf(category, placeId)
+    const price = this.economy.priceOf(category, base, placeId)
+    if (this.random() > 1.95 - (level - SURCHARGE_TOLERANCE[g.kind]) * 0.95) {
+      g.mood -= 4
+      this.think(g, 'bad', 'Too expensive!')
+      this.want(category === 'golf' ? 'cheaper green fees' : category === 'rooms' ? 'cheaper rooms' : category === 'food' ? 'cheaper food' : 'lower prices for extras')
+      return false
+    }
+    if (g.wallet < price) return false
+    g.mood += (1 - level) * 7
+    if (level < 0.8 && this.random() < 0.3) this.think(g, 'good', 'What a bargain')
+    this.take(g, placeId, category, price)
+    return true
+  }
+
+  private take(g: Guest, placeId: number, category: Category, price: number): void {
+    g.wallet -= price
+    this.economy.earn(category, price)
+    const s = this.statsOf(placeId)
+    s.visits++
+    s.income += price
+    this.onSale({ x: g.shownX, z: g.shownZ, amount: price })
+  }
+
+  // ---- Living ----
+
+  private update(g: Guest, dt: number): void {
+    g.timer -= dt
+    g.moving = false
+    if (g.thought && (g.thought.age += dt) > 4) g.thought = null
+    if (g.activity !== 'sleep') this.live(g, dt)
+    switch (g.activity) {
+      case 'idle':
+        g.pose = 'stand'
+        if (g.timer <= 0) this.choose(g)
+        return
+      case 'walk':
+        return this.walkToPlace(g, dt)
+      case 'checkin':
+      case 'sleep':
+        return this.goToRoom(g, dt)
+      case 'use':
+        if (g.timer <= 0) this.finishVisit(g)
+        return
+      case 'tee':
+        if (g.timer <= 0) g.activity = 'fairway'
+        return
+      case 'fairway':
+        return this.walkToPin(g, dt)
+      case 'putt':
+        if (g.timer <= 0) this.finishHole(g)
+        return
+      case 'stroll':
+        return this.stroll(g, dt)
+      case 'pause':
+        if (g.timer <= 0) this.free(g)
+        return
+      case 'wait':
+        if (g.timer <= 0) this.giveUpWaiting(g)
+        return
+      case 'ride':
+        return this.ride(g, dt)
+      case 'leave':
+        return this.leave(g, dt)
+    }
+  }
+
+  /** Needs run down, and running on empty sours the mood. */
+  private live(g: Guest, dt: number): void {
+    g.energy = Math.max(0, g.energy - NEED_DECAY.energy * dt)
+    g.hunger = Math.max(0, g.hunger - NEED_DECAY.hunger * dt)
+    g.fun = Math.max(0, g.fun - NEED_DECAY.fun * dt)
+    for (const need of ['energy', 'hunger', 'fun'] as const) {
+      if (g[need] >= 18) continue
+      g.mood -= 0.35 * dt
+      if (this.random() < dt * 0.05) this.think(g, 'bad', { energy: 'Worn out', hunger: 'Hungry', fun: 'Bored' }[need])
+    }
+    const comfort = (g.energy + g.hunger + g.fun) / 3
+    if (comfort > 60) g.mood += 0.05 * dt
+    if (comfort > 60 && g.mood > 72 && this.random() < dt * 0.02) this.think(g, 'good', 'Loving it here')
+    g.mood = Math.max(0, Math.min(100, g.mood))
+  }
+
+  private feel(g: Guest, need: Need, points: number): void {
+    g[need] = Math.max(0, Math.min(100, g[need] + points))
+  }
+
+  private walk(g: Guest, rect: TileRect, dt: number): 'walking' | 'arrived' | 'stuck' {
+    const [x, z] = [g.x, g.z]
+    const progress = walkTo(g, rect, this.finder, dt)
+    const tileX = Math.min(GRID - 1, Math.floor(g.x))
+    const tileZ = Math.min(GRID - 1, Math.floor(g.z))
+    const surface = this.terrain.tileSurface(tileX, tileZ)
+    const paved = surface === Surface.Path || surface === Surface.CartPath || surface === Surface.Pier
+    g.pose = surface === Surface.CartPath && g.moving ? 'cart' : g.moving ? 'walk' : 'stand'
+    const moved = Math.hypot(g.x - x, g.z - z)
+    if (surface !== Surface.CartPath) g.energy = Math.max(0, g.energy - WALK_FATIGUE * dt)
+    g.mood -= moved * (paved ? 0.01 : 0.045)
+    if (g.sceneryJoy < 14) {
+      const joy = this.scenery[tileZ * GRID + tileX] * moved * 0.05
+      g.sceneryJoy += joy
+      g.mood += joy
+    }
+    return progress
+  }
+
+  // ---- Deciding ----
+
+  private choose(g: Guest): void {
+    g.timer = 0.6 + this.random()
+    const { hour } = this.economy
+    const night = hour >= 22 || hour < 6
+    if (this.course.objects.has(g.roomId)) {
+      if (g.nights <= 0 && !night) return this.goHome(g)
+      if (night || g.energy < 14) return this.turnIn(g)
+    } else if (hour >= 21 || hour < 6 || g.plans <= 0 || g.energy < 8 || g.wallet < 20) return this.goHome(g)
+
+    const crowd = this.gathering
+    if (crowd?.venues.length && (g.kind === 'spectator' ? this.random() < 0.55 : this.random() < 0.08)) {
+      const venue = crowd.venues[Math.floor(this.random() * crowd.venues.length)]
+      return this.strollNear(g, venue, 'watch')
+    }
+
+    let best: { id: number; score: number } | null = null
+    const consider = (id: number, score: number) => {
+      if (score > (best?.score ?? 0.16)) best = { id, score }
+    }
+    for (const h of this.course.holes) consider(h.id, this.golfAppeal(g, h))
+    for (const o of this.course.objects.values()) if (OBJECT_DEFS[o.type].building && !isLodging(o.type)) consider(o.id, this.appeal(g, o))
+    this.noteGaps(g)
+    const found = best as { id: number; score: number } | null
+    if (!found) {
+      g.plans--
+      return this.strollNear(g, null, 'stroll')
+    }
+    this.setOff(g, found.id)
+    const place = this.course.objects.get(found.id)
+    if (place && (isCourt(place.type) || place.type === 'volleyball')) this.findPartner(g, place)
+  }
+
+  private golfAppeal(g: Guest, h: Hole): number {
+    const like = GOLF_LIKING[g.kind]
+    if (!like || g.visited.has(h.id) || this.closed.has(h.id) || this.statsOf(h.id).inUse >= GOLFERS_PER_HOLE) return 0
+    const tee = this.course.objects.get(h.teeId)
+    if (!tee) return 0
+    return this.weigh(g, tee, (like * 0.45 + (1 - g.fun / 100) * 0.6) * (0.6 + this.playingQuality(h.id) / 130))
+  }
+
+  private appeal(g: Guest, o: PlacedObject): number {
+    const def = OBJECT_DEFS[o.type].building!
+    const like = def.likes[g.kind] ?? def.likes.base
+    if (like < 0.1 || this.closed.has(o.id)) return 0
+    const food = def.category === 'food'
+    if (g.visited.has(o.id) && !food && this.random() < 0.75) return 0
+    if (this.statsOf(o.id).inUse >= def.capacity) {
+      if (this.random() < 0.02) this.want(`more room at the ${OBJECT_DEFS[o.type].name}`)
+      return 0
+    }
+    // Night-time swimming and jet skiing are off the menu.
+    if (def.openAir && !isCourt(o.type) && o.type !== 'beachbar' && (this.economy.hour > 20 || this.economy.hour < 7)) return 0
+    if (food && g.hunger > 82) return 0
+    let need = 0
+    for (const [n, points] of Object.entries(def.gives) as [Need, number][]) if (points > 0) need += (points / 100) * (1 - g[n] / 100) ** 1.4 * 2
+    const novelty = g.visited.has(o.id) ? 0.4 : 1
+    const shabby = this.economy.conditionOf(o.id) < SHABBY ? 0.65 : 1
+    return this.weigh(g, o, (need * (0.4 + like * 0.6) + like * 0.32 * novelty) * shabby)
+  }
+
+  /** Nearer is better, with some whim. */
+  private weigh(g: Guest, o: PlacedObject, value: number): number {
+    const c = this.course.centerOf(o)
+    return (value * (0.6 + this.random() * 0.8)) / (1 + Math.hypot(c.x - g.x, c.z - g.z) / 45)
+  }
+
+  /** Ask for whatever would have met a need. */
+  private noteGaps(g: Guest): void {
+    if (this.random() > 0.35) return
+    const food = [...this.course.objects.values()].filter((o) => OBJECT_DEFS[o.type].building?.category === 'food')
+    if (g.hunger < 40 && food.every((o) => o.type === 'clubhouse')) {
+      this.want('a bar and grill')
+      this.think(g, 'bad', 'Hungry')
+      g.mood -= 1.5
+    } else if (GOLF_LIKING[g.kind] > 1 && !this.course.holes.length) {
+      this.want('a golf hole to play')
+      g.mood -= 4
+    } else if (GOLF_LIKING[g.kind] > 1 && this.course.holes.length < 9 && this.course.holes.every((h) => g.visited.has(h.id))) {
+      this.want('more golf holes')
+    } else if (g.kind === 'vacationer' && g.fun < 35) {
+      this.want('a pool, a beach or a spa')
+      g.mood -= 1.5
+    } else if (g.kind === 'outdoorsman' && ![...this.course.objects.values()].some((o) => o.type === 'treestand' || o.type === 'duckblind')) {
+      this.want('a hunting stand or blind')
+      g.mood -= 2
+    }
+  }
+
+  private setOff(g: Guest, id: number): void {
+    // The spot is held from the moment a guest sets off, so nobody walks to a full place.
+    this.statsOf(id).inUse++
+    g.targetId = id
+    g.activity = 'walk'
+  }
+
+  /** Courts are booked in pairs. */
+  private findPartner(g: Guest, court: PlacedObject): void {
+    if (this.statsOf(court.id).inUse % 2 === 0) return
+    const friend = this.guests.find((o) => o !== g && o.targetId < 0 && ['idle', 'stroll', 'pause'].includes(o.activity) && o.energy > 25 && (o.kind === 'member' || o.kind === 'vacationer' || o.kind === 'athlete') && !o.visited.has(court.id))
+    if (friend) this.setOff(friend, court.id)
+  }
+
+  // ---- Visiting ----
+
+  private walkToPlace(g: Guest, dt: number): void {
+    const hole = this.course.holes.find((h) => h.id === g.targetId)
+    const place = this.course.objects.get(hole ? hole.teeId : g.targetId)
+    if (!place || this.closed.has(g.targetId)) return this.free(g)
+    const progress = this.walk(g, this.course.rectOf(place), dt)
+    if (progress === 'walking') return
+    g.plans--
+    g.visited.add(g.targetId)
+    if (progress === 'stuck') {
+      this.want(`a way to reach ${hole ? 'the golf holes' : `the ${OBJECT_DEFS[place.type].name}`}`)
+      this.think(g, 'bad', 'I cannot get there')
+      g.mood -= 5
+      return this.free(g)
+    }
+    if (hole) return this.teeOff(g, hole, place)
+    if (isCourt(place.type) || place.type === 'volleyball') return this.joinCourt(g, place)
+
+    const def = OBJECT_DEFS[place.type].building!
+    g.guided = false
+    if (place.type === 'treestand' || place.type === 'duckblind') g.guided = this.callGuide(g)
+    if (!this.pay(g, place.id, def.category, def.price * (g.guided ? GUIDED_FEE : 1))) return this.free(g)
+    this.wearOut(place.id, def.category === 'hunting' ? VISIT_WEAR.hunting : VISIT_WEAR.other)
+    g.activity = 'use'
+    g.timer = def.stay * (0.8 + this.random() * 0.4)
+    if (place.type === 'watershack') return this.startRide(g, place)
+    this.settle(g, place)
+  }
+
+  /** Take a seat, a lounger or a shooting position, or go indoors. */
+  private settle(g: Guest, place: PlacedObject): void {
+    if (OBJECT_DEFS[place.type].building!.category === 'hunting') {
+      const p = toWorld(place, place.type === 'clays' ? (this.random() - 0.5) * 1.2 : 0, place.type === 'clays' ? 0.7 : 0)
+      Object.assign(g, { shownX: p.x, shownZ: p.z, heading: (place.turn * Math.PI) / 2 - Math.PI / 2, pose: 'aim', prop: 'gun' })
+      return
+    }
+    const seats = SEATS[place.type]
+    const taken = new Set(this.guests.filter((o) => o !== g && o.targetId === place.id && o.activity === 'use').map((o) => o.seat))
+    g.seat = seats ? seats.at.findIndex((_, i) => !taken.has(i)) : -1
+    if (seats && g.seat >= 0) {
+      const [x, z, facing] = seats.at[g.seat]
+      const p = toWorld(place, x, z)
+      Object.assign(g, { shownX: p.x, shownZ: p.z, heading: facing + (place.turn * Math.PI) / 2, pose: seats.pose })
+    } else if (OBJECT_DEFS[place.type].building!.openAir) {
+      const rect = this.course.rectOf(place)
+      g.shownX = rect.x + 0.3 + this.random() * (rect.w - 0.6)
+      g.shownZ = rect.z + 0.3 + this.random() * (rect.d - 0.6)
+      g.pose = 'stand'
+    } else g.visible = false
+  }
+
+  private finishVisit(g: Guest): void {
+    const place = this.course.objects.get(g.targetId)
+    if (place) this.enjoy(g, place)
+    this.free(g)
+  }
+
+  /** Meet the needs a place meets, and form an opinion of it. */
+  private enjoy(g: Guest, place: PlacedObject): void {
+    const def = OBJECT_DEFS[place.type].building!
+    for (const [need, points] of Object.entries(def.gives) as [Need, number][]) this.feel(g, need, points)
+    g.mood += 2.5 + Math.min(5, def.price / 20)
+    const condition = this.economy.conditionOf(place.id)
+    if (condition < SHABBY) this.grumble(g, place.type)
+    if (place.type === 'treestand' || place.type === 'duckblind') {
+      const lucky = this.random() < 0.3 + this.habitat / 160
+      g.mood += (lucky ? 7 : -5) + (g.guided ? 6 : 0)
+      this.think(g, lucky ? 'good' : 'bad', lucky ? (g.guided ? 'Superb guide!' : 'Great hunt!') : 'Not a thing out there')
+      if (!lucky) this.want('better wildlife habitat')
+      this.economy.state.prestige += g.guided ? 0.15 : 0.05
+    } else if (condition >= SHABBY && this.random() < 0.3) {
+      this.think(g, 'good', def.category === 'food' ? 'Delicious!' : def.category === 'shop' ? 'Lovely things' : 'So relaxing')
+    }
+    if (def.category === 'shop') this.economy.state.prestige += 0.02
+  }
+
+  private grumble(g: Guest, type: ObjectType | 'hole'): void {
+    g.mood -= 5
+    const turf = type === 'hole' || OBJECT_DEFS[type].care === 'groundskeeper'
+    this.think(g, 'bad', this.gathering ? 'Poor tournament conditions!' : turf ? 'Weeds everywhere!' : 'This place is grubby')
+    this.want(turf ? 'better kept grounds' : 'a proper clean')
+  }
+
+  private wearOut(id: number, points: number): void {
+    this.economy.changeCondition(id, -points * this.wear)
+  }
+
+  // ---- Golf ----
+
+  private teeOff(g: Guest, hole: Hole, tee: PlacedObject): void {
+    if (!this.pay(g, hole.id, 'golf', greenFee(this.playingQuality(hole.id)))) return this.free(g)
+    this.wearOut(hole.id, VISIT_WEAR.hole)
+    const c = this.course.centerOf(tee)
+    const pin = this.course.objects.get(hole.pinId)
+    if (pin) g.heading = Math.atan2(pin.z - tee.z, pin.x - tee.x)
+    Object.assign(g, { shownX: c.x, shownZ: c.z, pose: 'swing', prop: 'club', activity: 'tee', timer: 2.6 })
+  }
+
+  private walkToPin(g: Guest, dt: number): void {
+    const hole = this.course.holes.find((h) => h.id === g.targetId)
+    const pin = hole && this.course.objects.get(hole.pinId)
+    if (!pin) return this.free(g)
+    const progress = this.walk(g, this.course.rectOf(pin), dt)
+    if (progress === 'walking') return
+    if (progress === 'stuck') return this.finishHole(g)
+    g.shownX = pin.x + 0.5 + Math.cos(g.id) * 0.7
+    g.shownZ = pin.z + 0.5 + Math.sin(g.id) * 0.7
+    g.heading = Math.atan2(pin.z + 0.5 - g.shownZ, pin.x + 0.5 - g.shownX)
+    Object.assign(g, { activity: 'putt', pose: 'putt', timer: 2.6 })
+  }
+
+  private finishHole(g: Guest): void {
+    const quality = this.playingQuality(g.targetId)
+    this.feel(g, 'fun', 18 + quality * 0.35)
+    g.mood += (quality - 35) / 7
+    if (this.economy.conditionOf(g.targetId) < SHABBY) this.grumble(g, 'hole')
+    else if (quality > 55 && this.random() < 0.5) this.think(g, 'good', 'Great course!')
+    this.free(g)
+  }
+
+  // ---- Courts ----
+
+  private joinCourt(g: Guest, court: PlacedObject): void {
+    const waiting = this.guests.filter((o) => o.activity === 'wait' && o.targetId === court.id).length
+    const half = COURT_HALF[court.type]!
+    const p = toWorld(court, -half[0] * 0.5 + waiting * 0.35, half[1] + 0.28)
+    Object.assign(g, { shownX: p.x, shownZ: p.z, heading: (court.turn * Math.PI) / 2 - Math.PI / 2, pose: 'stand', prop: court.type === 'volleyball' ? null : 'racket', activity: 'wait', timer: 22 })
+  }
+
+  private giveUpWaiting(g: Guest): void {
+    this.think(g, 'info', 'Nobody to play with')
+    g.mood -= 2
+    this.free(g)
+  }
+
+  private stepRallies(dt: number): void {
+    // Two or more waiting players start or join a game.
+    const queues = new Map<number, Guest[]>()
+    for (const g of this.guests) {
+      if (g.activity !== 'wait') continue
+      const queue = queues.get(g.targetId) ?? []
+      queue.push(g)
+      queues.set(g.targetId, queue)
+    }
+    for (const [id, queue] of queues) {
+      const court = this.course.objects.get(id)
+      if (!court) continue
+      const coached = this.hasPro(id)
+      const rally = this.rallies.get(id)
+      if (!rally && queue.length < 2 && !coached) continue
+      const joining = rally && rally.players.length % 2 === 0 ? queue.slice(0, queue.length - (queue.length % 2)) : queue.slice(0, coached ? 4 : queue.length - (queue.length % 2))
+      const def = OBJECT_DEFS[court.type].building!
+      const club = isCourt(court.type) && this.has('racketclub') ? PAVILION_FEE : 1
+      for (const g of joining) {
+        if (!this.pay(g, id, def.category, def.price * club + (coached ? CLINIC_FEE : 0))) {
+          this.free(g)
+          continue
+        }
+        const match = this.rallies.get(id) ?? { id, time: 0, players: [] }
+        this.rallies.set(id, match)
+        match.players.push(g.id)
+        g.activity = 'rally'
+        this.wearOut(id, court.type === 'tennisgrass' ? VISIT_WEAR.grassCourt : court.type === 'tennisclay' ? VISIT_WEAR.clayCourt : VISIT_WEAR.court)
+      }
+    }
+
+    for (const rally of this.rallies.values()) {
+      const court = this.course.objects.get(rally.id)
+      rally.time += dt
+      const players = rally.players.map((id) => this.guests.find((g) => g.id === id && g.activity === 'rally' && g.targetId === rally.id))
+      if (!court || !players.some(Boolean)) {
+        this.rallies.delete(rally.id)
+        continue
+      }
+      this.pose(rally, court, players, dt)
+      if (rally.time < OBJECT_DEFS[court.type].building!.stay) continue
+      for (const g of players) {
+        if (!g) continue
+        this.enjoy(g, court)
+        if (this.economy.conditionOf(court.id) >= SHABBY) this.think(g, 'good', this.hasPro(court.id) ? 'Brilliant lesson!' : 'Great rally!')
+        this.free(g)
+      }
+      this.rallies.delete(rally.id)
+    }
+  }
+
+  /** Run each player to where their next shot will land. */
+  private pose(rally: Rally, court: PlacedObject, players: (Guest | undefined)[], dt: number): void {
+    const half = COURT_HALF[court.type]!
+    const shot = Math.floor(rally.time / SHOT_SECONDS)
+    players.forEach((g, i) => {
+      if (!g) return
+      const end = i % 2
+      const next = shot + 1 + ((shot + 1) % 2 === end ? 0 : 1)
+      const at = strikeAt(rally.id, next)
+      const pair = players.length > 2 ? (i < 2 ? -0.45 : 0.45) : 0
+      const mine = !pair || Math.sign(at.across) === Math.sign(pair)
+      const along = (end ? 1 : -1) * (mine ? Math.abs(at.along) + 0.08 : 0.5)
+      const goal = toWorld(court, along * half[0], (mine ? at.across : pair) * half[1])
+      const ease = 1 - Math.exp(-dt * 4)
+      const moved = Math.hypot(goal.x - g.shownX, goal.z - g.shownZ)
+      g.shownX += (goal.x - g.shownX) * ease
+      g.shownZ += (goal.z - g.shownZ) * ease
+      g.moving = moved > 0.12
+      g.pose = 'racket'
+      g.heading = (court.turn * Math.PI) / 2 + (end ? Math.PI : 0)
+    })
+  }
+
+  // ---- On the water ----
+
+  /** Plan a loop over open shallows from the shack and back again. */
+  private startRide(g: Guest, shack: PlacedObject): void {
+    const c = this.course.centerOf(shack)
+    const wet: Tile[] = []
+    for (const t of tilesIn({ x: Math.floor(c.x) - 12, z: Math.floor(c.z) - 12, w: 25, d: 25 })) if (this.rideable(t.x, t.z)) wet.push(t)
+    if (!wet.length) return this.free(g)
+    const near = (t: Tile) => Math.hypot(t.x + 0.5 - c.x, t.z + 0.5 - c.z)
+    const launch = wet.reduce((a, b) => (near(b) < near(a) ? b : a))
+    const out = [{ x: launch.x + 0.5, z: launch.z + 0.5 }]
+    for (let tries = 0; tries < 60 && out.length < 6; tries++) {
+      const t = wet[Math.floor(this.random() * wet.length)]
+      const p = { x: t.x + 0.5, z: t.z + 0.5 }
+      const from = out[out.length - 1]
+      if (Math.hypot(p.x - from.x, p.z - from.z) > 3 && this.clearWater(from, p)) out.push(p)
+    }
+    g.waypoints = [...out, ...out.slice(0, -1).reverse()]
+    Object.assign(g, { activity: 'ride', pose: g.id % 3 ? 'jetski' : 'paddle', shownX: out[0].x, shownZ: out[0].z, timer: 60 })
+  }
+
+  private rideable(x: number, z: number): boolean {
+    if (!this.terrain.inBounds(x, z) || this.terrain.tileSurface(x, z) === Surface.Pier || this.course.objectAt({ x, z })) return false
+    return this.terrain.depthOf(x, z) > 0.1 && this.terrain.tileHeight(x, z) > -1.6
+  }
+
+  private clearWater(a: { x: number; z: number }, b: { x: number; z: number }): boolean {
+    const steps = Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) * 2)
+    for (let i = 0; i <= steps; i++) if (!this.rideable(Math.floor(a.x + ((b.x - a.x) * i) / steps), Math.floor(a.z + ((b.z - a.z) * i) / steps))) return false
+    return true
+  }
+
+  private ride(g: Guest, dt: number): void {
+    const next = g.waypoints[0]
+    if (!next || g.timer <= 0) {
+      const shack = this.course.objects.get(g.targetId)
+      if (shack) this.enjoy(g, shack)
+      this.think(g, 'good', 'What a ride!')
+      return this.free(g)
+    }
+    const dx = next.x - g.shownX
+    const dz = next.z - g.shownZ
+    const length = Math.hypot(dx, dz)
+    const step = (g.pose === 'jetski' ? 4.5 : 1.5) * dt
+    if (length <= step) {
+      g.waypoints.shift()
+      return
+    }
+    g.shownX += (dx / length) * step
+    g.shownZ += (dz / length) * step
+    const turn = Math.atan2(dz, dx) - g.heading
+    g.heading += Math.atan2(Math.sin(turn), Math.cos(turn)) * Math.min(1, dt * 5)
+    g.moving = true
+  }
+
+  // ---- Strolling and watching ----
+
+  private strollNear(g: Guest, venue: TileRect | null, why: 'watch' | 'stroll'): void {
+    let spot: Tile | null = null
+    for (let i = 0; i < 24 && !spot; i++) {
+      let t: Tile
+      if (venue) {
+        const angle = this.random() * Math.PI * 2
+        const reach = 1.6 + this.random() * 1.6
+        t = { x: Math.floor(venue.x + venue.w / 2 + Math.cos(angle) * (venue.w / 2 + reach)), z: Math.floor(venue.z + venue.d / 2 + Math.sin(angle) * (venue.d / 2 + reach)) }
+      } else {
+        if (!this.strolls.length) break
+        t = this.strolls[Math.floor(this.random() * this.strolls.length)]
+        if (Math.hypot(t.x - g.x, t.z - g.z) > 16) continue
+      }
+      if (this.finder.isOpen(t.x, t.z)) spot = t
+    }
+    if (!spot) {
+      g.plans--
+      g.timer = 2
+      return
+    }
+    g.waypoints = venue ? [spot, { x: venue.x + venue.w / 2, z: venue.z + venue.d / 2 }] : [spot]
+    g.activity = 'stroll'
+    if (why === 'watch') g.plans -= 0.5
+  }
+
+  private stroll(g: Guest, dt: number): void {
+    const [spot, focus] = g.waypoints
+    const progress = this.walk(g, { x: spot.x, z: spot.z, w: 1, d: 1 }, dt)
+    if (progress === 'walking') return
+    if (progress === 'stuck') return this.free(g)
+    this.feel(g, 'fun', focus ? 22 : 9)
+    g.mood += focus ? 2 : 0.8
+    g.activity = 'pause'
+    g.pose = focus ? 'cheer' : 'stand'
+    g.timer = focus ? 9 + this.random() * 8 : 2.5
+    if (focus) {
+      g.heading = Math.atan2(focus.z - g.z, focus.x - g.x)
+      if (this.random() < 0.3) this.think(g, 'good', 'What a match!')
+    } else if (this.random() < 0.2) this.think(g, 'good', 'Beautiful spot')
+  }
+
+  // ---- Rooms and leaving ----
+
+  private turnIn(g: Guest): void {
+    g.activity = 'sleep'
+    g.timer = Infinity
+  }
+
+  private goToRoom(g: Guest, dt: number): void {
+    const room = this.course.objects.get(g.roomId)
+    if (!room) {
+      g.roomId = -1
+      return this.free(g)
+    }
+    if (g.visible) {
+      const progress = this.walk(g, this.course.rectOf(room), dt)
+      if (progress === 'walking') return
+      if (progress === 'stuck') {
+        this.want(`a way to reach the ${OBJECT_DEFS[room.type].name}`)
+        g.mood -= 8
+        return this.goHome(g)
+      }
+      g.prop = null
+      g.visible = false
+      g.timer = g.activity === 'checkin' ? 2 : Infinity
+    }
+    if (g.activity === 'checkin') {
+      if (g.timer <= 0) this.free(g)
+      return
+    }
+    this.feel(g, 'energy', 4 * dt)
+    this.feel(g, 'hunger', 0.4 * dt)
+    const { hour } = this.economy
+    if (g.energy >= 100 && hour >= 6 && hour < 22) {
+      g.mood += 4
+      this.free(g)
+    }
+  }
+
+  private goHome(g: Guest): void {
+    this.free(g)
+    g.activity = 'leave'
+    if (g.roomId >= 0) g.prop = 'suitcase'
+  }
+
+  private leave(g: Guest, dt: number): void {
+    const slip = this.course.objects.get(g.slipId)
+    const exit = slip ?? this.entrance()
+    if (exit && this.walk(g, this.course.rectOf(exit), dt) === 'walking') return
+    const room = this.stats.get(g.roomId)
+    if (room) {
+      room.inUse = Math.max(0, room.inUse - 1)
+      this.wearOut(g.roomId, VISIT_WEAR.checkout)
+    }
+    this.economy.review(g.mood)
+    g.activity = 'gone'
+  }
+
+  /** Let go of a held place and stand ready to choose again. */
+  private free(g: Guest): void {
+    const s = this.stats.get(g.targetId)
+    if (s) s.inUse = Math.max(0, s.inUse - 1)
+    Object.assign(g, { targetId: -1, visible: true, shownX: g.x, shownZ: g.z, activity: 'idle', pose: 'stand', prop: null, seat: -1, guided: false, timer: 0.4 + this.random() })
+  }
+}

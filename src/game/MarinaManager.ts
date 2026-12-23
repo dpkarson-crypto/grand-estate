@@ -1,9 +1,9 @@
 import { tilesIn } from './CourseManager'
 import type { CourseManager } from './CourseManager'
-import { DAY_SECONDS } from './Economy'
-import type { Economy } from './Economy'
-import type { Sale } from './GuestSimulator'
-import { Heap } from './Navigation'
+import { DAY_SECONDS, DOCKHAND_PRESTIGE, DOCKHAND_SPEED, SLIP_TERMS, SUPERYACHT_STARS } from './GameBalanceConfig'
+import type { EconomyManager } from './EconomyManager'
+import type { Sale } from './AgentManager'
+import { Heap } from './Heap'
 import type { TerrainManager } from './TerrainManager'
 import { GRID, OBJECT_DEFS, Surface, isSlip } from './types'
 import type { ObjectType, PlacedObject, Result, SlipType, Tile, TileRect, Turn } from './types'
@@ -28,26 +28,8 @@ export const BOATS: Record<BoatKind, BoatSpec> = {
   sloop: { name: 'Racing Sloop', draft: 1.7, cruise: 2, hullSpeed: 14, agility: 0.8 },
 }
 
-interface SlipTerms {
-  visitors: BoatKind[]
-  /** The boat a player can buy and keep here. */
-  own: BoatKind
-  ownCost: number
-  rent: number
-  fuel: number
-  prestige: number
-  /** Daily membership fee once there is a Yacht Club. */
-  membership: number
-}
-
-export const SLIP_TERMS: Record<SlipType, SlipTerms> = {
-  slipsmall: { visitors: ['dinghy'], own: 'dinghy', ownCost: 4_000, rent: 130, fuel: 0, prestige: 0.3, membership: 40 },
-  slipmedium: { visitors: ['sailboat', 'cruiser'], own: 'sailboat', ownCost: 18_000, rent: 420, fuel: 160, prestige: 0.8, membership: 130 },
-  slipsuper: { visitors: ['superyacht'], own: 'sloop', ownCost: 85_000, rent: 2_200, fuel: 900, prestige: 3, membership: 500 },
-}
-
 const NEIGHBOURS = [[1, 0], [-1, 0], [0, 1], [0, -1]]
-const VACANCY_SECONDS = 22
+const VACANCY_SECONDS = 40
 const ROUTE_RETRY_SECONDS = 4
 const TRIP_LIMIT = 150
 
@@ -86,7 +68,7 @@ export function checkMarinaPlacement(type: ObjectType, rect: TileRect, terrain: 
   }
   if (!checkMarinaTerrain(type, rect, terrain)) {
     const deep = rule.minDepth >= 1.8 ? 'deep harbor water (navy on the Depth Chart)' : rule.minDepth >= 0.8 ? 'medium or deep water' : 'open water'
-    return { ok: false, reason: `Every tile needs ${deep}. Dredge first` }
+    return { ok: false, reason: rule.kind === 'course' ? 'That floats on open water' : `Every tile needs ${deep}. Dredge first` }
   }
   if (rule.onPier && !onPier(rect, terrain)) return { ok: false, reason: 'That must touch a pier' }
   if (type === 'slipsuper' && ![...course.objects.values()].some((o) => o.type === 'yachtclub')) {
@@ -163,16 +145,20 @@ export type SlipStatus = 'yours' | 'occupied' | 'expected' | 'vacant' | 'cut off
 export class MarinaManager {
   boats: Boat[] = []
   readonly owned = new Set<number>()
-  onSale: (sale: Sale) => void = () => {}
+  onSale: (sale: Sale, slipId: number) => void = () => {}
+  /** A boat has tied up with a party aboard. */
+  onBerth: (slip: PlacedObject, party: number) => void = () => {}
+  /** Dockhands on duty. */
+  hands = 0
   private readonly terrain: TerrainManager
   private readonly course: CourseManager
-  private readonly economy: Economy
+  private readonly economy: EconomyManager
   private readonly random: () => number
   private readonly routes = new Map<number, { version: number; at: number; route: Tile[] | null }>()
   private clock = 0
   private nextId = 1
 
-  constructor(terrain: TerrainManager, course: CourseManager, economy: Economy, random: () => number = Math.random) {
+  constructor(terrain: TerrainManager, course: CourseManager, economy: EconomyManager, random: () => number = Math.random) {
     this.terrain = terrain
     this.course = course
     this.economy = economy
@@ -226,7 +212,12 @@ export class MarinaManager {
   /** Daily membership fees from every slip once the Yacht Club is open. */
   get membershipPerDay(): number {
     if (!this.hasClub) return 0
-    return this.slips.reduce((sum, s) => sum + this.economy.priceOf('marina', SLIP_TERMS[s.type as SlipType].membership), 0)
+    return this.slips.reduce((sum, s) => sum + this.economy.priceOf('marina', SLIP_TERMS[s.type as SlipType].membership, s.id), 0)
+  }
+
+  /** Why a slip is empty, when there is something to do about it. */
+  waitingFor(slip: PlacedObject): string | null {
+    return slip.type === 'slipsuper' && this.economy.stars < SUPERYACHT_STARS ? `Superyachts call once Club Prestige reaches ${SUPERYACHT_STARS} stars` : null
   }
 
   status(slipId: number): SlipStatus {
@@ -258,7 +249,7 @@ export class MarinaManager {
   navigable(x: number, z: number, draft: number, ownSlip = -1): boolean {
     if (!this.terrain.inBounds(x, z) || this.terrain.depthOf(x, z) < draft || this.terrain.tileSurface(x, z) === Surface.Pier) return false
     const o = this.course.objectAt({ x, z })
-    return !o || o.type === 'buoy' || o.id === ownSlip
+    return !o || o.type === 'buoy' || o.type === 'slalom' || o.id === ownSlip
   }
 
   /** Shortest deep-water route from a slip to the edge of the map, or null. Remembered until the map changes. */
@@ -305,10 +296,12 @@ export class MarinaManager {
     const fees = (this.membershipPerDay * dt) / DAY_SECONDS
     if (fees) this.economy.earn('marina', fees)
 
-    const eager = 0.6 + Math.min(1.4, this.economy.state.prestige / 70) + (this.hasClub ? 0.4 : 0)
-    const level = this.economy.state.prices.marina
-    const chance = (dt / VACANCY_SECONDS) * eager * Math.max(0.05, 1.95 - level * 0.95)
+    const eager = 0.6 + Math.min(1.4, this.economy.prestigePoints / 110) + (this.hasClub ? 0.4 : 0)
     for (const slip of this.slips) {
+      // The grandest yachts only call at a club with a name.
+      if (slip.type === 'slipsuper' && this.economy.stars < SUPERYACHT_STARS) continue
+      const level = this.economy.levelOf('marina', slip.id)
+      const chance = (dt / VACANCY_SECONDS) * eager * Math.max(0.05, 1.95 - level * 0.95)
       if (this.owned.has(slip.id) || this.boats.some((b) => b.slipId === slip.id)) continue
       const known = this.routes.get(slip.id)
       if (known && !known.route && this.clock - known.at < ROUTE_RETRY_SECONDS) continue
@@ -345,7 +338,7 @@ export class MarinaManager {
   }
 
   private move(boat: Boat, dt: number): void {
-    boat.timer -= dt
+    boat.timer -= boat.state === 'docked' ? dt * (1 + DOCKHAND_SPEED * this.hands) : dt
     const slip = this.course.objects.get(boat.slipId)
     if (!slip && boat.state !== 'leaving') {
       // The slip was demolished, so head back out the way it came.
@@ -372,7 +365,7 @@ export class MarinaManager {
       const rect = this.course.rectOf(slip)
       if (left < Math.max(rect.w, rect.d) / 2 + 0.8) {
         // Ease into the berth and line up with it.
-        const ease = 1 - Math.exp(-dt * 1.8)
+        const ease = 1 - Math.exp(-dt * 1.8 * (1 + DOCKHAND_SPEED * this.hands))
         boat.x += (c.x - boat.x) * ease
         boat.z += (c.z - boat.z) * ease
         boat.heading += turnTo(boat.heading, this.slipHeading(slip)) * ease
@@ -401,10 +394,11 @@ export class MarinaManager {
   private berth(boat: Boat, slip: PlacedObject): void {
     const terms = SLIP_TERMS[slip.type as SlipType]
     boat.state = 'docked'
-    boat.timer = 28 + this.random() * 25
+    boat.timer = 50 + this.random() * 40
+    this.onBerth(slip, { dinghy: 1, sailboat: 2, cruiser: 2, superyacht: 4, sloop: 1 }[boat.kind])
     boat.heading = this.slipHeading(slip)
     this.economy.state.boatVisits++
-    this.economy.state.prestige += terms.prestige
+    this.economy.state.prestige += terms.prestige * (1 + DOCKHAND_PRESTIGE * this.hands)
     this.charge(slip, terms.rent)
   }
 
@@ -422,9 +416,9 @@ export class MarinaManager {
   }
 
   private charge(slip: PlacedObject, base: number): void {
-    const amount = this.economy.priceOf('marina', base)
+    const amount = this.economy.priceOf('marina', base, slip.id)
     this.economy.earn('marina', amount)
-    this.onSale({ ...this.course.centerOf(slip), amount })
+    this.onSale({ ...this.course.centerOf(slip), amount }, slip.id)
   }
 
   /** Dijkstra over navigable tiles, keeping clear of the shallows where there is room. */

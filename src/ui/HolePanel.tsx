@@ -29,7 +29,7 @@ export function HolePanel({ engine, view }: { engine: GameEngine; view: GameView
                 <div className="h-full bg-club" style={{ width: `${hole.quality}%` }} />
               </div>
               <p className="mt-1 text-sm">
-                Quality {hole.quality}, green fee {money(hole.fee)}
+                Quality {hole.quality}, condition {hole.condition}%, green fee {money(hole.fee)}
               </p>
               {hole.tip && <p className="text-sm">To improve it, {hole.tip}</p>}
               <div className="mt-1.5 flex gap-1.5">

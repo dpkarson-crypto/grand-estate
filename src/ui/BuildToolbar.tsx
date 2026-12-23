@@ -1,6 +1,7 @@
 import {
-  Anchor, ArrowDownToLine, ArrowUpToLine, Bath, BedDouble, Building2, ChevronDown, ChevronUp, Droplets, Fence, Flag, Flower2, Fuel, Hammer, Hotel, Layers, LifeBuoy,
-  Martini, Mountain, Paintbrush, RectangleHorizontal, RotateCw, Sailboat, Ship, ShoppingBag, Shovel, Sparkles, TreePalm, TreePine, UnfoldVertical, Utensils, Volleyball, Waves, WavesLadder,
+  Anchor, ArrowDownToLine, ArrowUpToLine, Bath, BedDouble, Bird, Building2, CircleDot, Crosshair, DoorOpen, ChevronDown, ChevronUp, Droplets, Fence, Flag, Flower2, Fuel, Hammer, Hotel, House, Layers, LifeBuoy,
+  Martini, Mountain, Paintbrush, RectangleHorizontal, RotateCw, Sailboat, Ship, ShoppingBag, Shovel, Sparkles, Spline, Sprout, SquareDashed, Tent,
+  TreePalm, TreePine, Trees, TriangleRight, Trophy, Umbrella, UnfoldVertical, Utensils, Volleyball, Warehouse, Waves, WavesLadder, Wheat,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { useState } from 'react'
@@ -10,14 +11,16 @@ import type { BrushSize, ObjectType, SculptOp, Tool } from '../game/types'
 import { money } from './format'
 import { TOUCH, useMediaQuery } from './useMediaQuery'
 
-type Category = 'sculpt' | 'paint' | 'golf' | 'resort' | 'marina'
+type Category = 'sculpt' | 'paint' | 'golf' | 'resort' | 'marina' | 'racket' | 'woods'
 
-const CATEGORIES: { id: Category; name: string; icon: LucideIcon }[] = [
-  { id: 'sculpt', name: 'Land', icon: Mountain },
-  { id: 'paint', name: 'Paint', icon: Paintbrush },
-  { id: 'golf', name: 'Golf & Nature', icon: Flag },
-  { id: 'resort', name: 'Resort', icon: Hammer },
-  { id: 'marina', name: 'Marina & Docks', icon: Anchor },
+const CATEGORIES: { id: Category; name: string; short: string; icon: LucideIcon }[] = [
+  { id: 'sculpt', name: 'Land', short: 'Land', icon: Mountain },
+  { id: 'paint', name: 'Paint', short: 'Paint', icon: Paintbrush },
+  { id: 'golf', name: 'Golf & Nature', short: 'Golf', icon: Flag },
+  { id: 'resort', name: 'Resort & Villas', short: 'Resort', icon: Hammer },
+  { id: 'marina', name: 'Marina & Docks', short: 'Marina', icon: Anchor },
+  { id: 'racket', name: 'Racket & Beach', short: 'Racket', icon: Volleyball },
+  // Hunting & Woods opens with the preserve.
 ]
 
 interface Item {
@@ -39,17 +42,24 @@ const BULLDOZE: Item = { tool: { kind: 'bulldoze' }, name: 'Bulldoze', face: <Sh
 
 const ITEMS: Record<Category, Item[]> = {
   sculpt: [sculpt('raise', 'Raise Land', ArrowUpToLine), sculpt('lower', 'Lower Land', ArrowDownToLine), sculpt('flatten', 'Flatten', UnfoldVertical), sculpt('smooth', 'Smooth', Waves), BULLDOZE],
-  paint: [Surface.Fairway, Surface.Green, Surface.Rough, Surface.Bunker, Surface.Path, Surface.Grass, Surface.Beach].map(paint),
+  paint: [Surface.Fairway, Surface.Green, Surface.Rough, Surface.Bunker, Surface.Path, Surface.CartPath, Surface.Grass, Surface.Beach].map(paint),
   golf: [place('tee', RectangleHorizontal), place('pin', Flag), place('pine', TreePine), place('palm', TreePalm), place('flowers', Flower2), place('fountain', Droplets), BULLDOZE],
   resort: [
-    place('clubhouse', Building2), place('restaurant', Utensils), place('beachbar', Martini), place('proshop', ShoppingBag), place('pool', WavesLadder),
-    place('tennis', Volleyball), place('spa', Bath), place('cottage', BedDouble), place('hotel', Hotel), BULLDOZE,
+    paint(Surface.Path), paint(Surface.CartPath), place('gate', DoorOpen), place('clubhouse', Building2), place('restaurant', Utensils), place('hotel', Hotel), place('villa', House),
+    place('proshop', ShoppingBag), place('shed', Warehouse), place('cottage', BedDouble), place('beachbar', Martini), place('pool', WavesLadder), place('spa', Bath), BULLDOZE,
   ],
   marina: [
     { ...paint(Surface.Pier), name: 'Boardwalk Pier', face: <Fence size={24} /> },
     { tool: { kind: 'tdock' }, name: 'T-Dock', cost: SURFACES[Surface.Pier].cost * 8, face: <span className="text-2xl leading-none font-semibold">T</span> },
     { ...sculpt('dredge', 'Dredge', ArrowDownToLine) },
     place('slipsmall', LifeBuoy), place('slipmedium', Sailboat), place('slipsuper', Ship), place('yachtclub', Sparkles), place('fueldock', Fuel), place('buoy', Flag), BULLDOZE,
+  ],
+  racket: [
+    place('tennisgrass', Sprout), place('tennisclay', CircleDot), place('tennis', Volleyball), place('padel', SquareDashed), place('racketclub', Trophy), place('cabana', Umbrella), place('volleyball', Volleyball),
+    place('watershack', Waves), place('slalom', Spline), place('ramp', TriangleRight), { ...sculpt('flatten', 'Flatten Land', UnfoldVertical) }, BULLDOZE,
+  ],
+  woods: [
+    place('lodge', Tent), place('treestand', Trees), place('duckblind', Bird), place('clays', Crosshair), place('feeder', Wheat), place('pine', TreePine), place('palm', TreePalm), BULLDOZE,
   ],
 }
 
@@ -65,8 +75,10 @@ const HINTS: Record<Category, string> = {
   sculpt: 'Hold to keep shaping. Land below sea level floods.',
   paint: 'Drag to paint. Guests walk faster and happier on Path.',
   golf: 'A yellow outline fits and a red one does not. Drag to plant trees.',
-  resort: 'Start with a Clubhouse. Click a building later to see how it earns.',
+  resort: 'Start with a Clubhouse. Click a building later to see how it earns and set its price.',
   marina: 'Start a pier from the shore, then attach slips to it.',
+  racket: 'Courts need level ground. Use Flatten Land first.',
+  woods: 'Animals live where trees are thick, water is close and feeders are full.',
 }
 
 const NOTES: Partial<Record<ObjectType, string>> = {
@@ -76,7 +88,27 @@ const NOTES: Partial<Record<ObjectType, string>> = {
   yachtclub: 'Goes on the shore. Unlocks superyachts and earns daily memberships from every slip.',
   fueldock: 'Touch a pier. Sells fuel to visiting boats.',
   buoy: 'Set out 3 or more on open water, in race order. Then press Sail.',
-  hotel: 'Rooms bring overnight guests, who stay longer and spend more.',
+  hotel: 'Weekend guests stay the night here, rest and spend more.',
+  gate: 'Guests on foot arrive here instead of at the Clubhouse door.',
+  villa: 'Within 4 tiles of the water. Yacht owners pay the most to stay here.',
+  shed: 'Hire staff in Staff & Finances once this is up. They start work from here.',
+  proshop: 'Gear, souvenirs and treatments. Every sale adds a little prestige.',
+  restaurant: 'Food at a high margin. Guests sit out at the tables.',
+  tennisgrass: 'Level ground only. Fast and low, high prestige, needs the most care.',
+  tennisclay: 'Level ground only. High, slow bounce. Groundskeepers sweep it.',
+  tennis: 'Level ground only. An even bounce that suits everyone.',
+  padel: 'Level ground only. The glass walls are in play after a bounce.',
+  racketclub: 'Raises court fees by half and lets you hire a Tennis and Padel Pro.',
+  cabana: 'Low Beach Sand only. Paint Beach in the Paint tab if there is none.',
+  volleyball: 'Low Beach Sand only. Four guests make a game.',
+  watershack: 'On low ground within 2 tiles of the water. Rents jet skis and paddleboards.',
+  slalom: 'Open water. Set out 2 or more, in the order to ride them.',
+  ramp: 'Open water. Hit the low end at speed for air and a time bonus.',
+  lodge: 'Brings Outdoorsmen, who stay here and pay for guided hunts.',
+  treestand: 'Needs 4 trees within 4 tiles. For deer and turkey.',
+  duckblind: 'Low ground within 2 tiles of the water. For ducks and pheasants.',
+  clays: 'Guests pay to shoot clays here.',
+  feeder: 'Draws game. A Hunting Guide keeps it full.',
 }
 
 function sameTool(a: Tool | null, b: Tool): boolean {
@@ -100,12 +132,13 @@ export function BuildToolbar({ engine, view }: { engine: GameEngine; view: GameV
 
   return (
     <section aria-label="Build tools" className="panel max-w-full min-w-0 p-2.5 compact:p-1.5">
-      <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-1">
-        <div className="flex gap-1 compact:max-w-full compact:overflow-x-auto" role="group" aria-label="Tool category">
-          {CATEGORIES.map(({ id, name, icon: Icon }) => (
+      <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-1 short:flex-nowrap short:gap-x-2">
+        <div className="flex gap-1 compact:max-w-full compact:overflow-x-auto short:min-w-0" role="group" aria-label="Tool category">
+          {CATEGORIES.map(({ id, name, short, icon: Icon }) => (
             <button
               key={id}
               type="button"
+              aria-label={name}
               aria-expanded={category === id && open}
               onClick={() => {
                 // Pressing the open tab folds the tools away and keeps the current one.
@@ -117,12 +150,13 @@ export function BuildToolbar({ engine, view }: { engine: GameEngine; view: GameV
               className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-medium whitespace-nowrap compact:h-10 compact:shrink-0 compact:gap-1 compact:px-2 ${category === id ? 'bg-club text-cream' : 'hover:bg-parchment'}`}
             >
               <Icon size={17} className="compact:hidden" />
-              {name}
+              <span className="compact:hidden">{name}</span>
+              <span className="hidden compact:inline">{short}</span>
               {category === id && <Fold size={15} aria-hidden="true" />}
             </button>
           ))}
         </div>
-        <div className="flex items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-1.5">
           {!single && (
             <div className="flex items-center gap-1" role="group" aria-label="Brush size">
               <span className="mr-1 text-sm compact:hidden">Brush</span>
@@ -147,12 +181,13 @@ export function BuildToolbar({ engine, view }: { engine: GameEngine; view: GameV
           )}
           <button
             type="button"
+            aria-label="Depth Chart"
             aria-pressed={view.chart}
             title="Color the water by depth"
             onClick={() => engine.toggleChart()}
             className={`flex items-center gap-1 rounded-lg px-2.5 py-1 text-sm font-medium whitespace-nowrap compact:h-9 ${view.chart ? 'bg-gold' : 'bg-parchment hover:brightness-95'}`}
           >
-            <Layers size={15} /> Depth Chart
+            <Layers size={15} /> Depth<span className="short:hidden"> Chart</span>
           </button>
         </div>
       </div>

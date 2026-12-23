@@ -27,7 +27,7 @@ export function terrainMaterial(uniforms: TerrainUniforms): THREE.MeshLambertMat
         '#include <common>',
         /* glsl */ `#include <common>
 varying vec3 vGround; varying vec3 vUp;
-uniform sampler2D uSurface; uniform vec3 uPalette[8]; uniform float uGrid;
+uniform sampler2D uSurface; uniform vec3 uPalette[${Object.keys(SURFACES).length}]; uniform float uGrid;
 ${NOISE}
 int surfaceOf(ivec2 t) { return int(texelFetch(uSurface, clamp(t, 0, ${GRID - 1}), 0).r * 255.0 + 0.5); }
 
@@ -73,6 +73,9 @@ vec3 surfaceColor(vec2 p, float h, float steep) {
   } else if (s == 6) {
     vec2 slab = abs(fract(p * 2.0) - 0.5);
     c *= max(slab.x, slab.y) > 0.46 ? 0.82 : mix(0.96, 1.06, hash21(floor(p * 2.0)));
+  } else if (s == 8) {
+    // Smooth asphalt with a pale dashed centre on each tile.
+    c *= mix(0.92, 1.06, fine);
   }
   // Wet sand at the waterline, then a darker bed below it.
   c = mix(c, uPalette[5] * vec3(0.72, 0.74, 0.70), smoothstep(0.06, -0.08, h));
@@ -99,16 +102,16 @@ vec3 surfaceColor(vec2 p, float h, float steep) {
 export const surfacePalette = () => Object.values(SURFACES).map((s) => new THREE.Color(s.color))
 
 /** Sea level plane. Reads the heightmap so colour, clarity and foam follow the depth. */
-export function waterMaterial(heights: THREE.Texture, chart: { value: number }): THREE.ShaderMaterial {
+export function waterMaterial(heights: THREE.Texture, chart: { value: number }, light: { value: THREE.Color }): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
-    uniforms: { uHeights: { value: heights }, uTime: { value: 0 }, uChart: chart },
+    uniforms: { uHeights: { value: heights }, uTime: { value: 0 }, uChart: chart, uLight: light },
     vertexShader: /* glsl */ `
 varying vec2 vPos;
 void main() { vec4 w = modelMatrix * vec4(position, 1.0); vPos = w.xz; gl_Position = projectionMatrix * viewMatrix * w; }`,
     fragmentShader: /* glsl */ `
-varying vec2 vPos; uniform sampler2D uHeights; uniform float uTime; uniform float uChart;
+varying vec2 vPos; uniform sampler2D uHeights; uniform float uTime; uniform float uChart; uniform vec3 uLight;
 ${NOISE}
 void main() {
   bool inside = vPos.x > 0.0 && vPos.y > 0.0 && vPos.x < ${GRID}.0 && vPos.y < ${GRID}.0;
@@ -142,7 +145,46 @@ void main() {
     c = mix(c, band, uChart * 0.92);
     alpha = mix(alpha, 0.95, uChart);
   }
-  gl_FragColor = vec4(c, alpha);
+  gl_FragColor = vec4(c * mix(uLight, vec3(1.0), uChart * 0.8), alpha);
+  #include <colorspace_fragment>
+}`,
+  })
+}
+
+/** Soft pools of light under lanterns and floodlights. Added over whatever is below, and only after dark. */
+export function glowMaterial(night: { value: number }): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -8,
+    uniforms: { uNight: night },
+    vertexShader: /* glsl */ `
+varying vec2 vAt;
+void main() { vAt = uv * 2.0 - 1.0; gl_Position = projectionMatrix * viewMatrix * modelMatrix * instanceMatrix * vec4(position, 1.0); }`,
+    fragmentShader: /* glsl */ `
+varying vec2 vAt; uniform float uNight;
+void main() { float f = max(0.0, 1.0 - length(vAt)); gl_FragColor = vec4(vec3(1.0, 0.78, 0.45) * f * f * 0.55 * uNight, 1.0); }`,
+  })
+}
+
+/** Horizon to zenith, drawn on a big sphere around the camera in the close-up views. */
+export function skyMaterial(air: { value: THREE.Color }): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    depthWrite: false,
+    depthTest: false,
+    uniforms: { uAir: air },
+    vertexShader: /* glsl */ `
+varying vec3 vDir;
+void main() { vDir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+    fragmentShader: /* glsl */ `
+varying vec3 vDir; uniform vec3 uAir;
+void main() {
+  float up = clamp(normalize(vDir).y, 0.0, 1.0);
+  gl_FragColor = vec4(mix(mix(uAir, vec3(1.0), 0.25), uAir * vec3(0.42, 0.66, 0.95), pow(up, 0.55)), 1.0);
   #include <colorspace_fragment>
 }`,
   })

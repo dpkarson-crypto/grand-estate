@@ -1,47 +1,12 @@
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import type { BoatKind } from './MarinaManager'
+import { CREAM, GLASS, WHITE, WOOD, ball, base, box, cone, cylinder, hipRoof, lounger, modelMaterial, part, post, table, umbrella, windows } from './modelParts'
+import type { Parts } from './modelParts'
+import * as sport from './sportMeshes'
 import type { ObjectType } from './types'
 
 /** Low-poly model builders. Each static model is one geometry with baked vertex colours. */
-
-export const modelMaterial = () => new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true })
-
-type Transform = { at?: [number, number, number]; turn?: [number, number, number] }
-
-function part(source: THREE.BufferGeometry, color: string, { at = [0, 0, 0], turn = [0, 0, 0] }: Transform = {}): THREE.BufferGeometry {
-  const g = source.index ? source.toNonIndexed() : source
-  g.deleteAttribute('uv')
-  g.rotateX(turn[0]).rotateY(turn[1]).rotateZ(turn[2]).translate(...at)
-  const c = new THREE.Color(color)
-  const count = g.getAttribute('position').count
-  const colors = new Float32Array(count * 3)
-  for (let i = 0; i < count; i++) c.toArray(colors, i * 3)
-  g.setAttribute('color', new THREE.BufferAttribute(colors, 3))
-  return g
-}
-
-const box = (w: number, h: number, d: number) => new THREE.BoxGeometry(w, h, d)
-const cylinder = (top: number, bottom: number, h: number, sides: number) => new THREE.CylinderGeometry(top, bottom, h, sides)
-const cone = (r: number, h: number, sides: number) => new THREE.ConeGeometry(r, h, sides)
-
-/** Four-sided roof on a w x d base. The ridge runs along x. */
-const hipRoof = (w: number, d: number, h: number, ridge: number) => {
-  const x = w / 2
-  const z = d / 2
-  const r = ridge / 2
-  const a = [-x, 0, z]
-  const b = [x, 0, z]
-  const c = [x, 0, -z]
-  const e = [-x, 0, -z]
-  const p = [-r, h, 0]
-  const q = [r, h, 0]
-  const g = new THREE.BufferGeometry()
-  g.setAttribute('position', new THREE.Float32BufferAttribute([a, b, q, a, q, p, b, c, q, c, e, p, c, p, q, e, a, p].flat(), 3))
-  g.computeVertexNormals()
-  return g
-}
-
 function pineGeometry(): THREE.BufferGeometry {
   return mergeGeometries([
     part(cylinder(0.06, 0.09, 0.4, 6), '#7a4f2c', { at: [0, 0.2, 0] }),
@@ -124,7 +89,7 @@ function clubhouseGeometry(): THREE.BufferGeometry {
   const cream = '#fbf1dc'
   const trim = '#ffffff'
   const roof = '#c8553d'
-  const glass = '#6fb7cf'
+  const glass = GLASS
 
   const parts = [
     part(box(4.9, 0.5, 2.9), '#b9ab94', { at: [0, -0.19, 0] }),
@@ -179,36 +144,6 @@ export function golferModel(): { root: THREE.Group; swing: THREE.Object3D; geome
 }
 
 // ---- Resort buildings. Each is centred on its footprint with the front facing south. ----
-
-const GLASS = '#7cc3d8'
-const CREAM = '#fbf1dc'
-const WHITE = '#ffffff'
-const WOOD = '#a9743f'
-
-type Parts = THREE.BufferGeometry[]
-
-const base = (w: number, d: number, color = '#cbbfa8') => part(box(w - 0.1, 0.5, d - 0.1), color, { at: [0, -0.19, 0] })
-const ball = (r: number) => new THREE.IcosahedronGeometry(r, 0)
-const post = (x: number, z: number, h: number, color = WHITE) => part(box(0.07, h, 0.07), color, { at: [x, h / 2, z] })
-
-/** Rows of windows on the front and back walls of a block. */
-function windows(parts: Parts, xs: number[], ys: number[], front: number, back: number, w = 0.3, h = 0.32): void {
-  for (const x of xs) for (const y of ys) for (const z of [front, back]) parts.push(part(box(w, h, 0.05), GLASS, { at: [x, y, z] }))
-}
-
-function umbrella(parts: Parts, x: number, z: number, color: string): void {
-  parts.push(post(x, z, 0.55, '#f4ecd8'), part(cone(0.36, 0.18, 8), color, { at: [x, 0.6, z] }))
-}
-
-function table(parts: Parts, x: number, z: number, color: string): void {
-  parts.push(part(cylinder(0.17, 0.17, 0.04, 8), WHITE, { at: [x, 0.27, z] }))
-  for (const s of [-0.27, 0.27]) parts.push(part(box(0.12, 0.16, 0.14), WOOD, { at: [x + s, 0.14, z] }))
-  umbrella(parts, x, z, color)
-}
-
-function lounger(parts: Parts, x: number, z: number, color: string): void {
-  parts.push(part(box(0.2, 0.06, 0.42), color, { at: [x, 0.14, z] }), part(box(0.2, 0.05, 0.18), WHITE, { at: [x, 0.2, z - 0.22], turn: [0.7, 0, 0] }))
-}
 
 function flowersGeometry(): THREE.BufferGeometry {
   const parts = [part(cylinder(0.44, 0.47, 0.12, 10), '#7a5533', { at: [0, 0.03, 0] }), part(cylinder(0.4, 0.4, 0.1, 10), '#4c9a3c', { at: [0, 0.09, 0] })]
@@ -339,21 +274,6 @@ function poolGeometry(): THREE.BufferGeometry {
   return mergeGeometries(parts)
 }
 
-function tennisGeometry(): THREE.BufferGeometry {
-  const parts = [base(4, 3, '#2c6e49'), part(box(3, 0.02, 1.7), '#3d7fc4', { at: [0, 0.07, 0] })]
-  const line = (w: number, d: number, x: number, z: number) => parts.push(part(box(w, 0.012, d), WHITE, { at: [x, 0.086, z] }))
-  for (const z of [-0.85, -0.65, 0.65, 0.85]) line(3, 0.035, 0, z)
-  for (const x of [-1.5, 1.5]) line(0.035, 1.7, x, 0)
-  for (const x of [-0.8, 0.8]) line(0.035, 1.3, x, 0)
-  line(1.6, 0.035, 0, 0)
-  parts.push(part(box(0.03, 0.2, 1.9), '#e8eef0', { at: [0, 0.18, 0] }), post(0, -0.98, 0.34, '#3a3f45'), post(0, 0.98, 0.34, '#3a3f45'))
-  // Fence posts and rails, low enough to see over.
-  for (const x of [-1.9, -0.95, 0, 0.95, 1.9]) for (const z of [-1.4, 1.4]) parts.push(post(x, z, 0.5, '#1f4a35'))
-  for (const z of [-1.4, 1.4]) parts.push(part(box(3.8, 0.03, 0.03), '#1f4a35', { at: [0, 0.48, z] }))
-  for (const x of [-1.9, 1.9]) parts.push(part(box(0.03, 0.03, 2.8), '#1f4a35', { at: [x, 0.48, 0] }))
-  return mergeGeometries(parts)
-}
-
 function spaGeometry(): THREE.BufferGeometry {
   const parts = [
     base(3, 3, '#cfd8cc'),
@@ -445,7 +365,24 @@ export const MODELS: Record<Exclude<ObjectType, 'pin'>, () => THREE.BufferGeomet
   hotel: hotelGeometry,
   cottage: cottageGeometry,
   pool: poolGeometry,
-  tennis: tennisGeometry,
+  tennis: () => sport.tennisGeometry('#3d7fc4', '#2c6e49'),
+  tennisgrass: () => sport.tennisGeometry('#57b548', '#2f7d3b'),
+  tennisclay: () => sport.tennisGeometry('#c8623a', '#a94f2e'),
+  padel: sport.padelGeometry,
+  racketclub: sport.racketclubGeometry,
+  cabana: sport.cabanaGeometry,
+  volleyball: sport.volleyballGeometry,
+  watershack: sport.watershackGeometry,
+  slalom: sport.slalomGeometry,
+  ramp: sport.rampGeometry,
+  lodge: sport.lodgeGeometry,
+  treestand: sport.treestandGeometry,
+  duckblind: sport.duckblindGeometry,
+  clays: sport.claysGeometry,
+  feeder: sport.feederGeometry,
+  villa: sport.villaGeometry,
+  gate: sport.gateGeometry,
+  shed: sport.shedGeometry,
   spa: spaGeometry,
   yachtclub: yachtclubGeometry,
   slipsmall: () => slipGeometry(1, 2),
@@ -453,21 +390,6 @@ export const MODELS: Record<Exclude<ObjectType, 'pin'>, () => THREE.BufferGeomet
   slipsuper: () => slipGeometry(3, 6),
   fueldock: fueldockGeometry,
   buoy: buoyGeometry,
-}
-
-// ---- Guests ----
-
-/** A guest facing +x. The shirt is separate and white, so each guest can tint it. */
-export function guestGeometries(): { body: THREE.BufferGeometry; shirt: THREE.BufferGeometry } {
-  return {
-    body: mergeGeometries([
-      part(box(0.09, 0.2, 0.07), '#f3ead7', { at: [0, 0.1, -0.05] }),
-      part(box(0.09, 0.2, 0.07), '#f3ead7', { at: [0, 0.1, 0.05] }),
-      part(new THREE.SphereGeometry(0.085, 8, 6), '#dda37c', { at: [0, 0.52, 0] }),
-      part(cylinder(0.05, 0.11, 0.06, 8), '#f6e7bf', { at: [0, 0.6, 0] }),
-    ]),
-    shirt: part(box(0.14, 0.24, 0.21), WHITE, { at: [0, 0.32, 0] }),
-  }
 }
 
 // ---- Boats. The bow points along +x and the waterline is y = 0. ----

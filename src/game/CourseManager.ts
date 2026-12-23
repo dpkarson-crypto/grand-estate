@@ -65,7 +65,40 @@ export class CourseManager {
       if (Math.min(...this.terrain.corners(t.x, t.z)) <= WATER_LEVEL + 0.02) return { ok: false, reason: 'That needs dry land' }
       if (this.terrain.tileSurface(t.x, t.z) === Surface.Pier) return { ok: false, reason: 'That cannot go on a pier' }
     }
-    return checkMarinaPlacement(type, rect, this.terrain, this)
+    const ground = this.checkGround(type, rect)
+    return ground.ok ? checkMarinaPlacement(type, rect, this.terrain, this) : ground
+  }
+
+  /** Rules about slope, sand, water and woods. */
+  private checkGround(type: ObjectType, rect: TileRect): Result {
+    const rule = OBJECT_DEFS[type].ground
+    const { name } = OBJECT_DEFS[type]
+    if (rule === 'flat') {
+      const corners = [...tilesIn(rect)].flatMap((t) => this.terrain.corners(t.x, t.z))
+      if (Math.max(...corners) - Math.min(...corners) > 0.02) return { ok: false, reason: `The ${name} needs level ground. Use Flatten in the Land tab first` }
+    } else if (rule === 'sand') {
+      for (const t of tilesIn(rect)) {
+        const h = this.terrain.tileHeight(t.x, t.z)
+        if (this.terrain.tileSurface(t.x, t.z) !== Surface.Beach || h < 0 || h > 0.4) return { ok: false, reason: `The ${name} goes on low Beach Sand by the water` }
+      }
+    } else if (rule === 'shore') {
+      const high = Math.max(...[...tilesIn(rect)].map((t) => this.terrain.tileHeight(t.x, t.z)))
+      if (high > 0.7 || !this.waterWithin(rect, 2)) return { ok: false, reason: `The ${name} goes on low ground within 2 tiles of the water` }
+    } else if (rule === 'waterfront') {
+      if (!this.waterWithin(rect, 4)) return { ok: false, reason: `The ${name} must be within 4 tiles of the water` }
+    } else if (rule === 'woods') {
+      const near = { x: rect.x - 4, z: rect.z - 4, w: rect.w + 8, d: rect.d + 8 }
+      let trees = 0
+      for (const t of tilesIn(near)) if (['pine', 'palm'].includes(this.objectAt(t)?.type ?? '')) trees++
+      if (trees < 4) return { ok: false, reason: `The ${name} goes in the woods. Plant at least 4 trees nearby` }
+    }
+    return { ok: true }
+  }
+
+  waterWithin(rect: TileRect, reach: number): boolean {
+    const near = { x: rect.x - reach, z: rect.z - reach, w: rect.w + reach * 2, d: rect.d + reach * 2 }
+    for (const t of tilesIn(near)) if (this.terrain.depthOf(t.x, t.z) > 0) return true
+    return false
   }
 
   place(type: ObjectType, center: Tile, turn: Turn = 0): Result {
@@ -257,4 +290,11 @@ export function* tilesIn(rect: TileRect): Generator<Tile> {
   for (let z = Math.max(0, rect.z); z < Math.min(GRID, rect.z + rect.d); z++) {
     for (let x = Math.max(0, rect.x); x < Math.min(GRID, rect.x + rect.w); x++) yield { x, z }
   }
+}
+
+/** World position of a point given in a model's own space, where the front faces south. */
+export function toWorld(o: PlacedObject, x: number, z: number): { x: number; z: number } {
+  for (let i = 0; i < o.turn; i++) [x, z] = [-z, x]
+  const [w, d] = sizeOf(o.type, o.turn)
+  return { x: o.x + w / 2 + x, z: o.z + d / 2 + z }
 }

@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { CourseManager, parForYards } from './CourseManager'
-import { DAY_SECONDS, Economy, LOAN_STEP, START_CASH, newEconomy, profitOf, upkeepPerDay } from './Economy'
-import { GuestSimulator } from './GuestSimulator'
+import { AgentManager, newPerson, walkTo } from './AgentManager'
+import { EconomyManager, newEconomy, profitOf, upkeepPerDay } from './EconomyManager'
+import { EventManager } from './EventManager'
+import { DAY_SECONDS, EVENT_TIERS, LOAN_STEP, START_CASH, WAGES } from './GameBalanceConfig'
+import { StaffManager } from './StaffManager'
 import { MarinaManager, connectedPiers, tDockTiles } from './MarinaManager'
 import { SailingSimulator, Wind, bestBoom } from './SailingSimulator'
 import type { Sea } from './SailingSimulator'
@@ -9,14 +12,14 @@ import { GolfRound } from './GolfRound'
 import { GolfSimulator } from './GolfSimulator'
 import type { Ground, Obstacle } from './GolfSimulator'
 import { MAX_STEP, TerrainManager } from './TerrainManager'
-import { CLUBS, GRID, Surface, VERTS } from './types'
-import type { SculptOp } from './types'
+import { CLUBS, GRID, OBJECT_DEFS, Surface, VERTS } from './types'
+import type { ObjectType, SculptOp } from './types'
 import { History, captureWorld, parseWorld, restoreWorld, sameWorld, serializeWorld } from './WorldState'
 import type { World } from './WorldState'
 
 function worldOf(terrain: TerrainManager): World {
   const course = new CourseManager(terrain)
-  const economy = new Economy()
+  const economy = new EconomyManager()
   return { terrain, course, economy, marina: new MarinaManager(terrain, course, economy, seeded()) }
 }
 
@@ -133,6 +136,23 @@ describe('CourseManager', () => {
     c.place('pine', { x: 20, z: 20 })
     c.editTerrain(() => t.sculpt('lower', t.brush({ x: 20, z: 20 }, 3)))
     expect(c.objects.size).toBe(0)
+  })
+})
+
+describe('Ground rules', () => {
+  it('wants level ground for courts, sand for cabanas and trees for stands', () => {
+    const t = flatTerrain()
+    const c = new CourseManager(t)
+    t.sculpt('raise', { x: 40, z: 40, w: 2, d: 2 })
+    expect(c.canPlace('tennis', { x: 40, z: 40 })).toMatchObject({ ok: false, reason: expect.stringContaining('Flatten') })
+    expect(c.canPlace('tennis', { x: 60, z: 60 }).ok).toBe(true)
+    expect(c.canPlace('cabana', { x: 60, z: 60 }).ok).toBe(false)
+    expect(c.canPlace('treestand', { x: 60, z: 60 }).ok).toBe(false)
+    for (let i = 0; i < 4; i++) c.place('pine', { x: 58 + i, z: 62 })
+    expect(c.canPlace('treestand', { x: 60, z: 60 }).ok).toBe(true)
+    const shore = flatTerrain(0.2)
+    shore.surfaces.fill(Surface.Beach)
+    expect(new CourseManager(shore).canPlace('cabana', { x: 60, z: 60 }).ok).toBe(true)
   })
 })
 
@@ -298,6 +318,21 @@ describe('WorldState', () => {
     expect(steepest(world.terrain)).toBeLessThanOrEqual(MAX_STEP + 1e-4)
   })
 
+  it('opens a version 2 estate with staff, trophies and events starting fresh', () => {
+    const now = JSON.parse(serializeWorld(builtWorld().capture()))
+    const { staff: _s, condition: _c, tiers: _t, trophies: _r, shelf: _h, records: _e, prizeDays: _p, engraved: _g, events: _v, ...economy } = now.economy
+    for (const c of ['racket', 'beach', 'hunting']) {
+      delete economy.prices[c]
+      delete economy.today.income[c]
+    }
+    delete economy.today.wages
+    const parsed = parseWorld(JSON.stringify({ ...now, version: 2, economy }))
+    expect(parsed.economy!.prices.racket).toBe(1)
+    expect(parsed.economy!.staff.groundskeeper).toBe(0)
+    expect(parsed.economy!.shelf).toHaveLength(16)
+    expect(parsed.economy!.events.booked).toEqual([])
+  })
+
   it('undoes and redoes edits, and drops redo after a new edit', () => {
     const w = builtWorld()
     const history = new History()
@@ -369,7 +404,7 @@ describe('WorldState', () => {
       { ...good, version: 99 },
       { ...good, heights: good.heights.slice(1) },
       { ...good, heights: good.heights.with(0, null) },
-      { ...good, surfaces: good.surfaces.with(0, 8) },
+      { ...good, surfaces: good.surfaces.with(0, 40) },
       { ...good, objects: [{ id: 1, type: 'toString', x: 1, z: 1 }] },
       { ...good, objects: [...good.objects, good.objects[0]] },
       { ...good, holes: [{ ...good.holes[0], pinId: good.holes[0].teeId }] },
@@ -379,19 +414,19 @@ describe('WorldState', () => {
   })
 })
 
-describe('Economy', () => {
+describe('EconomyManager', () => {
   it('charges upkeep and interest, and closes the books daily', () => {
-    const e = new Economy()
+    const e = new EconomyManager()
     e.borrow()
     expect(e.state.cash).toBe(START_CASH + LOAN_STEP)
     let ended = 0
-    for (let i = 0; i < DAY_SECONDS * 10 + 1; i++) if (e.advance(0.1, 1000)) ended++
+    for (let i = 0; i < DAY_SECONDS * 10 + 1; i++) if (e.advance(0.1, { upkeep: 1000, wages: 200 })) ended++
     expect(ended).toBe(1)
-    expect(profitOf(e.state.past[0])).toBeCloseTo(-1000 - LOAN_STEP * 0.003, 0)
+    expect(profitOf(e.state.past[0])).toBeCloseTo(-1200 - LOAN_STEP * 0.003, 0)
   })
 
   it('refunds an undone build but keeps money earned since', () => {
-    const e = new Economy()
+    const e = new EconomyManager()
     const before = e.capture()
     e.build(5000)
     e.earn('golf', 100)
@@ -403,40 +438,206 @@ describe('Economy', () => {
   })
 })
 
-describe('GuestSimulator', () => {
-  function resort(prices = 1) {
-    const world = worldOf(flatTerrain())
-    const { course, terrain, economy } = world
-    course.place('clubhouse', { x: 20, z: 20 })
-    course.place('restaurant', { x: 20, z: 27 })
-    course.place('hotel', { x: 20, z: 34 }, 1)
-    for (const z of [16, 24]) {
-      course.place('tee', { x: 28, z })
-      course.place('pin', { x: 46, z })
-      terrain.paint(terrain.brush({ x: 46, z }, 5), Surface.Green)
-      course.linkHole()
-    }
-    for (const c of Object.keys(economy.state.prices)) economy.state.prices[c as 'golf'] = prices
-    const guests = new GuestSimulator(terrain, course, economy, seeded())
+/** Every system that runs the estate, stepped together as the engine does. */
+function estate(terrain: TerrainManager, build: (w: World) => void = () => {}) {
+  const world = worldOf(terrain)
+  const { course, economy, marina } = world
+  build(world)
+  const agents = new AgentManager(terrain, course, economy, seeded())
+  const staff = new StaffManager(course, economy, agents, marina)
+  const events = new EventManager(course, economy, agents, staff, seeded(5))
+  marina.onBerth = (slip, party) => agents.disembark(slip, party)
+  const step = () => {
     const { buildings, grounds } = upkeepPerDay(course.objects.values(), new Uint8Array())
-    for (let i = 0; i < DAY_SECONDS * 10 * 8; i++) {
-      guests.beginFrame(i * 16)
-      guests.step(0.1)
-      if (economy.advance(0.1, buildings + grounds)) guests.endDay()
+    economy.standing = [...course.objects.values()].reduce((sum, o) => sum + (OBJECT_DEFS[o.type].standing ?? 0), 0)
+    agents.beginFrame()
+    agents.step(0.1)
+    staff.step(0.1)
+    marina.step(0.1)
+    events.step()
+    if (economy.advance(0.1, { upkeep: buildings + grounds, wages: economy.wagesPerDay })) agents.endDay()
+  }
+  const run = (days: number, watch: () => void = () => {}) => {
+    for (let i = 0; i < days * DAY_SECONDS * 10; i++) {
+      step()
+      watch()
     }
-    return { guests, economy, profit: economy.state.past.slice(-4).reduce((sum, d) => sum + profitOf(d), 0) / 4 }
+  }
+  return { ...world, world, agents, staff, events, step, run }
+}
+
+const put = (w: World, type: ObjectType, x: number, z: number, turn: 0 | 1 | 2 | 3 = 0) => expect(w.course.place(type, { x, z }, turn)).toEqual({ ok: true })
+
+function addHole(w: World, x: number, z: number, length = 18) {
+  put(w, 'tee', x, z)
+  put(w, 'pin', x + length, z)
+  w.terrain.paint(w.terrain.brush({ x: x + length, z }, 5), Surface.Green)
+  expect(w.course.linkHole().ok).toBe(true)
+}
+
+function smallResort(w: World) {
+  put(w, 'clubhouse', 20, 20)
+  put(w, 'restaurant', 20, 27)
+  put(w, 'hotel', 20, 34, 1)
+  put(w, 'shed', 14, 20)
+  for (const z of [16, 24]) addHole(w, 28, z)
+}
+
+describe('AgentManager', () => {
+  const profitWith = (prices: number) => {
+    const e = estate(flatTerrain(), smallResort)
+    for (const c of Object.keys(e.economy.state.prices)) e.economy.state.prices[c as 'golf'] = prices
+    for (const role of ['groundskeeper', 'housekeeper'] as const) e.staff.hire(role)
+    e.run(8)
+    return { ...e, profit: e.economy.state.past.slice(-4).reduce((sum, d) => sum + profitOf(d), 0) / 4 }
   }
 
   it('runs a small resort at a profit, with every guest finding a route', () => {
-    const { guests, economy, profit } = resort()
+    const { agents, economy, profit } = profitWith(1)
     expect(profit).toBeGreaterThan(1500)
     expect(economy.state.totalGuests).toBeGreaterThan(50)
-    expect([...guests.wants.keys()].filter((w) => w.startsWith('a way to reach'))).toEqual([])
-    for (const s of guests.stats.values()) expect(s.inUse).toBeGreaterThanOrEqual(0)
+    expect([...agents.wants.keys()].filter((w) => w.startsWith('a way to reach'))).toEqual([])
+    for (const s of agents.stats.values()) expect(s.inUse).toBeGreaterThanOrEqual(0)
+    expect(profitWith(2).profit).toBeLessThan(profit)
   })
 
-  it('loses money when prices are extreme', () => {
-    expect(resort(2).profit).toBeLessThan(resort(1).profit)
+  it('frees every seat, room and tee once the guests have gone', () => {
+    const e = estate(flatTerrain(), smallResort)
+    e.run(3)
+    for (const [id, s] of e.agents.stats) {
+      const held = e.agents.guests.filter((g) => g.targetId === id || g.roomId === id).length
+      expect(s.inUse).toBe(held)
+    }
+  })
+
+  it('goes round water and cliffs, over piers, and faster on paths', () => {
+    const terrain = flatTerrain()
+    // A channel right across the map, with one pier over it.
+    terrain.sculpt('flatten', { x: 0, z: 40, w: GRID, d: 4 }, -1.5)
+    const { agents } = estate(terrain)
+    const goal = { x: 30, z: 60, w: 1, d: 1 }
+    expect(agents.finder.find({ x: 30, z: 20 }, goal)).toEqual([])
+    for (let z = 34; z < 50; z++) if (terrain.tileHeight(50, z) < 0.3) terrain.setPier({ x: 50, z }, true)
+    agents.beginFrame()
+    const route = agents.finder.find({ x: 30, z: 20 }, goal)!
+    expect(route.length).toBeGreaterThan(40)
+    for (const t of route) expect(terrain.tileHeight(t.x, t.z) > 0 || terrain.tileSurface(t.x, t.z) === Surface.Pier).toBe(true)
+
+    const time = (surface: Surface) => {
+      const t = flatTerrain()
+      t.surfaces.fill(surface)
+      const { finder } = estate(t).agents
+      const p = newPerson(1, 10.5, 10.5, '', '')
+      let s = 0
+      while (walkTo(p, { x: 40, z: 10, w: 1, d: 1 }, finder, 0.05) !== 'arrived' && s < 200) s += 0.05
+      return s
+    }
+    expect(time(Surface.Grass) / time(Surface.Path)).toBeCloseTo(1.5, 1)
+    expect(time(Surface.CartPath)).toBeLessThan(time(Surface.Path))
+  })
+
+  it('books courts in pairs and plays rallies', () => {
+    const e = estate(flatTerrain(), (w) => {
+      put(w, 'clubhouse', 20, 20)
+      put(w, 'tennis', 28, 20)
+      put(w, 'padel', 28, 26)
+    })
+    let most = 0
+    e.run(3, () => {
+      for (const r of e.agents.rallies.values()) most = Math.max(most, r.players.length)
+    })
+    expect(most).toBeGreaterThanOrEqual(2)
+    expect(e.economy.state.past.reduce((sum, d) => sum + d.income.racket, 0)).toBeGreaterThan(200)
+  })
+
+  it('gives the player a court to themselves', () => {
+    const e = estate(flatTerrain(), (w) => {
+      put(w, 'clubhouse', 20, 20)
+      put(w, 'tennis', 28, 20)
+    })
+    e.run(2)
+    const court = [...e.course.objects.values()].find((o) => o.type === 'tennis')!
+    e.agents.reserve(court.id)
+    e.run(1, () => expect(e.agents.guests.some((g) => g.targetId === court.id && g.activity === 'rally')).toBe(false))
+    e.agents.closed.delete(court.id)
+  })
+})
+
+describe('StaffManager', () => {
+  it('needs a shed, pays wages at midnight and keeps the course in shape', () => {
+    const bare = estate(flatTerrain(), (w) => put(w, 'clubhouse', 20, 20))
+    expect(bare.staff.hire('groundskeeper').ok).toBe(false)
+
+    const left = estate(flatTerrain(), smallResort)
+    left.run(6)
+    const kept = estate(flatTerrain(), smallResort)
+    kept.staff.hire('groundskeeper')
+    kept.staff.hire('housekeeper')
+    kept.run(6)
+    const [hole] = kept.course.holes
+    expect(kept.economy.conditionOf(hole.id)).toBeGreaterThan(75)
+    expect(left.economy.conditionOf(hole.id)).toBeLessThan(50)
+    expect(kept.economy.state.past[0].wages).toBe(WAGES.groundskeeper + WAGES.housekeeper)
+    expect(kept.staff.hire('pro').ok).toBe(false)
+  })
+})
+
+describe('EventManager', () => {
+  const club = () => {
+    const e = estate(flatTerrain(), (w) => {
+      put(w, 'clubhouse', 20, 20)
+      put(w, 'restaurant', 20, 27)
+      put(w, 'tennis', 30, 20)
+      put(w, 'tennisclay', 30, 26)
+    })
+    e.step()
+    return e
+  }
+
+  it('checks what a tournament needs before taking the fee', () => {
+    const e = club()
+    expect(e.events.book('golf', 'mixer', '', 1).ok).toBe(false)
+    expect(e.economy.state.cash).toBe(START_CASH)
+    expect(e.events.book('racket', 'mixer', 'The Karson Cup', 1)).toEqual({ ok: true })
+    expect(e.economy.state.cash).toBe(START_CASH - EVENT_TIERS.mixer.fee)
+    expect(e.events.book('racket', 'mixer', '', 1).ok).toBe(false)
+  })
+
+  it('opens at 8, draws a crowd, surges prices and closes at 6 with a summary', () => {
+    const e = club()
+    e.events.book('racket', 'mixer', 'The Karson Cup', 1)
+    let crowd = 0
+    let surge = 1
+    const hours: number[] = []
+    e.run(1.7, () => {
+      if (e.events.live) hours.push(e.economy.hour)
+      crowd = Math.max(crowd, e.agents.guests.filter((g) => g.kind === 'spectator').length)
+      surge = Math.max(surge, e.economy.surge)
+    })
+    expect(Math.min(...hours)).toBeCloseTo(8, 0)
+    expect(Math.max(...hours)).toBeCloseTo(18, 0)
+    expect(crowd).toBeGreaterThan(8)
+    expect(surge).toBe(1.5)
+    expect(e.economy.surge).toBe(1)
+    const { summary } = e.economy.state.events
+    expect(summary).toMatchObject({ name: 'The Karson Cup', kind: 'racket' })
+    expect(summary!.tickets).toBeGreaterThan(500)
+    expect(summary!.concessions).toBeGreaterThan(0)
+    expect(summary!.board).toHaveLength(6)
+  })
+
+  it('pays the purse and engraves a trophy for a win, and survives a save', () => {
+    const e = club()
+    e.events.book('racket', 'mixer', 'The Karson Cup', 1)
+    while (!e.events.live) e.step()
+    const { cash } = e.economy.state
+    const event = e.events.finish({ value: 99, label: '7-0' }, false, String, () => 1)!
+    expect(event.prize).toBe(EVENT_TIERS.mixer.purse)
+    expect(e.economy.state.cash).toBe(cash + event.prize)
+    expect(e.events.finish({ value: 99, label: '7-0' }, false, String, () => 1)).toBeNull()
+    const saved = parseWorld(serializeWorld(captureWorld(e.world)))
+    expect(saved.economy).toEqual(e.economy.state)
+    expect(Object.values(saved.economy!.engraved)[0]).toContain('The Karson Cup')
   })
 })
 
@@ -495,6 +696,25 @@ describe('MarinaManager', () => {
     expect([...states].sort()).toEqual(['arriving', 'docked', 'leaving'])
     expect(h.economy.state.boatVisits).toBeGreaterThan(1)
     expect(h.economy.state.today.income.marina).toBeGreaterThan(400)
+  })
+
+  it('lands passengers on the pier, whatever the size of the boat', () => {
+    const terrain = flatTerrain()
+    for (let z = 41; z < VERTS; z++) for (let x = 0; x < VERTS; x++) terrain.heights[z * VERTS + x] = -2
+    terrain.settle()
+    for (const t of column(50, 41, 14)) terrain.setPier(t, true)
+    const e = estate(terrain, (w) => {
+      put(w, 'clubhouse', 50, 30)
+      put(w, 'yachtclub', 56, 38)
+      put(w, 'slipsuper', 52, 50)
+      put(w, 'slipmedium', 52, 45)
+    })
+    for (const slip of [...e.course.objects.values()].filter((o) => o.type.startsWith('slip'))) {
+      e.agents.beginFrame()
+      e.agents.disembark(slip, 2)
+      const g = e.agents.guests.at(-1)!
+      expect(e.agents.finder.find({ x: Math.floor(g.x), z: Math.floor(g.z) }, { x: 50, z: 30, w: 3, d: 3 })!.length).toBeGreaterThan(5)
+    }
   })
 
   it('sends no boats to a slip without a channel', () => {

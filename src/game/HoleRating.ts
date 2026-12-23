@@ -73,5 +73,3 @@ export function rateHole(hole: Hole, terrain: TerrainManager, course: CourseMana
   const worst = parts.reduce((w, p) => (p.max - p.got > w.max - w.got ? p : w))
   return { quality, tip: quality >= 95 ? '' : worst.tip }
 }
-
-export const greenFee = (quality: number) => 40 + quality * 1.1

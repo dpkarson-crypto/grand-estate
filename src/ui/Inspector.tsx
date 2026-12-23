@@ -1,5 +1,6 @@
-import { Sailboat, Shovel } from 'lucide-react'
+import { Play, Sailboat, Shovel } from 'lucide-react'
 import type { GameEngine, SelectedView } from '../game/GameEngine'
+import { TIERS } from '../game/EconomyManager'
 import { money } from './format'
 
 const STATUS: Record<string, string> = {
@@ -10,13 +11,30 @@ const STATUS: Record<string, string> = {
   'cut off': 'No deep channel to the sea. Dredge one so boats can reach it',
 }
 
+const TIER_NAMES = { low: 'Low', fair: 'Fair', luxury: 'Luxury' }
+const TIER_NOTES = {
+  low: 'More guests say yes, and they enjoy the bargain',
+  fair: 'A standard price for a standard mood',
+  luxury: 'Nearly half as much again, but guests may walk away grumbling',
+}
+
 /** Facts and actions for the building or slip the player clicked. */
 export function Inspector({ engine, selected }: { engine: GameEngine; selected: SelectedView }) {
-  const { slip } = selected
+  const { slip, tier, condition, profit, hole } = selected
+  const place = hole?.id ?? selected.id
   const primary = 'flex items-center justify-center gap-1.5 rounded-lg py-1.5 font-medium compact:h-11'
   return (
     <>
       {slip && <p className={`text-sm ${slip.status === 'cut off' ? 'font-medium text-flag' : ''}`}>{STATUS[slip.status]}</p>}
+      {slip?.note && <p className="text-sm font-medium text-flag">{slip.note}</p>}
+      {condition !== null && (
+        <div>
+          <p className="flex justify-between text-sm"><span>Condition</span> <span className="font-semibold tabular-nums">{condition}%</span></p>
+          <div className="mt-0.5 h-2 overflow-hidden rounded bg-parchment" aria-hidden="true">
+            <div className={`h-full ${condition >= 75 ? 'bg-club' : condition >= 50 ? 'bg-gold' : 'bg-flag'}`} style={{ width: `${condition}%` }} />
+          </div>
+        </div>
+      )}
       <dl className="flex flex-col gap-0.5 text-sm">
         {selected.facts.map(([name, value]) => (
           <div key={name} className="flex justify-between gap-3">
@@ -24,7 +42,39 @@ export function Inspector({ engine, selected }: { engine: GameEngine; selected: 
             <dd className="text-right font-medium tabular-nums">{value}</dd>
           </div>
         ))}
+        {profit !== null && (
+          <div className="flex justify-between gap-3 border-t-2 border-parchment pt-0.5 font-semibold">
+            <dt>Profit yesterday</dt>
+            <dd className={`tabular-nums ${profit < 0 ? 'text-flag' : 'text-club'}`}>{money(profit)}</dd>
+          </div>
+        )}
       </dl>
+      {tier && (
+        <div>
+          <label className="flex items-center justify-between text-sm font-medium">
+            <span>Price</span>
+            <span className="font-semibold">{TIER_NAMES[tier]}</span>
+          </label>
+          <input
+            type="range"
+            min={0}
+            max={2}
+            step={1}
+            value={TIERS.indexOf(tier)}
+            aria-label="Price level"
+            aria-valuetext={TIER_NAMES[tier]}
+            onChange={(e) => engine.setTier(place, TIERS[Number(e.currentTarget.value)])}
+            className="mt-1 h-6 w-full accent-club compact:h-9"
+          />
+          <div className="flex justify-between text-xs" aria-hidden="true">{TIERS.map((t) => <span key={t}>{TIER_NAMES[t]}</span>)}</div>
+          <p className="mt-1 text-sm">{TIER_NOTES[tier]}</p>
+        </div>
+      )}
+      {hole && (
+        <button type="button" onClick={() => engine.playHole(hole.id)} className={`${primary} bg-club text-cream hover:bg-pine`}>
+          <Play size={17} /> Play Hole {hole.number}
+        </button>
+      )}
       {slip?.status === 'yours' && (
         <>
           <button type="button" onClick={() => engine.goSailing(selected.id)} className={`${primary} bg-club text-cream hover:bg-pine`}>

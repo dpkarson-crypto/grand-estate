@@ -61,3 +61,38 @@ button:not(:disabled) {
   outline: 3px solid var(--color-gold);
   outline-offset: 2px;
 }
+
+/* Thought bubbles over guests' heads. Placed by the renderer. */
+.thought {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.15rem 0.55rem 0.15rem 0.25rem;
+  border: 2px solid var(--color-pine);
+  border-radius: 999px;
+  background: var(--color-cream);
+  font-size: 0.8rem;
+  font-weight: 500;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.thought::after {
+  content: '';
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  width: 0.4rem;
+  height: 0.4rem;
+  margin: 0.05rem 0 0 -0.2rem;
+  border: 2px solid var(--color-pine);
+  border-radius: 50%;
+  background: var(--color-cream);
+}
+
+.thought[data-tone='bad'] {
+  background: #ffe3d8;
+}

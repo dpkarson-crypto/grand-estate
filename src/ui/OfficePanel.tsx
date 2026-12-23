@@ -1,13 +1,16 @@
 import { Minus, Plus } from 'lucide-react'
 import { useState } from 'react'
-import { CATEGORIES, LOAN_STEP, MAX_LOAN, MAX_PRICE, MIN_PRICE, incomeOf, profitOf } from '../game/Economy'
+import { CATEGORIES, incomeOf, profitOf } from '../game/EconomyManager'
+import { LOAN_STEP, MAX_LOAN, MAX_PRICE, MIN_PRICE, WAGES } from '../game/GameBalanceConfig'
+import { ROLE_INFO } from '../game/StaffManager'
 import type { EstateView, GameEngine } from '../game/GameEngine'
 import { CATEGORY_NAMES } from '../game/types'
 import { money } from './format'
 
-type Tab = 'goals' | 'money' | 'prices'
+type Tab = 'goals' | 'staff' | 'money' | 'prices'
 const TABS: { id: Tab; name: string }[] = [
   { id: 'goals', name: 'Goals' },
+  { id: 'staff', name: 'Staff' },
   { id: 'money', name: 'Money' },
   { id: 'prices', name: 'Prices' },
 ]
@@ -48,8 +51,37 @@ function Goals({ estate }: { estate: EstateView }) {
         <Row name="Expected arrivals">{Math.round(estate.arrivals)} a day</Row>
         <Row name="Rooms taken">{estate.rooms.taken} of {estate.rooms.total}</Row>
         <Row name="Boats visiting">{estate.boats} for {estate.slips} slips</Row>
-        <Row name="Club prestige">{Math.floor(estate.prestige)}</Row>
+        <Row name="Guest reviews">{(estate.rating / 20).toFixed(1)} of 5</Row>
+        <Row name="Reputation points">{Math.floor(estate.prestige)}</Row>
       </dl>
+    </>
+  )
+}
+
+function Staff({ engine, estate }: { engine: GameEngine; estate: EstateView }) {
+  const step = 'grid size-8 shrink-0 place-items-center rounded-lg bg-parchment enabled:hover:brightness-95 disabled:opacity-40 compact:size-10'
+  const first = estate.staff.find((s) => s.block)?.block
+  return (
+    <>
+      <p className="text-sm">
+        Wages are {money(estate.wages)} a day, paid at midnight. {estate.staff.every((s) => s.block === first) && first && <span className="font-semibold text-flag">{first}.</span>}
+      </p>
+      <ul className="flex flex-col gap-2">
+        {estate.staff.map(({ role, count, block }) => {
+          const { name, duty } = ROLE_INFO[role]
+          return (
+            <li key={role} className="rounded-lg bg-parchment/60 px-2 py-1.5">
+              <div className="flex items-center gap-1.5">
+                <span className="flex-1 text-sm leading-tight font-semibold">{name}<span className="block font-normal">{money(WAGES[role])} a day</span></span>
+                <button type="button" className={step} aria-label={`Let a ${name} go`} disabled={!count} onClick={() => engine.fire(role)}><Minus size={15} /></button>
+                <span className="w-5 text-center font-semibold tabular-nums">{count}</span>
+                <button type="button" className={step} aria-label={`Hire a ${name}`} title={block ?? undefined} disabled={block !== null} onClick={() => engine.hire(role)}><Plus size={15} /></button>
+              </div>
+              <p className="text-xs">{block && block !== first ? block : duty}</p>
+            </li>
+          )
+        })}
+      </ul>
     </>
   )
 }
@@ -92,13 +124,14 @@ function Money({ engine, estate }: { engine: GameEngine; estate: EstateView }) {
         ))}
         <Row name="Income" strong>{money(incomeOf(day))}</Row>
         <Row name="Running costs">{money(-day.upkeep)}</Row>
+        <Row name="Wages">{money(-day.wages)}</Row>
         <Row name="Loan interest">{money(-day.interest)}</Row>
         <Row name="Profit" strong><span className={profitOf(day) < 0 ? 'text-flag' : 'text-club'}>{money(profitOf(day))}</span></Row>
         <Row name="Building work">{money(-day.build)}</Row>
         <Row name="Prizes and rewards">{money(day.rewards)}</Row>
       </dl>
       <p className="text-sm">
-        Running costs are {money(estate.upkeep.buildings)} a day for buildings and {money(estate.upkeep.grounds)} for grounds.
+        Due at midnight: {money(estate.upkeep.buildings)} for buildings, {money(estate.upkeep.grounds)} for grounds and {money(estate.wages)} in wages.
       </p>
       {estate.profits.length > 1 && <Profits values={estate.profits} />}
       <div>
@@ -142,14 +175,14 @@ export function OfficePanel({ engine, estate }: { engine: GameEngine; estate: Es
   const [tab, setTab] = useState<Tab>('goals')
   return (
     <>
-      <div className="flex gap-1" role="tablist" aria-label="Office">
+      <div className="flex gap-1" role="tablist" aria-label="Staff and finances">
         {TABS.map(({ id, name }) => (
           <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => setTab(id)} className={`flex-1 rounded-lg py-1 text-sm font-medium compact:h-10 ${tab === id ? 'bg-club text-cream' : 'hover:bg-parchment'}`}>
             {name}
           </button>
         ))}
       </div>
-      {tab === 'goals' ? <Goals estate={estate} /> : tab === 'money' ? <Money engine={engine} estate={estate} /> : <Prices engine={engine} estate={estate} />}
+      {tab === 'goals' ? <Goals estate={estate} /> : tab === 'staff' ? <Staff engine={engine} estate={estate} /> : tab === 'money' ? <Money engine={engine} estate={estate} /> : <Prices engine={engine} estate={estate} />}
     </>
   )
 }
