@@ -179,6 +179,12 @@ export interface Person {
   leg: number
   goal: string
   tripTime: number
+  /** Height to draw at, when not standing on the ground. */
+  y?: number
+  /** Lean to the right, in radians. */
+  tilt?: number
+  /** Seconds since a racket was last swung. Without it, guests swing in time. */
+  swing?: number
 }
 
 const TRIP_TIMEOUT = 150

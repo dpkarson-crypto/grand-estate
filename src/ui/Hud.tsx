@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { GameEngine } from '../game/GameEngine'
 import { BuildToolbar } from './BuildToolbar'
 import { FilePanel } from './FilePanel'
+import { MiniPanel } from './MiniPanels'
 import { SailPanel } from './SailPanel'
 import { SidePanel } from './SidePanel'
 import type { Side } from './SidePanel'
@@ -25,10 +26,10 @@ export function Hud({ engine }: { engine: GameEngine }) {
   const compact = useMediaQuery(COMPACT)
   // Kept here so the same panel is open again after a round of golf or a sail.
   const [side, setSide] = useState<Side>(compact ? null : 'office')
-  const building = !view.play && !view.sail
+  const building = !view.play && !view.sail && !view.mini
   // Small screens show a panel or the tools, not both.
   const covered = building && compact && (side !== null || view.selected !== null)
-  const message = view.sail?.message || (view.play ? null : view.notice?.text)
+  const message = view.sail?.message || view.mini?.message || (view.play || view.mini ? null : view.notice?.text)
   const bottom = useRef<HTMLDivElement>(null)
 
   // Tell the camera how much of the view the bottom panel hides.
@@ -64,10 +65,10 @@ export function Hud({ engine }: { engine: GameEngine }) {
           )}
         </div>
         <div className="flex w-full items-end justify-center gap-3 compact:flex-col compact:gap-2.5 short:!flex-row">
-          <div ref={bottom} className="flex w-full max-w-max min-w-0 justify-center has-[[aria-label='Swing_controls']]:max-w-3xl has-[[aria-label='Sailing_controls']]:max-w-3xl compact:order-2 compact:self-center short:!order-none">
-            {view.play ? <SwingPanel engine={engine} play={view.play} /> : view.sail ? <SailPanel engine={engine} sail={view.sail} /> : <div className={`max-w-full ${covered ? 'hidden' : ''}`}><BuildToolbar engine={engine} view={view} /></div>}
+          <div ref={bottom} className="flex w-full max-w-max min-w-0 justify-center has-[[aria-label$='_controls']]:max-w-3xl has-[[aria-label$='_controls']]:flex-1 compact:order-2 compact:self-center short:!order-none">
+            {view.play ? <SwingPanel engine={engine} play={view.play} /> : view.sail ? <SailPanel engine={engine} sail={view.sail} /> : view.mini ? <MiniPanel engine={engine} mini={view.mini} /> : <div className={`max-w-full ${covered ? 'hidden' : ''}`}><BuildToolbar engine={engine} view={view} /></div>}
           </div>
-          <div className={`flex flex-col gap-2.5 compact:flex-row short:!flex-col ${covered ? 'hidden' : ''}`}>
+          <div className={`flex flex-col gap-2.5 compact:flex-row short:!flex-col ${covered || view.mini ? 'hidden' : ''}`}>
             <button type="button" className={round} title="Rotate view left (Q)" aria-label="Rotate view left" onClick={() => engine.rotateCamera(1)}>
               <RotateCw size={20} />
             </button>

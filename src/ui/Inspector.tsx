@@ -70,6 +70,11 @@ export function Inspector({ engine, selected }: { engine: GameEngine; selected: 
           <p className="mt-1 text-sm">{TIER_NOTES[tier]}</p>
         </div>
       )}
+      {selected.play && (
+        <button type="button" onClick={() => engine.playAt(selected.id)} className={`${primary} bg-club text-cream hover:bg-pine`}>
+          <Play size={17} /> {selected.play.label}
+        </button>
+      )}
       {hole && (
         <button type="button" onClick={() => engine.playHole(hole.id)} className={`${primary} bg-club text-cream hover:bg-pine`}>
           <Play size={17} /> Play Hole {hole.number}

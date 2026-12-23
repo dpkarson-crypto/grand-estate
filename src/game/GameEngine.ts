@@ -15,6 +15,8 @@ import { TerrainManager } from './TerrainManager'
 import { CLUB_ORDER, OBJECT_DEFS, ROLES, Surface, isCourt, isLodging, isSlip } from './types'
 import type { BrushSize, Category, ClubId, Hole, PlacedObject, Result, Role, Tile, TileRect, Tool, Turn } from './types'
 import { WorldRenderer } from './WorldRenderer'
+import { MatchGame, SkiGame, skiLaunch } from './MiniGames'
+import type { MiniGame, MiniView } from './MiniGames'
 import { History, captureWorld, parseWorld, restoreWorld, serializeWorld } from './WorldState'
 import type { World, WorldState } from './WorldState'
 
@@ -81,6 +83,8 @@ export interface SelectedView {
   /** Takings less running costs for the last full day. */
   profit: number | null
   hole: { id: number; number: number } | null
+  /** What the player can do here. */
+  play: { label: string; block: string | null } | null
   slip: { status: SlipStatus; boat: string; cost: number; note: string | null } | null
 }
 
@@ -111,6 +115,7 @@ export interface GameView {
   estate: EstateView
   selected: SelectedView | null
   sail: SailView | null
+  mini: MiniView | null
   holes: HoleView[]
   hasTee: boolean
   hasPin: boolean
@@ -133,6 +138,9 @@ const VIEW_MS = 250
 const SAIL_VIEW_MS = 100
 const AUTOSAVE_EVERY_MS = 10_000
 const LOANER = -1
+/** Fingers rather than a mouse. */
+const COARSE = window.matchMedia('(pointer: coarse)').matches
+const DIRECTIONS = ['arrowleft', 'arrowright', 'arrowup', 'arrowdown', 'a', 'd', 'w', 's']
 
 interface Point {
   x: number
@@ -155,7 +163,7 @@ export class GameEngine {
   readonly wind = new Wind()
   /** The boat being sailed, if any. */
   sail: { boat: SailingSimulator; slipId: number; message: string; messageUntil: number; prize: number } | null = null
-  private autoTrim = window.matchMedia('(pointer: coarse)').matches
+  private autoTrim = COARSE
   private speed: Speed = 1
   private chart = false
   private turn: Turn = 0
@@ -166,6 +174,10 @@ export class GameEngine {
   private tapFrom: Point | null = null
   readonly renderer: WorldRenderer
   round: GolfRound | null = null
+  /** A close-up mini-game: tennis, padel or the jet ski. */
+  mini: MiniGame | null = null
+  /** The mouse has moved since a direction key was last used, so it does the aiming. */
+  private mouseAims = false
   private tool: Tool | null = null
   private brush: BrushSize = 3
   private notice: GameView['notice'] = null
@@ -340,6 +352,7 @@ export class GameEngine {
         return this.terrain.tileSurface(tile.x, tile.z) === Surface.Pier || (o !== null && o.type !== 'buoy')
       },
     }
+    this.leaveMini()
     if (!this.sail) this.renderer.saveView()
     this.round = null
     this.tool = null
@@ -357,6 +370,67 @@ export class GameEngine {
   restartSail(): void {
     const id = this.sail?.slipId
     if (id !== undefined) this.goSailing(id)
+  }
+
+  /** Play the game that belongs to a building. */
+  playAt(id: number): void {
+    const place = this.course.objects.get(id)
+    if (!place) return
+    this.endStroke()
+    const block = this.playBlock(place)
+    if (block) return this.say(block)
+    let game: MiniGame | null = null
+    if (isCourt(place.type)) game = new MatchGame(this.world, { ...place, type: place.type }, 0.32 + this.economy.stars * 0.07, null)
+    else if (place.type === 'watershack') game = new SkiGame(this.world, place, skiLaunch(this.world, place)!, null)
+    if (game) this.begin(game)
+  }
+
+  /** Why the game at a building cannot start, or null when it can. */
+  private playBlock(place: PlacedObject): string | null {
+    if (place.type === 'watershack' && !skiLaunch(this.world, place)) return 'There is no open water near this Shack'
+    return null
+  }
+
+  private begin(game: MiniGame): void {
+    if (this.mini) this.agents.closed.delete(this.mini.placeId)
+    else if (!this.round && !this.sail) this.renderer.saveView()
+    this.round = this.sail = null
+    this.tool = null
+    this.selectedId = null
+    this.turning.clear()
+    this.mouseAims = false
+    this.mini = game
+    if (game.kind !== 'ski') this.agents.reserve(game.placeId)
+    this.renderer.setCursor(null)
+    this.showChart()
+    this.publish()
+  }
+
+  private leaveMini(): void {
+    if (this.mini) this.agents.closed.delete(this.mini.placeId)
+    this.mini = null
+  }
+
+  /** Play the same game again. */
+  replay(): void {
+    if (this.mini) this.playAt(this.mini.placeId)
+  }
+
+  /** Hold and release the swing. */
+  pressAction(held: boolean): void {
+    if (held) {
+      this.turning.add(' ')
+      this.mini?.press()
+    } else {
+      this.turning.delete(' ')
+      this.mini?.release()
+    }
+    this.publish()
+  }
+
+  choose(index: number): void {
+    this.mini?.choose(index)
+    this.publish()
   }
 
   toggleAutoTrim(): void {
@@ -437,6 +511,7 @@ export class GameEngine {
     const tee = hole && this.course.objects.get(hole.teeId)
     const pin = hole && this.course.objects.get(hole.pinId)
     if (!hole || !tee || !pin) return
+    this.leaveMini()
     if (!this.round) this.renderer.saveView()
     this.sail = null
     this.tool = null
@@ -453,6 +528,8 @@ export class GameEngine {
   /** Leave golf or sailing and go back to building. */
   exitPlay(): void {
     if (!this.playing) return
+    // Guests may use the court again. Everything else kept running.
+    this.leaveMini()
     this.round = null
     this.sail = null
     this.turning.clear()
@@ -500,6 +577,7 @@ export class GameEngine {
     this.live(dt)
     if (this.round) this.updateRound(this.round, dt)
     else if (this.sail) this.updateSail(this.sail, dt, now)
+    else if (this.mini) this.updateMini(this.mini, dt)
     else this.updateBuild(now)
     this.renderer.render({
       round: this.round,
@@ -508,9 +586,9 @@ export class GameEngine {
       staff: this.staff.members,
       rallies: this.agents.rallies.values(),
       hour: this.economy.hour,
-      shot: null,
+      mini: this.mini?.scene() ?? null,
     })
-    if (now - this.publishedAt > (this.sail ? SAIL_VIEW_MS : VIEW_MS)) this.publish()
+    if (now - this.publishedAt > (this.sail || this.mini ? SAIL_VIEW_MS : VIEW_MS)) this.publish()
     if (now - this.savedAt > AUTOSAVE_EVERY_MS && !this.stroke) this.saveNow()
   }
 
@@ -574,6 +652,14 @@ export class GameEngine {
     state.goalsDone.push(goal.id)
     this.economy.reward(goal.reward)
     this.say(`Goal reached: ${goal.text}. +$${goal.reward.toLocaleString('en-US')}`)
+  }
+
+  private updateMini(mini: MiniGame, dt: number): void {
+    if (COARSE) this.turning.add('throttle')
+    const pointer = this.pointer && this.mouseAims ? this.renderer.ray(this.pointer.x, this.pointer.y) : null
+    const events = mini.update(dt, this.turning, pointer)
+    if (events.length) this.publish()
+    if (events.includes('over') || events.includes('finish')) this.scheduleSave()
   }
 
   private updateSail(sail: NonNullable<GameEngine['sail']>, dt: number, now: number): void {
@@ -773,6 +859,7 @@ export class GameEngine {
     canvas.addEventListener('pointermove', (e) => (e.pointerType === 'touch' ? this.onTouchMove(e) : this.onPointerMove(e)), options)
     canvas.addEventListener('pointerleave', () => (this.pointer = null), options)
     const release = () => {
+      if (this.mini) this.pressAction(false)
       this.endStroke()
       this.panFrom = null
       canvas.style.cursor = ''
@@ -793,7 +880,14 @@ export class GameEngine {
     window.addEventListener('pagehide', () => this.saveNow(), options)
     document.addEventListener('visibilitychange', () => document.hidden && this.saveNow(), options)
     window.addEventListener('keydown', (e) => this.onKeyDown(e), options)
-    window.addEventListener('keyup', (e) => this.turning.delete(e.key.toLowerCase()), options)
+    window.addEventListener(
+      'keyup',
+      (e) => {
+        if (e.key === ' ' && this.mini) this.pressAction(false)
+        this.turning.delete(e.key.toLowerCase())
+      },
+      options,
+    )
     window.addEventListener(
       'blur',
       () => {
@@ -818,6 +912,11 @@ export class GameEngine {
       return
     }
     if (e.button !== 0) return
+    if (this.mini) {
+      this.mouseAims = true
+      this.pressAction(true)
+      return
+    }
     const hit = this.renderer.pick(e.clientX, e.clientY)
     if (!hit) return
     if (this.round) {
@@ -847,6 +946,13 @@ export class GameEngine {
   private onTouchDown(e: PointerEvent): void {
     const point = { x: e.clientX, y: e.clientY }
     this.renderer.canvas.setPointerCapture(e.pointerId)
+    if (this.mini) {
+      // Hold where the ball should go, and lift to hit it there.
+      this.pointer = point
+      this.mouseAims = true
+      this.pressAction(true)
+      return
+    }
     this.touches.set(e.pointerId, point)
     if (this.touches.size === 2) {
       this.cancelTouch(e.timeStamp)
@@ -873,6 +979,10 @@ export class GameEngine {
   }
 
   private onTouchMove(e: PointerEvent): void {
+    if (this.mini) {
+      this.pointer = { x: e.clientX, y: e.clientY }
+      return
+    }
     const last = this.touches.get(e.pointerId)
     if (!last) return
     const point = { x: e.clientX, y: e.clientY }
@@ -894,6 +1004,7 @@ export class GameEngine {
   }
 
   private onTouchEnd(e: PointerEvent, lifted: boolean): void {
+    if (this.mini) return this.pressAction(false)
     if (!this.touches.delete(e.pointerId)) return
     if (this.touchMode === 'pan' && lifted && this.tapFrom && !this.sail) this.select(this.renderer.pickObject(e.clientX, e.clientY))
     if (this.touchMode === 'place' && lifted) {
@@ -922,6 +1033,7 @@ export class GameEngine {
 
   private onPointerMove(e: PointerEvent): void {
     this.pointer = { x: e.clientX, y: e.clientY }
+    this.mouseAims = true
     if (this.panFrom) {
       this.renderer.pan(e.clientX - this.panFrom.x, e.clientY - this.panFrom.y)
       this.panFrom = this.pointer
@@ -940,12 +1052,26 @@ export class GameEngine {
       return
     }
     if (e.ctrlKey || e.metaKey || e.altKey) return
+    if (this.mini) {
+      if (key === 'escape') this.exitPlay()
+      else if (key === ' ') {
+        e.preventDefault()
+        ;(document.activeElement as HTMLElement | null)?.blur()
+        if (!e.repeat) this.pressAction(true)
+      } else if (DIRECTIONS.includes(key)) {
+        e.preventDefault()
+        // Arrow keys aim as well as move, so they take over from the mouse.
+        if (key.startsWith('arrow')) this.mouseAims = false
+        this.turning.add(key)
+      } else if (Number(key)) this.choose(Number(key) - 1)
+      return
+    }
     if (!e.repeat && (key === 'q' || key === 'e')) this.rotateCamera(key === 'q' ? 1 : -1)
 
     if (this.sail) {
       if (key === 'escape') this.exitPlay()
       else if (key === 't' && !e.repeat) this.toggleAutoTrim()
-      else if (['arrowleft', 'arrowright', 'arrowup', 'arrowdown', 'a', 'd', 'w', 's'].includes(key)) {
+      else if (DIRECTIONS.includes(key)) {
         e.preventDefault()
         this.turning.add(key)
       }
@@ -973,7 +1099,7 @@ export class GameEngine {
 
   /** In a mini-game, when building is on hold. */
   private get playing(): boolean {
-    return this.round !== null || this.sail !== null
+    return this.round !== null || this.sail !== null || this.mini !== null
   }
 
   private get world(): World {
@@ -1090,6 +1216,7 @@ export class GameEngine {
       estate: this.estateView(),
       selected: this.selectedView(),
       sail: this.sailView(),
+      mini: this.mini?.view() ?? null,
       tool: this.tool,
       brush: this.brush,
       holes: this.course.holes.map((h) => {
@@ -1166,7 +1293,7 @@ export class GameEngine {
     // Prices, wear and takings belong to the hole, not to its tee.
     const place = hole?.id ?? o.id
     const s = this.agents.statsOf(place)
-    const base = { id: o.id, name: hole ? `Hole ${index + 1}, Par ${hole.par}` : def.name, facts, refund: this.refundOf(o), hole: hole ? { id: hole.id, number: index + 1 } : null }
+    const base = { id: o.id, name: hole ? `Hole ${index + 1}, Par ${hole.par}` : def.name, facts, refund: this.refundOf(o), hole: hole ? { id: hole.id, number: index + 1 } : null, play: this.playOffer(o) }
     const tier = this.economy.state.tiers[place] ?? 'fair'
     const condition = hole || def.care ? Math.round(this.economy.conditionOf(place)) : null
     if (hole) {
@@ -1197,6 +1324,11 @@ export class GameEngine {
     if (o.type === 'gate') facts.push(['Guests arrive', 'Here, on foot'])
     if (o.type === 'shed') facts.push(['Team', `${this.staff.members.length} on duty`], ['Wages', `${usd(this.economy.wagesPerDay)} a day`])
     return { ...base, condition, tier: null, profit: null, slip: null }
+  }
+
+  private playOffer(o: PlacedObject): SelectedView['play'] {
+    const label = isCourt(o.type) ? 'Play Match' : o.type === 'watershack' ? 'Play Jet Ski Slalom' : null
+    return label && { label, block: this.playBlock(o) }
   }
 
   private refundOf(o: PlacedObject): number {

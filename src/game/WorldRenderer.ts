@@ -14,6 +14,8 @@ import { MIN_BUOYS } from './SailingSimulator'
 import { LAMP, box, cylinder, modelMaterial, night, part } from './modelParts'
 import { BoatYard, MODELS, golferModel, pierGeometry, pinModel } from './meshes'
 import type { BoatModel } from './meshes'
+import type { MiniScene } from './MiniGames'
+import { FoamRenderer } from './FoamRenderer'
 import { PeopleRenderer } from './PeopleRenderer'
 import { padelPanes } from './sportMeshes'
 import { glowMaterial, skyMaterial, surfacePalette, terrainMaterial, waterMaterial } from './shaders'
@@ -52,7 +54,7 @@ export interface Frame {
   rallies: Iterable<Rally>
   /** Time of day in hours. */
   hour: number
-  shot: Shot | null
+  mini: MiniScene | null
 }
 
 /** A close perspective view for the mini-games. The camera eases between this and the map. */
@@ -142,6 +144,8 @@ export class WorldRenderer {
   private readonly regatta = new THREE.Group()
   private readonly nextGate: THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial>
   private readonly gateArrow: THREE.Mesh
+  private readonly gates = new THREE.Group()
+  private readonly foam = new FoamRenderer()
   private readonly floaters: Floater[] = []
   private readonly chart = { value: 0 }
   private chartGoal = 0
@@ -216,7 +220,7 @@ export class WorldRenderer {
       }),
     ) as Record<ModelType, THREE.InstancedMesh>
     this.piers = this.addInstanced(pierGeometry(), GRID * GRID)
-    this.scene.add(this.pinGroup, this.linkGroup, this.boatGroup, this.regatta)
+    this.scene.add(this.pinGroup, this.linkGroup, this.boatGroup, this.regatta, this.gates, this.foam.mesh)
 
     this.people = new PeopleRenderer(container, (x, z) => terrain.groundAt(x, z) + courtLift(course, x, z))
     this.scene.add(this.people.group)
@@ -462,19 +466,25 @@ export class WorldRenderer {
 
   // ---- Frame ----
 
-  render({ round, sail, guests, staff, rallies, hour, shot }: Frame): void {
+  render({ round, sail, guests, staff, rallies, hour, mini }: Frame): void {
     this.timer.update()
     const dt = Math.min(this.timer.getDelta(), 0.1)
     const time = this.timer.getElapsed()
     this.sync()
     this.updatePlay(round, dt)
+    const shot = mini?.shot ?? null
     this.shot = shot
     if (this.daylight.update(hour)) this.gl.shadowMap.needsUpdate = true
     ;(this.scene.background as THREE.Color).copy(this.daylight.sea).multiply(DEEP)
-    this.people.update([...guests, ...staff], time)
-    this.updateRallies(rallies)
+    this.people.update([...guests, ...staff], time, mini?.actors, mini?.actorScale)
+    for (const p of [...guests, ...(mini?.actors ?? [])]) if (p.pose === 'jetski' && p.moving) this.foam.emit(p.id, p.shownX - Math.cos(p.heading) * 0.35, p.shownZ - Math.sin(p.heading) * 0.35, 0.16)
+    for (const b of this.marina.boats) if (b.speed > 0.4) this.foam.emit(-b.id, b.x - Math.cos(b.heading) * 0.6, b.z - Math.sin(b.heading) * 0.6, 0.2)
+    if (sail && sail.boat.speed > 1.5) this.foam.emit(-1e6, sail.boat.x - Math.cos(sail.boat.heading) * 0.7, sail.boat.z - Math.sin(sail.boat.heading) * 0.7, 0.24)
+    this.foam.update(dt)
+    this.updateRallies(rallies, mini?.balls ?? [])
     this.updateBoats(sail, time)
     this.updateSail(sail, time)
+    this.updateGuide(mini?.guide ?? null, time)
     this.updateCamera(dt)
     this.updateFloaters(dt)
     this.people.think(guests, (x, z) => this.project(x, z), !shot && this.zoom < 30)
@@ -482,6 +492,7 @@ export class WorldRenderer {
     if (Math.abs(this.chart.value - this.chartGoal) < 0.01) this.chart.value = this.chartGoal
     this.linkGroup.visible = !round && !sail && !shot
     this.regatta.visible = !round && !shot
+    this.gates.visible = !round && !sail && !shot
     this.water.material.uniforms.uTime.value = time
     this.uniforms.uGrid.value = round || sail || shot ? 0 : 0.05
     this.flags.forEach((f, i) => (f.rotation.y = -this.azimuth + Math.PI / 2 + 0.35 * Math.sin(time * 2.1 + i)))
@@ -666,6 +677,7 @@ export class WorldRenderer {
     }
     this.panes.instanceMatrix.needsUpdate = true
     this.syncRegatta()
+    this.syncGates()
     this.clearLinks()
     this.course.holes.forEach((hole, i) => this.addLink(hole, i + 1))
   }
@@ -709,7 +721,7 @@ export class WorldRenderer {
     this.links.push({ line, label })
   }
 
-  private updateRallies(rallies: Iterable<Rally>): void {
+  private updateRallies(rallies: Iterable<Rally>, balls: MiniScene['balls']): void {
     const m = new THREE.Matrix4()
     let n = 0
     for (const r of rallies) {
@@ -721,6 +733,7 @@ export class WorldRenderer {
       const beach = court.type === 'volleyball'
       this.rallyBalls.setMatrixAt(n++, m.makeScale(1, 1, 1).multiplyScalar(beach ? 0.08 : 0.045).setPosition(p.x, this.positionOf(court).y + 0.1 + ball.height * (beach ? 1.8 : 1), p.z))
     }
+    for (const b of balls) this.rallyBalls.setMatrixAt(n++, m.makeScale(b.radius, b.radius, b.radius).setPosition(b.x, b.y, b.z))
     this.rallyBalls.count = n
     this.rallyBalls.instanceMatrix.needsUpdate = true
   }
@@ -789,11 +802,38 @@ export class WorldRenderer {
     const { boat } = sail
     this.focusGoal.set(boat.x + Math.cos(boat.heading) * 3, FOCUS_HEIGHT, boat.z + Math.sin(boat.heading) * 3)
     if (!gate) return
+    this.gateArrow.scale.setScalar(1)
     this.nextGate.position.set(gate.x, 0.06, gate.z)
     this.nextGate.scale.setScalar(1 + 0.05 * Math.sin(time * 4))
     this.gateArrow.position.set(boat.x, 0.12, boat.z)
     this.gateArrow.rotation.y = -Math.atan2(gate.z - boat.z, gate.x - boat.x)
     this.gateArrow.visible = Math.hypot(gate.x - boat.x, gate.z - boat.z) > 4
+  }
+
+  /** Ring the spot a mini-game wants to point out. */
+  private updateGuide(guide: MiniScene['guide'], time: number): void {
+    if (!guide) return
+    this.nextGate.visible = true
+    this.nextGate.position.set(guide.x, guide.y, guide.z)
+    this.nextGate.scale.setScalar(guide.size * (1 + 0.05 * Math.sin(time * 4)))
+    if (!guide.from) return
+    this.gateArrow.scale.setScalar(0.5)
+    this.gateArrow.position.set(guide.from.x, 0.12, guide.from.z)
+    this.gateArrow.rotation.y = -Math.atan2(guide.z - guide.from.z, guide.x - guide.from.x)
+    this.gateArrow.visible = Math.hypot(guide.x - guide.from.x, guide.z - guide.from.z) > 4
+  }
+
+  /** Numbers over the slalom gates, in riding order. */
+  private syncGates(): void {
+    clearSprites(this.gates)
+    const gates = [...this.course.objects.values()].filter((o) => o.type === 'slalom')
+    gates.forEach((o, i) => {
+      const c = this.course.centerOf(o)
+      const label = labelSprite(gates.length < 2 ? 'Slalom 1' : i === 0 ? 'Slalom Start' : i === gates.length - 1 ? 'Slalom Finish' : `Slalom ${i + 1}`)
+      label.position.set(c.x, 1.7, c.z)
+      label.scale.set(5, 1.25, 1)
+      this.gates.add(label)
+    })
   }
 
   /** Chevrons from buoy to buoy, and a number over each. */
@@ -940,10 +980,12 @@ export class WorldRenderer {
     }
     const t = this.closeness * this.closeness * (3 - 2 * this.closeness)
     const s = this.close
+    // Narrow screens stand further back, so the sides still fit.
+    const wide = s.rigid ? 1 : THREE.MathUtils.clamp(1.15 / aspect, 1, 1.9)
     const mix = (a: number, b: number) => a + (b - a) * t
     const half = (degrees: number) => Math.tan((degrees * Math.PI) / 360)
     const fov = Math.exp(mix(Math.log(FLAT_FOV), Math.log(s.fov)))
-    const height = Math.exp(mix(Math.log(this.zoom), Math.log(s.distance * half(s.fov))))
+    const height = Math.exp(mix(Math.log(this.zoom), Math.log(s.distance * wide * half(s.fov))))
     const distance = height / half(fov)
     const turn = Math.atan2(Math.sin(s.azimuth - this.azimuth), Math.cos(s.azimuth - this.azimuth))
     const azimuth = this.azimuth + turn * t
@@ -1061,6 +1103,15 @@ function arrowGeometry(): THREE.BufferGeometry {
   const w = 0.07
   const outline = [[0.35, -w], [2.1, -w], [2.1, -0.26], [2.75, 0], [2.1, 0.26], [2.1, w], [0.35, w]]
   return new THREE.ShapeGeometry(new THREE.Shape(outline.map(([x, y]) => new THREE.Vector2(x, y)))).rotateX(-Math.PI / 2)
+}
+
+function clearSprites(group: THREE.Group): void {
+  for (const o of group.children) {
+    if (!(o instanceof THREE.Sprite)) continue
+    o.material.map?.dispose()
+    o.material.dispose()
+  }
+  group.clear()
 }
 
 function labelSprite(text: string): THREE.Sprite {

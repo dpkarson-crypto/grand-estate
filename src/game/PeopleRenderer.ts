@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
-import type { Guest, Person, Pose, Tone } from './AgentManager'
+import type { Guest, Person, Tone } from './AgentManager'
 import { MAX_GUESTS, MAX_PER_ROLE } from './GameBalanceConfig'
 import { STEEL, WHITE, WOOD, box, cone, cylinder, modelMaterial, part } from './modelParts'
 import { ROLES } from './types'
@@ -25,7 +25,7 @@ interface Shape {
 
 const SKINS = ['#dda37c', '#8d5a3a', '#f0c3a0', '#5f3b27', '#c58a60']
 
-function shapeOf(pose: Pose, moving: boolean, t: number, id: number): Shape {
+function shapeOf({ pose, moving, id, swing }: Person, t: number): Shape {
   const s: Shape = { legs: [0, 0], arms: [0.08, 0.08], sweep: 0, lean: 0, lift: 0, yaw: 0 }
   const stride = Math.sin(t * 9 + id) * 0.65
   if (moving) {
@@ -47,6 +47,8 @@ function shapeOf(pose: Pose, moving: boolean, t: number, id: number): Shape {
     case 'putt':
       return { ...s, arms: [0.55, 0.55], sweep: Math.sin(t * 2.6 + id) * 0.4, lean: -0.2, yaw: Math.PI / 2 }
     case 'racket':
+      // Drawn back while waiting, then a full swing across the body.
+      if (swing !== undefined) return { ...s, arms: [-0.2 + (moving ? stride * 0.4 : 0), swing < 0.3 ? -0.7 + (swing / 0.3) * 3.1 : 0.9 + (moving ? stride * 0.3 : 0)] }
       return { ...s, arms: [-0.3 + (moving ? stride * 0.4 : 0), 1.1 + Math.sin(t * 5.5 + id * 2) * 0.9] }
     case 'work':
       return { ...s, arms: [0.95 + Math.sin(t * 5) * 0.12, 0.95 - Math.sin(t * 5) * 0.12], legs: [stride * 0.5, -stride * 0.5], lean: -0.12 }
@@ -168,9 +170,11 @@ export class PeopleRenderer {
     }
   }
 
-  update(people: Iterable<Person>, time: number, scale = 1): void {
+  /** Actors in a mini-game are drawn to their own scale. */
+  update(people: Iterable<Person>, time: number, actors: readonly Person[] = [], scale = 1): void {
     this.counts.clear()
-    for (const p of people) if (p.visible) this.draw(p, time, scale)
+    for (const p of people) if (p.visible) this.draw(p, time, 1)
+    for (const p of actors) this.draw(p, time, scale)
     for (const mesh of [...Object.values(this.limbs), ...Object.values(this.things), this.shadows]) {
       mesh.count = this.counts.get(mesh) ?? 0
       if (!mesh.count) continue
@@ -189,11 +193,15 @@ export class PeopleRenderer {
 
   private draw(p: Person, time: number, scale: number): void {
     const afloat = p.pose === 'jetski' || p.pose === 'paddle'
-    const s = shapeOf(p.pose, p.moving, time, p.id)
-    const y = afloat ? 0.03 + Math.sin(time * 2 + p.id) * 0.03 : this.heightAt(p.shownX, p.shownZ) + 0.02
+    const s = shapeOf(p, time)
+    const y = p.y ?? (afloat ? 0.03 + Math.sin(time * 2 + p.id) * 0.03 : this.heightAt(p.shownX, p.shownZ) + 0.02)
     const { root, joint, turn } = this
     const size = scale * (0.96 + ((p.id * 0.618) % 1) * 0.12)
-    const stand = (yaw: number) => root.makeRotationY(-yaw).scale(new THREE.Vector3(size, size, size)).setPosition(p.shownX, y, p.shownZ)
+    const stand = (yaw: number) => {
+      root.makeRotationY(-yaw)
+      if (p.tilt) root.multiply(turn.makeRotationX(p.tilt))
+      root.scale(new THREE.Vector3(size, size, size)).setPosition(p.shownX, y, p.shownZ)
+    }
 
     stand(p.heading)
     if (!afloat) this.put(this.shadows, root)
