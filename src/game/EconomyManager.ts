@@ -238,6 +238,20 @@ export class EconomyManager {
     return true
   }
 
+  /** Put a trophy in a place in the Trophy Room, swapping with whatever is there. A null place puts it away. */
+  showTrophy(id: string, place: number | null): void {
+    const { shelf, trophies } = this.state
+    if (!Object.hasOwn(trophies, id) || (place !== null && !(place in shelf))) return
+    const from = shelf.indexOf(id)
+    if (place === null) {
+      if (from >= 0) shelf[from] = null
+      return
+    }
+    const there = shelf[place]
+    shelf[place] = id
+    if (from >= 0 && from !== place) shelf[from] = there
+  }
+
   borrow(): boolean {
     if (this.state.loan + LOAN_STEP > MAX_LOAN) return false
     this.state.loan += LOAN_STEP

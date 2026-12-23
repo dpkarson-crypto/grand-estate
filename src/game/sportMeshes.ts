@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
-import { CREAM, GLASS, LAMP, STEEL, WHITE, WOOD, ball, base, box, cone, cylinder, hipRoof, lounger, part, post, table, umbrella, windows } from './modelParts'
+import { CREAM, GLASS, LAMP, STEEL, WHITE, WOOD, ball, base, box, cone, cylinder, hipRoof, lounger, part, post, table, umbrella, windows, shrub, pool } from './modelParts'
 import type { Parts } from './modelParts'
 
 /** Models for the resort, the racket club, the beach and the hunting preserve. Fronts face south. */
@@ -15,31 +15,31 @@ export function villaGeometry(): THREE.BufferGeometry {
     base(3, 3, '#e8dcc3'),
     part(box(2.3, 0.85, 1.3), '#fdf8ee', { at: [-0.15, 0.48, -0.55] }),
     part(box(1.3, 0.7, 1.1), '#fdf8ee', { at: [-0.6, 1.25, -0.6] }),
-    part(hipRoof(1.7, 1.5, 0.4, 0.7), '#c8794a', { at: [-0.6, 1.6, -0.6] }),
+    part(hipRoof(1.7, 1.5, 0.4, 0.7), '#9c6a4c', { at: [-0.6, 1.6, -0.6] }),
     part(box(1.15, 0.06, 1.45), '#d9c9a8', { at: [0.55, 0.93, -0.55] }),
     // Roof terrace rail and planting.
     part(box(1.05, 0.14, 0.03), '#d5e8ea', { at: [0.55, 1.03, 0.15] }),
-    part(ball(0.13), '#4fae4a', { at: [0.95, 1.06, -1.05] }),
+    part(shrub(0.13), '#4fae4a', { at: [0.95, 1.06, -1.05] }),
     part(box(0.95, 0.55, 0.05), GLASS, { at: [-0.55, 0.42, 0.11] }),
     part(box(0.7, 0.4, 0.05), GLASS, { at: [-0.6, 1.25, -0.04] }),
     part(box(0.32, 0.56, 0.05), '#2f5d73', { at: [0.4, 0.36, 0.11] }),
     // Plunge pool on the water side.
     part(box(1.5, 0.05, 0.75), WHITE, { at: [-0.4, 0.075, 0.85] }),
-    part(box(1.35, 0.05, 0.6), '#2fb9dd', { at: [-0.4, 0.09, 0.85] }),
+    part(pool(box(1.35, 0.05, 0.6)), '#2fb9dd', { at: [-0.4, 0.09, 0.85] }),
   ]
   for (const x of [-1.15, 0.85]) parts.push(part(box(0.05, 0.4, 0.5), GLASS, { at: [x < 0 ? -1.31 : 1.01, 0.48, -0.55] }))
   lounger(parts, 0.75, 0.85, '#f2b632')
   lounger(parts, 1.1, 0.85, '#f2b632')
   umbrella(parts, 0.93, 0.7, WHITE)
-  parts.push(part(ball(0.16), '#4fae4a', { at: [-1.3, 0.2, 0.4] }), part(ball(0.16), '#5cbf55', { at: [1.25, 0.2, 0.25] }))
+  parts.push(part(shrub(0.16), '#4fae4a', { at: [-1.3, 0.2, 0.4] }), part(shrub(0.16), '#4fae4a', { at: [1.25, 0.2, 0.25] }))
   return mergeGeometries(parts)
 }
 
 export function gateGeometry(): THREE.BufferGeometry {
   const parts: Parts = []
   for (const x of [-1.25, 1.25]) {
-    parts.push(part(box(0.36, 1.35, 0.36), CREAM, { at: [x, 0.62, 0] }), part(hipRoof(0.5, 0.5, 0.24, 0.05), '#c8553d', { at: [x, 1.3, 0] }))
-    parts.push(part(box(0.12, 0.18, 0.12), LAMP, { at: [x, 1.02, 0.24] }), part(ball(0.2), '#4fae4a', { at: [x, 0.14, 0.36] }))
+    parts.push(part(box(0.36, 1.35, 0.36), CREAM, { at: [x, 0.62, 0] }), part(hipRoof(0.5, 0.5, 0.24, 0.05), '#a35a45', { at: [x, 1.3, 0] }))
+    parts.push(part(box(0.12, 0.18, 0.12), LAMP, { at: [x, 1.02, 0.24] }), part(shrub(0.2), '#4fae4a', { at: [x, 0.14, 0.36] }))
   }
   parts.push(part(box(2.3, 0.3, 0.1), '#103a2c', { at: [0, 1.35, 0] }), part(box(2.1, 0.05, 0.12), '#f2b632', { at: [0, 1.44, 0] }), part(box(2.1, 0.05, 0.12), '#f2b632', { at: [0, 1.26, 0] }))
   // Open wrought iron gates.
@@ -145,7 +145,7 @@ export function racketclubGeometry(): THREE.BufferGeometry {
   const parts = [
     base(3, 2, '#d9cdb6'),
     part(box(2.5, 0.75, 0.95), '#fdf8ee', { at: [0, 0.44, -0.4] }),
-    part(hipRoof(2.8, 1.3, 0.42, 1.7), '#1f6b4a', { at: [0, 0.82, -0.4] }),
+    part(hipRoof(2.8, 1.3, 0.42, 1.7), '#44594d', { at: [0, 0.82, -0.4] }),
     part(box(0.36, 0.56, 0.05), '#7a4a2b', { at: [0, 0.35, 0.09] }),
     part(box(1.1, 0.2, 0.05), '#f2b632', { at: [0, 0.74, 0.12] }),
     // Pro bench under an awning.
@@ -191,7 +191,7 @@ export function watershackGeometry(): THREE.BufferGeometry {
   const parts = [
     base(2, 2, '#c49a62'),
     part(box(1.1, 0.7, 0.8), '#35b8c9', { at: [-0.25, 0.42, -0.4] }),
-    part(hipRoof(1.5, 1.2, 0.42, 0.6), '#ffd23f', { at: [-0.25, 0.78, -0.4] }),
+    part(hipRoof(1.5, 1.2, 0.42, 0.6), '#8a8f88', { at: [-0.25, 0.78, -0.4] }),
     part(box(0.7, 0.3, 0.05), GLASS, { at: [-0.25, 0.5, 0.01] }),
     part(box(0.85, 0.05, 0.22), WHITE, { at: [-0.25, 0.33, 0.1] }),
   ]
@@ -235,10 +235,10 @@ export function rampGeometry(): THREE.BufferGeometry {
 export function lodgeGeometry(): THREE.BufferGeometry {
   const parts = [
     base(4, 3, '#8d8478'),
-    part(hipRoof(3.7, 2.1, 0.95, 2.6), '#3f5a45', { at: [0, 0.98, -0.45] }),
+    part(hipRoof(3.7, 2.1, 0.95, 2.6), '#4b4a42', { at: [0, 0.98, -0.45] }),
     part(box(0.5, 1.7, 0.4), '#8d8478', { at: [1.35, 0.95, -1.1] }),
     part(box(0.42, 0.62, 0.05), '#5a371d', { at: [0, 0.36, 0.22] }),
-    part(hipRoof(1.4, 0.95, 0.4, 0.3), '#4a6a50', { at: [0, 0.86, 0.55] }),
+    part(hipRoof(1.4, 0.95, 0.4, 0.3), '#55544b', { at: [0, 0.86, 0.55] }),
     part(box(3.2, 0.05, 0.75), PALE_LOG, { at: [0, 0.08, 0.6] }),
   ]
   // Stacked log walls.
@@ -264,7 +264,7 @@ export function treestandGeometry(): THREE.BufferGeometry {
   for (const x of [-0.36, 0.36]) for (const z of [-0.36, 0.36]) parts.push(part(box(0.06, 2, 0.06), LOG, { at: [x, 1, z] }))
   for (const x of [-0.36, 0.36]) parts.push(part(box(0.04, 0.04, 0.76), LOG, { at: [x, 1.85, 0] }), part(box(0.03, 0.3, 0.72), '#5f7a3a', { at: [x, 1.68, 0] }))
   parts.push(part(box(0.76, 0.04, 0.04), LOG, { at: [0, 1.85, 0.36] }), part(box(0.72, 0.24, 0.03), '#5f7a3a', { at: [0, 1.66, 0.36] }))
-  parts.push(part(hipRoof(1, 1, 0.3, 0.1), '#4a6a50', { at: [0, 1.98, 0] }))
+  parts.push(part(hipRoof(1, 1, 0.3, 0.1), '#55544b', { at: [0, 1.98, 0] }))
   for (let i = 0; i < 6; i++) parts.push(part(box(0.3, 0.03, 0.04), PALE_LOG, { at: [0, 0.2 + i * 0.24, -0.42] }))
   for (const x of [-0.15, 0.15]) parts.push(part(box(0.03, 1.5, 0.03), LOG, { at: [x, 0.75, -0.42] }))
   return mergeGeometries(parts)
@@ -292,7 +292,7 @@ export function claysGeometry(): THREE.BufferGeometry {
     base(2, 2, '#b9ab94'),
     // Shooting cage at the back, thrower at the front.
     part(box(1.1, 0.04, 0.7), PALE_LOG, { at: [0, 0.09, -0.4] }),
-    part(hipRoof(1.35, 0.95, 0.3, 0.6), '#ff7f2a', { at: [0, 1.05, -0.4] }),
+    part(hipRoof(1.35, 0.95, 0.3, 0.6), '#7a5a40', { at: [0, 1.05, -0.4] }),
     part(box(1, 0.06, 0.12), WOOD, { at: [0, 0.42, -0.08] }),
     part(box(0.36, 0.3, 0.3), '#4a6a50', { at: [0.65, 0.2, 0.65] }),
     part(cylinder(0.03, 0.03, 0.34, 6), STEEL, { at: [0.65, 0.42, 0.65], turn: [0.7, 0, 0] }),

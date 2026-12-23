@@ -21,11 +21,15 @@ export interface MiniWorld {
   terrain: TerrainManager
   course: CourseManager
   economy: EconomyManager
+  /** Throw up a few chips of a colour. */
+  burst: (x: number, y: number, z: number, color: string, count: number) => void
 }
 
 export interface Ray {
   origin: { x: number; y: number; z: number }
   direction: { x: number; y: number; z: number }
+  /** Position on screen from -1 to 1, with up positive. */
+  at: { x: number; y: number }
 }
 
 /** What a close-up mini-game asks the renderer to draw besides the estate itself. */
@@ -36,6 +40,9 @@ export interface MiniScene {
   balls: { x: number; y: number; z: number; radius: number }[]
   /** A ring on the ground, with an arrow toward it from a second point if that is far away. */
   guide: { x: number; y: number; z: number; size: number; from?: { x: number; z: number } } | null
+  clay?: { x: number; y: number; z: number } | null
+  /** The gun in the player's hands. */
+  weapon?: { kind: 'rifle' | 'shotgun'; kick: number } | null
 }
 
 export interface MiniResult {
@@ -75,10 +82,26 @@ export interface SkiView {
   final: string | null
 }
 
-export type MiniView = MatchView | SkiView
+export interface HuntView {
+  kind: 'hunt'
+  name: string
+  weapon: 'rifle' | 'shotgun'
+  /** One entry per clay so far, or null on a hunt. */
+  clays: boolean[] | null
+  left: number
+  bag: { name: string; clean: boolean }[]
+  score: number
+  scoped: boolean
+  message: string
+  result: MiniResult | null
+  final: string | null
+}
+
+export type MiniView = MatchView | SkiView | HuntView
 
 /** One named moment, for sound and messages. */
 export type MiniEvent = 'hit' | 'bounce' | 'glass' | 'net' | 'won' | 'lost' | 'over' | 'start' | 'gate' | 'finish' | 'jump' | 'land' | 'bump'
+  | 'rifle' | 'shotgun' | 'strike' | 'break' | 'throw'
 
 export interface MiniGame {
   readonly kind: MiniView['kind']
@@ -89,6 +112,12 @@ export interface MiniGame {
   update(dt: number, held: ReadonlySet<string>, pointer: Ray | null): MiniEvent[]
   press(): void
   release(): void
+  /** Turn the view by a drag, as a share of the screen height. */
+  look?(dx: number, dy: number): void
+  /** The second action: the scope. */
+  toggle?(): void
+  /** Called on the way out. */
+  leave?(): void
   /** Number keys. */
   choose(index: number): void
   scene(): MiniScene
@@ -248,7 +277,7 @@ export function slalomGates(course: CourseManager): Gate[] {
 const FLOATING = ['slalom', 'ramp', 'buoy']
 
 /** The nearest water to the shack that is deep enough to ride in, clear of the shore. */
-export function skiLaunch({ terrain, course }: MiniWorld, shack: PlacedObject): { x: number; z: number } | null {
+export function skiLaunch({ terrain, course }: Pick<MiniWorld, 'terrain' | 'course'>, shack: PlacedObject): { x: number; z: number } | null {
   const c = course.centerOf(shack)
   let best: { x: number; z: number; far: number } | null = null
   for (let dz = -12; dz <= 12; dz++) {

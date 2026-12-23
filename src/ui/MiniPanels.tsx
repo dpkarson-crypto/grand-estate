@@ -1,9 +1,10 @@
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Hammer, RotateCcw, Trophy, Zap } from 'lucide-react'
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Check, Crosshair, Hammer, RotateCcw, Trophy, Wind, X, Zap } from 'lucide-react'
 import { useEffect, useRef } from 'react'
 import type { ReactNode } from 'react'
 import type { GameEngine } from '../game/GameEngine'
+import { HuntGame } from '../game/HuntGame'
 import { MatchGame, SkiGame } from '../game/MiniGames'
-import type { MatchView, MiniResult, MiniView, SkiView } from '../game/MiniGames'
+import type { HuntView, MatchView, MiniResult, MiniView, SkiView } from '../game/MiniGames'
 import { clock, money } from './format'
 
 type Direction = 'left' | 'right' | 'up' | 'down'
@@ -185,6 +186,93 @@ function SkiPanel({ engine, mini }: { engine: GameEngine; mini: SkiView }) {
   )
 }
 
+/** Wind against the view, breath left, and the sight. Read every frame, because all three move with the aim. */
+function useSight(engine: GameEngine, draw: (game: HuntGame) => void) {
+  const latest = useRef(draw)
+  useEffect(() => {
+    latest.current = draw
+  })
+  useEffect(() => {
+    let frame = 0
+    const tick = () => {
+      frame = requestAnimationFrame(tick)
+      if (engine.mini instanceof HuntGame) latest.current(engine.mini)
+    }
+    tick()
+    return () => cancelAnimationFrame(frame)
+  }, [engine])
+}
+
+/** The sight, drawn over the middle of the clear view. */
+export function Sight({ engine }: { engine: GameEngine }) {
+  const root = useRef<HTMLDivElement>(null)
+  const scope = useRef<HTMLDivElement>(null)
+  const bead = useRef<HTMLDivElement>(null)
+  const hit = useRef<SVGSVGElement>(null)
+  useSight(engine, (game) => {
+    if (!root.current || !scope.current || !bead.current || !hit.current) return
+    root.current.style.setProperty('--middle', `${engine.renderer.middle}px`)
+    scope.current.style.opacity = game.scoped ? '1' : '0'
+    bead.current.style.opacity = game.scoped ? '0' : '1'
+    hit.current.style.opacity = String(Math.max(0, 1 - game.hitAge / 0.5))
+  })
+  return (
+    <div ref={root} aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
+      <div ref={scope} className="scope opacity-0" />
+      <div ref={bead} className="absolute top-(--middle) left-1/2 size-9 -translate-1/2 rounded-full border-2 border-cream/80 shadow-[0_0_3px_#06281b]"><div className="absolute top-1/2 left-1/2 size-1 -translate-1/2 rounded-full bg-flag" /></div>
+      <svg ref={hit} viewBox="0 0 40 40" className="absolute top-(--middle) left-1/2 size-12 -translate-1/2 opacity-0" stroke="#fff" strokeWidth="3" strokeLinecap="round"><path d="M6 6 14 14M34 6 26 14M6 34 14 26M34 34 26 26" /></svg>
+    </div>
+  )
+}
+
+function HuntPanel({ engine, mini }: { engine: GameEngine; mini: HuntView }) {
+  const arrow = useRef<HTMLSpanElement>(null)
+  const speed = useRef<HTMLSpanElement>(null)
+  const breath = useRef<HTMLDivElement>(null)
+  useSight(engine, ({ sim }) => {
+    if (arrow.current) arrow.current.style.transform = `rotate(${sim.wind.toward - sim.yaw}rad)`
+    if (speed.current) speed.current.textContent = `${Math.round(sim.wind.knots)} kn`
+    if (breath.current) breath.current.style.width = `${sim.breath * 100}%`
+  })
+  const rifle = mini.weapon === 'rifle'
+  return (
+    <Frame engine={engine} label="Shooting controls" mini={mini}>
+      <div className="flex items-center gap-5 compact:gap-3 short:order-2 short:min-w-0 short:flex-1 short:peer-[.peer]:hidden">
+        {mini.clays ? (
+          <ol aria-label="Clays" className="flex min-w-0 flex-1 gap-1">
+            {Array.from({ length: 10 }, (_, i) => (
+              <li key={i} aria-label={mini.clays![i] === undefined ? 'To come' : mini.clays![i] ? 'Broken' : 'Lost'} className={`grid h-8 flex-1 place-items-center rounded ${mini.clays![i] ? 'bg-gold' : 'bg-parchment'}`}>
+                {mini.clays![i] === undefined ? null : mini.clays![i] ? <Check size={16} /> : <X size={16} className="text-flag" />}
+              </li>
+            ))}
+          </ol>
+        ) : (
+          <dl className="flex min-w-0 flex-1 gap-5 compact:gap-3">
+            <div><dt className="text-sm compact:text-xs">Time</dt><dd className="text-lg leading-tight font-semibold tabular-nums">{mini.left} s</dd></div>
+            <div className="min-w-0"><dt className="text-sm compact:text-xs">Bag, {mini.bag.length} of 3</dt><dd className="truncate text-lg leading-tight font-semibold compact:text-base">{mini.bag.map((b) => b.name).join(', ') || 'Empty'}</dd></div>
+          </dl>
+        )}
+        <div className="flex shrink-0 items-center gap-2 text-sm font-medium">
+          <Wind size={16} aria-hidden="true" />
+          <span ref={arrow} role="img" aria-label="Wind direction, with up as the way you face" className="grid size-7 place-items-center"><ArrowUp size={22} /></span>
+          <span ref={speed} className="w-10 tabular-nums" />
+        </div>
+        <div className="w-24 shrink-0 text-xs font-medium compact:w-16">Breath<div className="mt-0.5 h-2.5 overflow-hidden rounded bg-parchment"><div ref={breath} className="h-full bg-club" /></div></div>
+      </div>
+      <div className={PADS}>
+        <div className="flex flex-[2] gap-1.5 short:order-1 short:w-40 short:flex-none">
+          <Hold label="Hold to steady your aim" onHold={(held) => engine.hold('shift', held)} className="h-13 flex-1 bg-parchment font-medium">Steady</Hold>
+          {rifle && <button type="button" aria-pressed={mini.scoped} onClick={() => engine.toggleScope()} className={`flex h-13 flex-1 items-center justify-center gap-1.5 rounded-lg font-medium ${mini.scoped ? 'bg-gold' : 'bg-parchment'}`}><Crosshair size={18} /> Scope</button>}
+        </div>
+        <Hold label="Fire" onHold={(held) => engine.pressAction(held)} className={ACTION}>Fire</Hold>
+      </div>
+      <p className="pt-2 text-sm text-pine/80 compact:hidden">
+        Aim with the mouse and click to fire. Hold Shift to steady your breath.{rifle ? ' Right-click or scroll for the scope, and aim off for the wind.' : ' Swing through the target and lead it.'}
+      </p>
+    </Frame>
+  )
+}
+
 export function MiniPanel({ engine, mini }: { engine: GameEngine; mini: MiniView }) {
-  return mini.kind === 'match' ? <MatchPanel engine={engine} mini={mini} /> : <SkiPanel engine={engine} mini={mini} />
+  return mini.kind === 'match' ? <MatchPanel engine={engine} mini={mini} /> : mini.kind === 'hunt' ? <HuntPanel engine={engine} mini={mini} /> : <SkiPanel engine={engine} mini={mini} />
 }

@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { GameEngine } from '../game/GameEngine'
 import { BuildToolbar } from './BuildToolbar'
 import { FilePanel } from './FilePanel'
-import { MiniPanel } from './MiniPanels'
+import { MiniPanel, Sight } from './MiniPanels'
 import { SailPanel } from './SailPanel'
 import { SidePanel } from './SidePanel'
 import type { Side } from './SidePanel'
@@ -42,6 +42,8 @@ export function Hud({ engine }: { engine: GameEngine }) {
   }, [engine])
 
   return (
+    <>
+    {view.mini?.kind === 'hunt' && !view.mini.result && <Sight engine={engine} />}
     <div style={safeArea} className="pointer-events-none absolute inset-0 flex flex-col justify-between gap-3 [&_.panel]:pointer-events-auto">
       <div className="flex items-start justify-between gap-3 compact:flex-col compact:gap-2 short:!flex-row">
         <div className="flex flex-col items-start gap-3 compact:w-full compact:gap-2 short:!w-auto">
@@ -79,5 +81,6 @@ export function Hud({ engine }: { engine: GameEngine }) {
         </div>
       </div>
     </div>
+    </>
   )
 }

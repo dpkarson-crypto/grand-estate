@@ -1,47 +1,13 @@
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import type { BoatKind } from './MarinaManager'
-import { CREAM, GLASS, WHITE, WOOD, ball, base, box, cone, cylinder, hipRoof, lounger, modelMaterial, part, post, table, umbrella, windows } from './modelParts'
+import { CREAM, GLASS, WHITE, WOOD, ball, base, box, cone, cylinder, hipRoof, lounger, modelMaterial, part, post, table, umbrella, windows, shrub, pool } from './modelParts'
 import type { Parts } from './modelParts'
 import * as sport from './sportMeshes'
+import { palmGeometry, pineGeometry } from './foliage'
 import type { ObjectType } from './types'
 
 /** Low-poly model builders. Each static model is one geometry with baked vertex colours. */
-function pineGeometry(): THREE.BufferGeometry {
-  return mergeGeometries([
-    part(cylinder(0.06, 0.09, 0.4, 6), '#7a4f2c', { at: [0, 0.2, 0] }),
-    part(cone(0.42, 0.75, 8), '#2c7a3f', { at: [0, 0.7, 0] }),
-    part(cone(0.33, 0.62, 8), '#358c49', { at: [0, 1.08, 0], turn: [0, 0.4, 0] }),
-    part(cone(0.22, 0.52, 8), '#43a157', { at: [0, 1.45, 0] }),
-  ])
-}
-
-function palmGeometry(): THREE.BufferGeometry {
-  const parts = [
-    part(cylinder(0.055, 0.08, 0.55, 6), '#b08a5a', { at: [0, 0.27, 0] }),
-    part(cylinder(0.05, 0.055, 0.5, 6), '#b8935f', { at: [0.05, 0.77, 0], turn: [0, 0, -0.18] }),
-    part(cylinder(0.045, 0.05, 0.45, 6), '#c09c68', { at: [0.15, 1.2, 0], turn: [0, 0, -0.28] }),
-    part(new THREE.SphereGeometry(0.05, 6, 4), '#6b4423', { at: [0.17, 1.36, 0.07] }),
-    part(new THREE.SphereGeometry(0.05, 6, 4), '#6b4423', { at: [0.25, 1.36, -0.05] }),
-  ]
-  for (let i = 0; i < 8; i++) {
-    const angle = (i / 8) * Math.PI * 2
-    const leaf = new THREE.BufferGeometry()
-    const drop = i % 2 ? -0.3 : -0.16
-    // A folded frond: a raised spine with two drooping sides, drawn from both faces.
-    const tri = [
-      [0, 0, 0, 0.32, 0.1, 0.12, 0.62, drop, 0],
-      [0, 0, 0, 0.62, drop, 0, 0.32, 0.1, -0.12],
-    ]
-    const both = tri.flatMap((t) => [...t, ...t.slice(0, 3), ...t.slice(6, 9), ...t.slice(3, 6)])
-    leaf.setAttribute('position', new THREE.Float32BufferAttribute(both, 3))
-    leaf.computeVertexNormals()
-    leaf.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(24), 2))
-    parts.push(part(leaf, i % 2 ? '#3fa34d' : '#5cbf55', { at: [0.21, 1.42, 0], turn: [0, angle, 0] }))
-  }
-  return mergeGeometries(parts)
-}
-
 export function pierGeometry(): THREE.BufferGeometry {
   const parts = [-0.375, -0.125, 0.125, 0.375].map((z, i) => part(box(1, 0.08, 0.235), i % 2 ? '#a9743f' : '#b9834b', { at: [0, -0.04, z] }))
   for (const x of [-0.42, 0.42]) {
@@ -53,9 +19,9 @@ export function pierGeometry(): THREE.BufferGeometry {
 function teeGeometry(): THREE.BufferGeometry {
   return mergeGeometries([
     part(box(0.94, 0.4, 0.94), '#8a6239', { at: [0, -0.18, 0] }),
-    part(box(0.88, 0.02, 0.88), '#58cf62', { at: [0, 0.025, 0] }),
-    part(new THREE.SphereGeometry(0.07, 8, 6), '#ffffff', { at: [-0.32, 0.09, -0.32] }),
-    part(new THREE.SphereGeometry(0.07, 8, 6), '#ffffff', { at: [0.32, 0.09, 0.32] }),
+    part(box(0.88, 0.02, 0.88), '#7f9d52', { at: [0, 0.025, 0] }),
+    part(new THREE.SphereGeometry(0.03, 16, 12), '#f4f4ee', { at: [-0.32, 0.06, -0.32] }),
+    part(new THREE.SphereGeometry(0.03, 16, 12), '#f4f4ee', { at: [0.32, 0.06, 0.32] }),
     part(box(0.05, 0.34, 0.05), '#f4ecd8', { at: [0.38, 0.17, -0.38] }),
     part(box(0.26, 0.18, 0.05), '#d8463c', { at: [0.38, 0.4, -0.38] }),
   ])
@@ -88,7 +54,7 @@ export function pinModel(): { root: THREE.Group; flag: THREE.Object3D; geometrie
 function clubhouseGeometry(): THREE.BufferGeometry {
   const cream = '#fbf1dc'
   const trim = '#ffffff'
-  const roof = '#c8553d'
+  const roof = '#a35a45'
   const glass = GLASS
 
   const parts = [
@@ -96,7 +62,7 @@ function clubhouseGeometry(): THREE.BufferGeometry {
     part(box(3.9, 0.85, 1.7), cream, { at: [0, 0.48, -0.35] }),
     part(box(1.25, 1.25, 1.9), cream, { at: [0, 0.68, -0.2] }),
     part(hipRoof(4.3, 2.1, 0.6, 2.9), roof, { at: [0, 0.9, -0.35] }),
-    part(hipRoof(1.6, 2.25, 0.55, 0.3), '#d5634a', { at: [0, 1.3, -0.2] }),
+    part(hipRoof(1.6, 2.25, 0.55, 0.3), '#a8604a', { at: [0, 1.3, -0.2] }),
     part(box(4.3, 0.06, 0.75), trim, { at: [0, 0.76, 0.85] }),
     part(box(0.42, 0.62, 0.05), '#7a4a2b', { at: [0, 0.36, 0.76] }),
     part(box(0.62, 0.3, 0.05), glass, { at: [0, 1.06, 0.76] }),
@@ -108,7 +74,7 @@ function clubhouseGeometry(): THREE.BufferGeometry {
     parts.push(part(box(0.36, 0.42, 0.05), glass, { at: [x, 0.46, -1.21] }))
   }
   for (const x of [-1.96, 1.96]) parts.push(part(box(0.05, 0.42, 0.6), glass, { at: [x, 0.46, -0.35] }))
-  for (const x of [-2.1, 2.1]) parts.push(part(new THREE.IcosahedronGeometry(0.2, 0), '#4fae4a', { at: [x, 0.18, 1.2] }))
+  for (const x of [-2.1, 2.1]) parts.push(part(shrub(0.2), '#4fae4a', { at: [x, 0.18, 1.2] }))
   return mergeGeometries(parts)
 }
 
@@ -116,33 +82,6 @@ function clubhouseGeometry(): THREE.BufferGeometry {
  * Right-handed golfer. Local +x is the target line and the ball sits at the
  * origin. Turning `swing` around z moves the club back (negative) or through.
  */
-export function golferModel(): { root: THREE.Group; swing: THREE.Object3D; geometries: THREE.BufferGeometry[]; material: THREE.Material } {
-  const material = modelMaterial()
-  const body = mergeGeometries([
-    part(box(0.11, 0.38, 0.12), '#f3ead7', { at: [-0.09, 0.21, -0.5] }),
-    part(box(0.11, 0.38, 0.12), '#f3ead7', { at: [0.09, 0.21, -0.5] }),
-    part(box(0.12, 0.06, 0.2), '#5b3a24', { at: [-0.09, 0.03, -0.47] }),
-    part(box(0.12, 0.06, 0.2), '#5b3a24', { at: [0.09, 0.03, -0.47] }),
-    part(box(0.32, 0.4, 0.2), '#2f6fd0', { at: [0, 0.58, -0.47] }),
-    part(new THREE.SphereGeometry(0.13, 10, 8), '#e9b48c', { at: [0, 0.9, -0.43] }),
-    part(cylinder(0.13, 0.14, 0.08, 10), '#ffffff', { at: [0, 0.98, -0.43] }),
-    part(box(0.16, 0.03, 0.14), '#ffffff', { at: [0, 0.95, -0.28] }),
-  ])
-  const arms = mergeGeometries([
-    part(box(0.07, 0.34, 0.07), '#e9b48c', { at: [-0.08, -0.13, 0.09], turn: [-0.6, 0, 0.25] }),
-    part(box(0.07, 0.34, 0.07), '#e9b48c', { at: [0.08, -0.13, 0.09], turn: [-0.6, 0, -0.25] }),
-    part(cylinder(0.015, 0.015, 0.52, 5), '#565d66', { at: [0, -0.47, 0.31], turn: [-0.5, 0, 0] }),
-    part(box(0.07, 0.06, 0.13), '#30343a', { at: [-0.02, -0.68, 0.42] }),
-  ])
-  const root = new THREE.Group()
-  const bodyMesh = new THREE.Mesh(body, material)
-  const swing = new THREE.Mesh(arms, material)
-  swing.position.set(0, 0.72, -0.42)
-  bodyMesh.castShadow = swing.castShadow = true
-  root.add(bodyMesh, swing)
-  return { root, swing, geometries: [body, arms], material }
-}
-
 // ---- Resort buildings. Each is centred on its footprint with the front facing south. ----
 
 function flowersGeometry(): THREE.BufferGeometry {
@@ -176,7 +115,7 @@ function proshopGeometry(): THREE.BufferGeometry {
   const parts = [
     base(2, 2),
     part(box(1.6, 0.8, 1.3), CREAM, { at: [0, 0.46, -0.15] }),
-    part(hipRoof(1.9, 1.6, 0.45, 0.7), '#2f7d5b', { at: [0, 0.86, -0.15] }),
+    part(hipRoof(1.9, 1.6, 0.45, 0.7), '#4d5f55', { at: [0, 0.86, -0.15] }),
     part(box(0.34, 0.55, 0.05), '#7a4a2b', { at: [0, 0.34, 0.51] }),
     part(box(1.7, 0.05, 0.4), '#f2b632', { at: [0, 0.76, 0.66], turn: [0.3, 0, 0] }),
   ]
@@ -192,7 +131,7 @@ function restaurantGeometry(): THREE.BufferGeometry {
   const parts = [
     base(3, 3, '#d8b98d'),
     part(box(2.7, 0.9, 1.3), '#f6d9b0', { at: [0, 0.5, -0.7] }),
-    part(hipRoof(3, 1.65, 0.55, 1.6), '#b5472f', { at: [0, 0.94, -0.7] }),
+    part(hipRoof(3, 1.65, 0.55, 1.6), '#8d4a38', { at: [0, 0.94, -0.7] }),
     part(box(0.36, 0.6, 0.05), '#7a4a2b', { at: [0, 0.36, -0.03] }),
     part(box(0.24, 0.7, 0.24), '#9a4a34', { at: [0.95, 1.3, -0.95] }),
   ]
@@ -224,7 +163,7 @@ function hotelGeometry(): THREE.BufferGeometry {
   const parts = [
     base(5, 4, '#d9cdb6'),
     part(box(4.5, 1.9, 1.5), '#fdf3e0', { at: [0, 1, -0.75] }),
-    part(hipRoof(4.8, 1.85, 0.6, 3), '#2f8f9d', { at: [0, 1.94, -0.75] }),
+    part(hipRoof(4.8, 1.85, 0.6, 3), '#5d6b73', { at: [0, 1.94, -0.75] }),
     part(box(1.5, 0.08, 0.9), WHITE, { at: [0, 0.78, 0.85] }),
     part(box(0.9, 0.6, 0.05), GLASS, { at: [0, 0.38, 0.02] }),
     part(box(1.7, 0.02, 1.2), '#c9594a', { at: [0, 0.08, 1.2] }),
@@ -232,11 +171,11 @@ function hotelGeometry(): THREE.BufferGeometry {
   ]
   for (const side of [-1, 1]) {
     parts.push(part(box(1.15, 1.9, 1.6), CREAM, { at: [side * 1.7, 1, 0.55] }))
-    parts.push(part(hipRoof(1.4, 1.95, 0.5, 0.35), '#38a3b1', { at: [side * 1.7, 1.94, 0.55] }))
+    parts.push(part(hipRoof(1.4, 1.95, 0.5, 0.35), '#5d6b73', { at: [side * 1.7, 1.94, 0.55] }))
     windows(parts, [side * 1.95, side * 1.45], [0.42, 1.02, 1.62], 1.36, -1.51)
     for (const y of [0.72, 1.32]) parts.push(part(box(1.05, 0.05, 0.22), WHITE, { at: [side * 1.7, y, 1.45] }), part(box(1.05, 0.12, 0.02), '#d5e8ea', { at: [side * 1.7, y + 0.1, 1.55] }))
     for (const y of [0.42, 1.02, 1.62]) for (const z of [0.15, 0.6, 1.05]) parts.push(part(box(0.05, 0.32, 0.26), GLASS, { at: [side * 2.29, y, z] }))
-    parts.push(post(side * 0.65, 1.2, 0.78), part(ball(0.2), '#4fae4a', { at: [side * 0.95, 0.2, 1.45] }))
+    parts.push(post(side * 0.65, 1.2, 0.78), part(shrub(0.2), '#4fae4a', { at: [side * 0.95, 0.2, 1.45] }))
   }
   windows(parts, [-0.75, -0.25, 0.25, 0.75], [1.02, 1.62], 0.02, -1.51)
   return mergeGeometries(parts)
@@ -246,12 +185,12 @@ function cottageGeometry(): THREE.BufferGeometry {
   const parts = [
     base(2, 2, '#c49a62'),
     part(box(1.4, 0.7, 1.1), '#f7fbfb', { at: [0, 0.42, -0.25] }),
-    part(hipRoof(1.8, 1.5, 0.6, 0.6), '#d9a441', { at: [0, 0.77, -0.25] }),
+    part(hipRoof(1.8, 1.5, 0.6, 0.6), '#9a7a52', { at: [0, 0.77, -0.25] }),
     part(box(0.3, 0.5, 0.05), '#2f8f9d', { at: [0, 0.32, 0.31] }),
     part(box(1.5, 0.05, 0.6), '#e9d9b8', { at: [0, 0.74, 0.55] }),
   ]
   for (const x of [-0.45, 0.45]) parts.push(part(box(0.3, 0.3, 0.05), GLASS, { at: [x, 0.42, 0.31] }))
-  for (const x of [-0.68, 0.68]) parts.push(post(x, 0.8, 0.74), part(ball(0.15), '#4fae4a', { at: [x, 0.18, 0.92] }))
+  for (const x of [-0.68, 0.68]) parts.push(post(x, 0.8, 0.74), part(shrub(0.15), '#4fae4a', { at: [x, 0.18, 0.92] }))
   lounger(parts, -0.35, 0.75, '#35b8c9')
   return mergeGeometries(parts)
 }
@@ -260,8 +199,8 @@ function poolGeometry(): THREE.BufferGeometry {
   const parts = [
     base(4, 3, '#e8dcc3'),
     part(box(2.7, 0.05, 1.5), WHITE, { at: [0, 0.075, -0.15] }),
-    part(box(2.5, 0.05, 1.3), '#2fb9dd', { at: [0, 0.085, -0.15] }),
-    part(cylinder(0.55, 0.55, 0.05, 14), '#2fb9dd', { at: [1.15, 0.088, 0.5] }),
+    part(pool(box(2.5, 0.05, 1.3)), '#2fb9dd', { at: [0, 0.085, -0.15] }),
+    part(pool(cylinder(0.55, 0.55, 0.05, 14)), '#2fb9dd', { at: [1.15, 0.088, 0.5] }),
     part(ball(0.12), '#ff5d73', { at: [0.4, 0.17, 0] }),
     part(new THREE.TorusGeometry(0.14, 0.05, 6, 10), '#ffd23f', { at: [-0.6, 0.14, -0.3], turn: [Math.PI / 2, 0, 0] }),
     part(box(0.26, 0.04, 0.6), WHITE, { at: [-1.4, 0.3, -0.15], turn: [0, Math.PI / 2, 0] }),
@@ -270,7 +209,7 @@ function poolGeometry(): THREE.BufferGeometry {
     lounger(parts, x, 1, i % 2 ? '#ff8c42' : '#35b8c9')
     if (i % 2 === 0) umbrella(parts, x + 0.22, 1.05, i === 2 ? '#ff8c42' : '#ffd23f')
   }
-  for (const [x, z] of [[-1.75, -1.25], [1.75, -1.25], [1.75, 1.25]]) parts.push(part(ball(0.18), '#4fae4a', { at: [x, 0.2, z] }))
+  for (const [x, z] of [[-1.75, -1.25], [1.75, -1.25], [1.75, 1.25]]) parts.push(part(shrub(0.18), '#4fae4a', { at: [x, 0.2, z] }))
   return mergeGeometries(parts)
 }
 
@@ -278,16 +217,16 @@ function spaGeometry(): THREE.BufferGeometry {
   const parts = [
     base(3, 3, '#cfd8cc'),
     part(box(2.2, 0.75, 1.7), '#f4efe4', { at: [0, 0.44, -0.4] }),
-    part(hipRoof(2.8, 2.3, 0.4, 1.2), '#5a7d6a', { at: [0, 0.8, -0.4] }),
+    part(hipRoof(2.8, 2.3, 0.4, 1.2), '#66706a', { at: [0, 0.8, -0.4] }),
     part(box(1.1, 0.3, 0.8), '#f4efe4', { at: [0, 1.15, -0.4] }),
-    part(hipRoof(1.7, 1.4, 0.4, 0.5), '#6b9480', { at: [0, 1.28, -0.4] }),
+    part(hipRoof(1.7, 1.4, 0.4, 0.5), '#707a73', { at: [0, 1.28, -0.4] }),
     part(box(0.6, 0.55, 0.05), '#8a5c33', { at: [0, 0.34, 0.47] }),
     part(cylinder(0.42, 0.42, 0.08, 12), '#efe6d2', { at: [-0.85, 0.1, 1] }),
     part(cylinder(0.36, 0.36, 0.03, 12), '#8ee0f2', { at: [-0.85, 0.15, 1] }),
   ]
   for (const x of [-0.75, 0.75]) parts.push(part(box(0.5, 0.4, 0.05), GLASS, { at: [x, 0.45, 0.46] }))
   for (const [x, z] of [[0.9, 0.8], [1.2, 1.1], [0.7, 1.2]]) {
-    parts.push(part(cylinder(0.02, 0.025, 0.8, 5), '#8fae5a', { at: [x, 0.4, z] }), part(cone(0.16, 0.4, 5), '#6fae4a', { at: [x, 0.85, z] }))
+    parts.push(part(cylinder(0.014, 0.018, 0.8, 5), '#6b5138', { at: [x, 0.4, z] }), part(shrub(0.13).scale(1, 2.6, 1), '#4fae4a', { at: [x, 0.85, z] }))
   }
   return mergeGeometries(parts)
 }
@@ -298,7 +237,7 @@ function yachtclubGeometry(): THREE.BufferGeometry {
     part(box(3.4, 0.8, 1.6), '#f7fbfb', { at: [0, 0.46, -0.5] }),
     part(box(3.7, 0.07, 1.9), '#1d3f66', { at: [0, 0.9, -0.5] }),
     part(box(1.9, 0.65, 1.2), '#f7fbfb', { at: [0, 1.25, -0.5] }),
-    part(hipRoof(2.3, 1.55, 0.45, 1), '#1d3f66', { at: [0, 1.57, -0.5] }),
+    part(hipRoof(2.3, 1.55, 0.45, 1), '#3b4a5c', { at: [0, 1.57, -0.5] }),
     part(box(3.1, 0.42, 0.05), GLASS, { at: [0, 0.5, 0.31] }),
     part(box(1.6, 0.34, 0.05), GLASS, { at: [0, 1.28, 0.11] }),
     part(box(0.4, 0.6, 0.06), '#7a4a2b', { at: [0, 0.36, 0.33] }),
@@ -333,7 +272,7 @@ function fueldockGeometry(): THREE.BufferGeometry {
   const parts = [
     part(box(1.9, 0.08, 1.9), '#b9834b', { at: [0, 0.14, 0] }),
     part(box(0.8, 0.7, 0.7), '#f7fbfb', { at: [-0.4, 0.52, -0.45] }),
-    part(hipRoof(1.05, 0.95, 0.28, 0.4), '#d8463c', { at: [-0.4, 0.86, -0.45] }),
+    part(hipRoof(1.05, 0.95, 0.28, 0.4), '#8d4a40', { at: [-0.4, 0.86, -0.45] }),
     part(box(0.3, 0.25, 0.04), GLASS, { at: [-0.4, 0.6, -0.09] }),
   ]
   for (const x of [0.35, 0.7]) parts.push(part(box(0.2, 0.42, 0.16), '#f2b632', { at: [x, 0.39, 0.45] }), part(box(0.14, 0.12, 0.02), '#30343a', { at: [x, 0.48, 0.54] }))
@@ -482,7 +421,7 @@ const HULLS: Record<BoatKind, () => Parts> = {
     part(cylinder(0.03, 0.05, 0.6, 6), WHITE, { at: [-0.5, 1.9, 0] }),
     part(ball(0.13), WHITE, { at: [-0.3, 1.74, 0] }),
     part(box(4.6, 0.09, 1.72), '#1d3f66', { at: [-0.4, 0.12, 0] }),
-    part(cylinder(0.32, 0.32, 0.03, 12), '#2fb9dd', { at: [-2.15, 0.6, 0] }),
+    part(pool(cylinder(0.32, 0.32, 0.03, 12)), '#2fb9dd', { at: [-2.15, 0.6, 0] }),
   ],
   sloop: () => [
     ...hull(4.2, 1.15, 0.32, 0.45, '#103a2c', '#dcb27a'),

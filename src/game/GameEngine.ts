@@ -16,11 +16,17 @@ import { CLUB_ORDER, OBJECT_DEFS, ROLES, Surface, isCourt, isLodging, isSlip } f
 import type { BrushSize, Category, ClubId, Hole, PlacedObject, Result, Role, Tile, TileRect, Tool, Turn } from './types'
 import { WorldRenderer } from './WorldRenderer'
 import { MatchGame, SkiGame, skiLaunch } from './MiniGames'
-import type { MiniGame, MiniView } from './MiniGames'
+import type { MiniGame, MiniView, MiniWorld } from './MiniGames'
+import { HuntGame, isHuntPlace } from './HuntGame'
+import { PreserveManager } from './PreserveManager'
+import { trophyDef } from './Trophies'
+import type { TrophyShape } from './Trophies'
 import { History, captureWorld, parseWorld, restoreWorld, serializeWorld } from './WorldState'
 import type { World, WorldState } from './WorldState'
 
 export interface PlayView {
+  /** Seen from the air. */
+  overhead: boolean
   holeId: number
   number: number
   par: number
@@ -71,6 +77,22 @@ export interface EstateView {
   goalsDone: number
 }
 
+export interface TrophyView {
+  id: string
+  name: string
+  /** The engraving, or how it was won. */
+  note: string
+  shape: TrophyShape
+  color: string
+  /** Its place in the Trophy Room, or null in the cupboard. */
+  place: number | null
+}
+
+export interface SaveSlot {
+  slot: number
+  saved: { when: number; day: number; cash: number; stars: number } | null
+}
+
 export interface SelectedView {
   id: number
   name: string
@@ -83,6 +105,8 @@ export interface SelectedView {
   /** Takings less running costs for the last full day. */
   profit: number | null
   hole: { id: number; number: number } | null
+  /** The Grand Clubhouse holds the Trophy Room and the tournament desk. */
+  clubhouse: boolean
   /** What the player can do here. */
   play: { label: string; block: string | null } | null
   slip: { status: SlipStatus; boat: string; cost: number; note: string | null } | null
@@ -116,6 +140,8 @@ export interface GameView {
   selected: SelectedView | null
   sail: SailView | null
   mini: MiniView | null
+  trophies: TrophyView[]
+  shelf: (string | null)[]
   holes: HoleView[]
   hasTee: boolean
   hasPin: boolean
@@ -138,6 +164,9 @@ const VIEW_MS = 250
 const SAIL_VIEW_MS = 100
 const AUTOSAVE_EVERY_MS = 10_000
 const LOANER = -1
+const SLOTS = [1, 2, 3]
+const slotKey = (slot: number) => `grand-estate:slot:${slot}`
+const SLOT_INFO_KEY = 'grand-estate:slots'
 /** Fingers rather than a mouse. */
 const COARSE = window.matchMedia('(pointer: coarse)').matches
 const DIRECTIONS = ['arrowleft', 'arrowright', 'arrowup', 'arrowdown', 'a', 'd', 'w', 's']
@@ -160,6 +189,9 @@ export class GameEngine {
   readonly agents: AgentManager
   readonly staff: StaffManager
   readonly events: EventManager
+  readonly preserve: PreserveManager
+  /** Set while a full-screen room hides the map, so it is not drawn for nothing. */
+  covered = false
   readonly wind = new Wind()
   /** The boat being sailed, if any. */
   sail: { boat: SailingSimulator; slipId: number; message: string; messageUntil: number; prize: number } | null = null
@@ -205,6 +237,8 @@ export class GameEngine {
     this.agents = new AgentManager(this.terrain, this.course, this.economy)
     this.staff = new StaffManager(this.course, this.economy, this.agents, this.marina)
     this.events = new EventManager(this.course, this.economy, this.agents, this.staff)
+    this.preserve = new PreserveManager(this.terrain, this.course, this.economy)
+    this.agents.onHunt = (place) => this.preserve.alarm(place.x, place.z, 8)
     this.marina.onBerth = (slip, party) => this.agents.disembark(slip, party)
     const resumed = this.resume()
     if (!resumed.ok) this.plantTrees(42)
@@ -380,18 +414,25 @@ export class GameEngine {
     const block = this.playBlock(place)
     if (block) return this.say(block)
     let game: MiniGame | null = null
-    if (isCourt(place.type)) game = new MatchGame(this.world, { ...place, type: place.type }, 0.32 + this.economy.stars * 0.07, null)
-    else if (place.type === 'watershack') game = new SkiGame(this.world, place, skiLaunch(this.world, place)!, null)
+    if (isCourt(place.type)) game = new MatchGame(this.miniWorld, { ...place, type: place.type }, 0.32 + this.economy.stars * 0.07, null)
+    else if (place.type === 'watershack') game = new SkiGame(this.miniWorld, place, skiLaunch(this.world, place)!, null)
+    else if (isHuntPlace(place.type)) game = new HuntGame(this.miniWorld, this.preserve, this.wind, { ...place, type: place.type }, null)
     if (game) this.begin(game)
   }
 
   /** Why the game at a building cannot start, or null when it can. */
   private playBlock(place: PlacedObject): string | null {
     if (place.type === 'watershack' && !skiLaunch(this.world, place)) return 'There is no open water near this Shack'
+    if (place.type === 'treestand' && this.preserve.habitat.rating < 8) return 'There is no game here yet. Plant more trees and add a feeder'
     return null
   }
 
+  private get miniWorld(): MiniWorld {
+    return { terrain: this.terrain, course: this.course, economy: this.economy, burst: (x, y, z, color, count) => this.renderer.particles.burst(x, y, z, color, count) }
+  }
+
   private begin(game: MiniGame): void {
+    this.mini?.leave?.()
     if (this.mini) this.agents.closed.delete(this.mini.placeId)
     else if (!this.round && !this.sail) this.renderer.saveView()
     this.round = this.sail = null
@@ -407,6 +448,7 @@ export class GameEngine {
   }
 
   private leaveMini(): void {
+    this.mini?.leave?.()
     if (this.mini) this.agents.closed.delete(this.mini.placeId)
     this.mini = null
   }
@@ -426,6 +468,60 @@ export class GameEngine {
       this.mini?.release()
     }
     this.publish()
+  }
+
+  /** Hold any key from an on-screen button. */
+  hold(key: string, held: boolean): void {
+    if (held) this.turning.add(key)
+    else this.turning.delete(key)
+  }
+
+  /** The second action of a mini-game: the scope. */
+  /** Golf from behind the player, or from the air to plan a shot. */
+  toggleOverhead(): void {
+    this.renderer.golfClose = !this.renderer.golfClose
+    this.publish()
+  }
+
+  toggleScope(): void {
+    this.mini?.toggle?.()
+    this.publish()
+  }
+
+  /** Put a trophy on show, or away with a null place. */
+  showTrophy(id: string, place: number | null): void {
+    this.economy.showTrophy(id, place)
+    this.scheduleSave()
+    this.publish()
+  }
+
+  // ---- Saved estates in this browser ----
+
+  saveSlots(): SaveSlot[] {
+    let info: Record<string, SaveSlot['saved']> = {}
+    try {
+      info = JSON.parse(localStorage.getItem(SLOT_INFO_KEY) ?? '{}')
+    } catch {
+      // Unreadable notes about the slots. The slots themselves may still be fine.
+    }
+    return SLOTS.map((slot) => ({ slot, saved: localStorage.getItem(slotKey(slot)) ? (info[slot] ?? { when: 0, day: 0, cash: 0, stars: 0 }) : null }))
+  }
+
+  saveTo(slot: number): void {
+    try {
+      const info = Object.fromEntries(this.saveSlots().map((s) => [s.slot, s.saved]))
+      localStorage.setItem(slotKey(slot), this.exportSave())
+      info[slot] = { when: Date.now(), day: this.economy.today + 1, cash: Math.round(this.economy.state.cash), stars: this.economy.stars }
+      localStorage.setItem(SLOT_INFO_KEY, JSON.stringify(info))
+      this.say(`Saved in slot ${slot}`)
+    } catch {
+      this.say('This browser would not store the save. Export a file instead')
+    }
+  }
+
+  loadFrom(slot: number): void {
+    const text = localStorage.getItem(slotKey(slot))
+    if (text) this.importSave(text)
   }
 
   choose(index: number): void {
@@ -579,12 +675,14 @@ export class GameEngine {
     else if (this.sail) this.updateSail(this.sail, dt, now)
     else if (this.mini) this.updateMini(this.mini, dt)
     else this.updateBuild(now)
+    if (this.covered) return
     this.renderer.render({
       round: this.round,
       sail: this.sail && { boat: this.sail.boat, slipId: this.sail.slipId, flogging: this.sail.boat.efficiency < 0.12 },
       guests: this.agents.guests,
       staff: this.staff.members,
       rallies: this.agents.rallies.values(),
+      animals: this.preserve.animals,
       hour: this.economy.hour,
       mini: this.mini?.scene() ?? null,
     })
@@ -595,7 +693,12 @@ export class GameEngine {
   /** The estate keeps running in every mode. */
   private live(dt: number): void {
     this.wind.step(dt)
+    // Animals keep real time during a hunt, whatever the clock is doing.
+    const hunting = this.mini?.kind === 'hunt'
+    const people = [...this.agents.guests, ...this.staff.members]
+    if (hunting) this.preserve.step(dt, people)
     if (!this.speed) return
+    this.agents.habitat = this.preserve.habitat.rating
     this.agents.beginFrame()
     const { buildings, grounds } = this.dailyUpkeep()
     for (let left = dt * this.speed; left > 1e-6; left -= MAX_STEP_SECONDS) {
@@ -603,6 +706,7 @@ export class GameEngine {
       this.agents.step(step)
       this.staff.step(step)
       this.marina.step(step)
+      if (!hunting) this.preserve.step(step, people)
       this.events.step()
       if (this.economy.advance(step, { upkeep: buildings + grounds, wages: this.economy.wagesPerDay })) {
         this.agents.endDay()
@@ -858,13 +962,15 @@ export class GameEngine {
     canvas.addEventListener('pointerdown', (e) => (e.pointerType === 'touch' ? this.onTouchDown(e) : this.onPointerDown(e)), options)
     canvas.addEventListener('pointermove', (e) => (e.pointerType === 'touch' ? this.onTouchMove(e) : this.onPointerMove(e)), options)
     canvas.addEventListener('pointerleave', () => (this.pointer = null), options)
-    const release = () => {
+    const release = (e?: PointerEvent) => {
       if (this.mini) this.pressAction(false)
       this.endStroke()
-      this.panFrom = null
+      // A click that never became a drag picks what is under it.
+      if (e && this.tapFrom && this.panFrom && !this.mini) this.select(this.renderer.pickObject(e.clientX, e.clientY))
+      this.panFrom = this.tapFrom = null
       canvas.style.cursor = ''
     }
-    canvas.addEventListener('pointerup', (e) => (e.pointerType === 'touch' ? this.onTouchEnd(e, true) : release()), options)
+    canvas.addEventListener('pointerup', (e) => (e.pointerType === 'touch' ? this.onTouchEnd(e, true) : release(e)), options)
     canvas.addEventListener('pointercancel', (e) => (e.pointerType === 'touch' ? this.onTouchEnd(e, false) : release()), options)
     // Safari zooms the whole page on a pinch unless this is stopped.
     document.addEventListener('gesturestart', (e) => e.preventDefault(), options)
@@ -872,6 +978,11 @@ export class GameEngine {
       'wheel',
       (e) => {
         e.preventDefault()
+        if (this.mini) {
+          // Roll forward to look through the scope, and back to lower it.
+          if (this.mini instanceof HuntGame && this.mini.sim.scoped === e.deltaY > 0) this.toggleScope()
+          return
+        }
         const pixels = e.deltaMode === WheelEvent.DOM_DELTA_LINE ? e.deltaY * 33 : e.deltaY
         this.renderer.zoomBy(Math.exp(Math.max(-200, Math.min(200, pixels)) * 0.0013), e.clientX, e.clientY)
       },
@@ -906,7 +1017,9 @@ export class GameEngine {
     this.pointer = { x: e.clientX, y: e.clientY }
     if (e.button === 2 || e.button === 1) {
       e.preventDefault()
+      if (this.mini) return this.toggleScope()
       this.panFrom = this.pointer
+      this.tapFrom = null
       this.endStroke()
       canvas.style.cursor = 'grabbing'
       return
@@ -925,7 +1038,7 @@ export class GameEngine {
     }
     if (this.sail) return
     if (this.tool) this.beginStroke(hit.tile)
-    else this.select(this.renderer.pickObject(e.clientX, e.clientY))
+    else this.panFrom = this.tapFrom = this.pointer
   }
 
   private beginStroke(tile: Tile): void {
@@ -947,8 +1060,10 @@ export class GameEngine {
     const point = { x: e.clientX, y: e.clientY }
     this.renderer.canvas.setPointerCapture(e.pointerId)
     if (this.mini) {
-      // Hold where the ball should go, and lift to hit it there.
       this.pointer = point
+      // Dragging looks around, and a button fires.
+      if (this.mini.look) return
+      // Hold where the ball should go, and lift to hit it there.
       this.mouseAims = true
       this.pressAction(true)
       return
@@ -980,6 +1095,7 @@ export class GameEngine {
 
   private onTouchMove(e: PointerEvent): void {
     if (this.mini) {
+      if (this.pointer) this.lookBy(this.pointer.x - e.clientX, this.pointer.y - e.clientY)
       this.pointer = { x: e.clientX, y: e.clientY }
       return
     }
@@ -990,10 +1106,10 @@ export class GameEngine {
     this.touches.set(e.pointerId, point)
     if (this.tapFrom && Math.hypot(point.x - this.tapFrom.x, point.y - this.tapFrom.y) > 10) this.tapFrom = null
     if (this.touchMode === 'pan') {
-      this.renderer.pan(point.x - last.x, point.y - last.y)
+      this.renderer.pan(last.x, last.y, point.x, point.y)
     } else if (this.touchMode === 'pinch') {
       const after = pinchOf(this.touches)
-      this.renderer.pan(after.x - before.x, after.y - before.y)
+      this.renderer.pan(before.x, before.y, after.x, after.y)
       this.renderer.zoomBy(before.spread / after.spread, after.x, after.y, true)
     } else if (this.touchMode === 'aim') {
       const hit = this.renderer.pick(point.x, point.y)
@@ -1004,7 +1120,11 @@ export class GameEngine {
   }
 
   private onTouchEnd(e: PointerEvent, lifted: boolean): void {
-    if (this.mini) return this.pressAction(false)
+    if (this.mini) {
+      this.pointer = null
+      if (!this.mini.look) this.pressAction(false)
+      return
+    }
     if (!this.touches.delete(e.pointerId)) return
     if (this.touchMode === 'pan' && lifted && this.tapFrom && !this.sail) this.select(this.renderer.pickObject(e.clientX, e.clientY))
     if (this.touchMode === 'place' && lifted) {
@@ -1031,11 +1151,22 @@ export class GameEngine {
     this.pointer = null
   }
 
+  private lookBy(dx: number, dy: number): void {
+    const h = this.renderer.canvas.clientHeight
+    this.mini?.look?.(dx / h, dy / h)
+  }
+
   private onPointerMove(e: PointerEvent): void {
+    if (this.pointer) this.lookBy(e.clientX - this.pointer.x, e.clientY - this.pointer.y)
     this.pointer = { x: e.clientX, y: e.clientY }
     this.mouseAims = true
     if (this.panFrom) {
-      this.renderer.pan(e.clientX - this.panFrom.x, e.clientY - this.panFrom.y)
+      if (this.tapFrom) {
+        if (Math.hypot(e.clientX - this.tapFrom.x, e.clientY - this.tapFrom.y) < 5) return
+        this.tapFrom = null
+        this.renderer.canvas.style.cursor = 'grabbing'
+      }
+      this.renderer.pan(this.panFrom.x, this.panFrom.y, e.clientX, e.clientY)
       this.panFrom = this.pointer
     } else if (this.round && e.buttons & 1) {
       const hit = this.renderer.pick(e.clientX, e.clientY)
@@ -1058,7 +1189,8 @@ export class GameEngine {
         e.preventDefault()
         ;(document.activeElement as HTMLElement | null)?.blur()
         if (!e.repeat) this.pressAction(true)
-      } else if (DIRECTIONS.includes(key)) {
+      } else if (key === 'shift') this.turning.add(key)
+      else if (DIRECTIONS.includes(key)) {
         e.preventDefault()
         // Arrow keys aim as well as move, so they take over from the mouse.
         if (key.startsWith('arrow')) this.mouseAims = false
@@ -1113,6 +1245,7 @@ export class GameEngine {
   /** Clear guests and boats when the course under them is replaced. */
   private resetLife(): void {
     this.agents.reset()
+    this.preserve.reset()
     this.staff.reset()
     this.marina.reset()
     this.selectedId = null
@@ -1217,6 +1350,8 @@ export class GameEngine {
       selected: this.selectedView(),
       sail: this.sailView(),
       mini: this.mini?.view() ?? null,
+      trophies: this.trophyViews(),
+      shelf: [...this.economy.state.shelf],
       tool: this.tool,
       brush: this.brush,
       holes: this.course.holes.map((h) => {
@@ -1239,9 +1374,19 @@ export class GameEngine {
         phase: r.phase,
         message: r.message,
         pinPower: r.pinPower,
+        overhead: !this.renderer.golfClose,
       },
     }
     for (const listener of this.listeners) listener()
+  }
+
+  private trophyViews(): TrophyView[] {
+    const { trophies, engraved, shelf } = this.economy.state
+    return Object.keys(trophies).flatMap((id) => {
+      const def = trophyDef(id)
+      const place = shelf.indexOf(id)
+      return def ? [{ id, name: def.name, note: engraved[id] ?? `${def.how}. Won on day ${trophies[id] + 1}`, shape: def.shape, color: def.color, place: place < 0 ? null : place }] : []
+    })
   }
 
   private estateView(): EstateView {
@@ -1293,7 +1438,7 @@ export class GameEngine {
     // Prices, wear and takings belong to the hole, not to its tee.
     const place = hole?.id ?? o.id
     const s = this.agents.statsOf(place)
-    const base = { id: o.id, name: hole ? `Hole ${index + 1}, Par ${hole.par}` : def.name, facts, refund: this.refundOf(o), hole: hole ? { id: hole.id, number: index + 1 } : null, play: this.playOffer(o) }
+    const base = { id: o.id, name: hole ? `Hole ${index + 1}, Par ${hole.par}` : def.name, facts, refund: this.refundOf(o), hole: hole ? { id: hole.id, number: index + 1 } : null, play: this.playOffer(o), clubhouse: o.type === 'clubhouse' }
     const tier = this.economy.state.tiers[place] ?? 'fair'
     const condition = hole || def.care ? Math.round(this.economy.conditionOf(place)) : null
     if (hole) {
@@ -1310,6 +1455,7 @@ export class GameEngine {
         ['Income today', usd(s.income)],
         ['Running cost', `${usd(b.upkeep)} a day`],
       )
+      if (b.category === 'hunting') facts.push(['Habitat Rating', `${this.preserve.habitat.rating} of 100`])
       if (o.type === 'yachtclub') facts.push(['Memberships', `${usd(this.marina.membershipPerDay)} a day`])
       return { ...base, condition, tier, profit: s.lastIncome - b.upkeep, slip: null }
     }
@@ -1321,13 +1467,14 @@ export class GameEngine {
       return { ...base, condition, tier, profit: s.lastIncome, slip }
     }
     if (o.type === 'fueldock') facts.push(['Fuels', 'Visiting boats as they leave'])
+    if (o.type === 'feeder') facts.push(['Habitat Rating', `${this.preserve.habitat.rating} of 100`], ['Animals about', String(this.preserve.animals.length)])
     if (o.type === 'gate') facts.push(['Guests arrive', 'Here, on foot'])
     if (o.type === 'shed') facts.push(['Team', `${this.staff.members.length} on duty`], ['Wages', `${usd(this.economy.wagesPerDay)} a day`])
     return { ...base, condition, tier: null, profit: null, slip: null }
   }
 
   private playOffer(o: PlacedObject): SelectedView['play'] {
-    const label = isCourt(o.type) ? 'Play Match' : o.type === 'watershack' ? 'Play Jet Ski Slalom' : null
+    const label = isCourt(o.type) ? 'Play Match' : o.type === 'watershack' ? 'Play Jet Ski Slalom' : o.type === 'clays' ? 'Shoot Clays' : isHuntPlace(o.type) ? 'Start Hunt' : null
     return label && { label, block: this.playBlock(o) }
   }
 

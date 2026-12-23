@@ -157,7 +157,7 @@ export class PathFinder {
 
 // ---- People ----
 
-export type Pose = 'stand' | 'walk' | 'sit' | 'lounge' | 'swing' | 'putt' | 'racket' | 'work' | 'cart' | 'jetski' | 'paddle' | 'aim' | 'cheer'
+export type Pose = 'golf' | 'stand' | 'walk' | 'sit' | 'lounge' | 'swing' | 'putt' | 'racket' | 'work' | 'cart' | 'jetski' | 'paddle' | 'aim' | 'cheer'
 export type Prop = 'suitcase' | 'club' | 'racket' | 'mower' | 'broom' | 'gun' | 'sack' | null
 
 /** Anyone drawn on the estate: guests and staff alike. */
@@ -369,6 +369,8 @@ export class AgentManager {
 
   onSale: (sale: Sale) => void = () => {}
   onTicket: (price: number) => void = () => {}
+  /** A guest has fired from a stand or blind. */
+  onHunt: (place: PlacedObject) => void = () => {}
   onThought: (tone: Tone, guest: Guest) => void = () => {}
   /** Ask for a guide. Returns whether one is coming. */
   callGuide: (guest: Guest) => boolean = () => false
@@ -956,6 +958,7 @@ export class AgentManager {
       g.mood += (lucky ? 7 : -5) + (g.guided ? 6 : 0)
       this.think(g, lucky ? 'good' : 'bad', lucky ? (g.guided ? 'Superb guide!' : 'Great hunt!') : 'Not a thing out there')
       if (!lucky) this.want('better wildlife habitat')
+      this.onHunt(place)
       this.economy.state.prestige += g.guided ? 0.15 : 0.05
     } else if (condition >= SHABBY && this.random() < 0.3) {
       this.think(g, 'good', def.category === 'food' ? 'Delicious!' : def.category === 'shop' ? 'Lovely things' : 'So relaxing')

@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowRight, Hammer, RotateCcw } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Hammer, RotateCcw, Map as MapIcon } from 'lucide-react'
 import { useEffect, useRef } from 'react'
 import type { GameEngine, PlayView } from '../game/GameEngine'
 import { TOUCH, useMediaQuery } from './useMediaQuery'
@@ -80,6 +80,9 @@ export function SwingPanel({ engine, play }: { engine: GameEngine; play: PlayVie
         <p role="status" className="font-medium text-club">
           {play.message}
         </p>
+        <button type="button" aria-pressed={play.overhead} aria-label="Overhead view" onClick={() => engine.toggleOverhead()} className="ml-auto flex items-center gap-1.5 rounded-lg px-2.5 py-1 font-medium whitespace-nowrap hover:bg-parchment compact:h-10">
+          <MapIcon size={16} /> <span className="compact:hidden">{play.overhead ? 'Player view' : 'Overhead'}</span>
+        </button>
         <button type="button" aria-label="Back to building" onClick={() => engine.exitPlay()} className="flex items-center gap-1.5 rounded-lg px-2.5 py-1 font-medium hover:bg-parchment compact:h-10">
           <Hammer size={16} /> <span className="hidden compact:inline">Build</span>
           <span className="compact:hidden">Back to building</span>

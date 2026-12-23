@@ -96,3 +96,15 @@ button:not(:disabled) {
 .thought[data-tone='bad'] {
   background: #ffe3d8;
 }
+
+/* The view down a rifle scope, centred on the aim. */
+.scope {
+  --size: min(38vh, 44vw);
+  position: absolute;
+  inset: 0;
+  transition: opacity 0.12s;
+  background:
+    linear-gradient(#0b0f0d, #0b0f0d) 50% var(--middle) / 1.5px 100% no-repeat,
+    linear-gradient(#0b0f0d, #0b0f0d) 50% calc(var(--middle) - 0.75px) / 100% 1.5px no-repeat,
+    radial-gradient(circle at 50% var(--middle), transparent calc(var(--size) - 18px), rgb(4 8 6 / 0.55) calc(var(--size) - 4px), #040806 var(--size));
+}

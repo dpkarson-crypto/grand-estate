@@ -20,7 +20,7 @@ const CATEGORIES: { id: Category; name: string; short: string; icon: LucideIcon 
   { id: 'resort', name: 'Resort & Villas', short: 'Resort', icon: Hammer },
   { id: 'marina', name: 'Marina & Docks', short: 'Marina', icon: Anchor },
   { id: 'racket', name: 'Racket & Beach', short: 'Racket', icon: Volleyball },
-  // Hunting & Woods opens with the preserve.
+  { id: 'woods', name: 'Hunting & Woods', short: 'Woods', icon: Trees },
 ]
 
 interface Item {
@@ -107,7 +107,7 @@ const NOTES: Partial<Record<ObjectType, string>> = {
   lodge: 'Brings Outdoorsmen, who stay here and pay for guided hunts.',
   treestand: 'Needs 4 trees within 4 tiles. For deer and turkey.',
   duckblind: 'Low ground within 2 tiles of the water. For ducks and pheasants.',
-  clays: 'Guests pay to shoot clays here.',
+  clays: 'Guests pay to shoot clays here, and so can you.',
   feeder: 'Draws game. A Hunting Guide keeps it full.',
 }
 
@@ -122,7 +122,7 @@ export function BuildToolbar({ engine, view }: { engine: GameEngine; view: GameV
 
   const look = touch
     ? 'Pick a tool, or drag to move the map. Pinch to zoom.'
-    : 'Pick a tool. Right-drag to pan, scroll to zoom, Q and E to rotate.'
+    : 'Drag to move the map, scroll to zoom, Q and E to turn. With a tool in hand, right-drag.'
   const note = view.tool?.kind === 'place' ? NOTES[view.tool.object] : undefined
   const hint = view.tool ? (note ?? HINTS[category]) + (touch ? ' Two fingers move the map.' : '') : look
   const Fold = open ? ChevronDown : ChevronUp

@@ -1,6 +1,6 @@
 # Grand Estate: Resort & Club Tycoon
 
-A 2.5D isometric resort, golf and marina tycoon. Shape an island, build on it, set prices, and play your own golf holes and sailing races. React and Tailwind CSS draw the interface, and Three.js draws the world.
+A 3D resort, golf, marina, racket and hunting tycoon. Shape an island, build on it, set prices, and play your own golf holes and sailing races. React and Tailwind CSS draw the interface, and Three.js draws the world.
 
 ## Run it
 
@@ -16,7 +16,7 @@ npm run dev
 | Input | Building | Playing a hole |
 | --- | --- | --- |
 | Left click | Use the selected tool, hold or drag to repeat | Set the aim |
-| Right-drag | Pan | Pan |
+| Drag with no tool, or right-drag | Move the map | |
 | Mouse wheel | Zoom | Zoom |
 | Q / E | Rotate 90 degrees | Rotate 90 degrees |
 | 1 to 4 | Brush size (1 to 3) | Choose a club |
@@ -66,6 +66,16 @@ On an iPhone, **Share > Add to Home Screen** opens the game full screen.
 ## Saving
 
 The estate autosaves in the browser after every edit and every 10 seconds, and reopens on the next visit. **Save** downloads it as a file, and **Load** opens one. Loading a file or starting a new island can be undone. Undo history lasts until the page closes.
+
+## Look and performance
+
+People, trees, water and materials are drawn with photo textures and real daylight. If a device cannot hold about 34 frames a second, the game lowers its resolution step by step until it can.
+
+## Credits
+
+- People are built from MakeHuman data, CC0 (npm `ara3d-data` 1.4.0)
+- Grass, ground, paving, plaster, wood and stone photos are from ambientCG, CC0 (npm `@jeffscottward/katamari-pack-realistic` 0.4.0)
+- `tools/people` holds the scripts that made `public/people` and `public/tex`. They are only needed to change those files
 
 ## Code layout
 

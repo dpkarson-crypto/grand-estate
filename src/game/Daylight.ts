@@ -12,16 +12,16 @@ const SHADOW_STEP = 0.012
 
 /** Sky and light through the day, by hour. Values between rows are blended. */
 const HOURS: { at: number; sun: string; power: number; sky: string; ground: string; fill: number; air: string; sea: string }[] = [
-  { at: 0, sun: '#9db8ff', power: 0.75, sky: '#5570a8', ground: '#26384a', fill: 0.95, air: '#0f2440', sea: '#33466b' },
-  { at: 5, sun: '#9db8ff', power: 0.6, sky: '#5a75ac', ground: '#2a3c4c', fill: 0.95, air: '#17304f', sea: '#3c5078' },
-  { at: 6.4, sun: '#ffb07a', power: 1.5, sky: '#ffd6b8', ground: '#7d7a62', fill: 1.05, air: '#e2a184', sea: '#c7a596' },
-  { at: 8, sun: '#ffe7c0', power: 2.7, sky: '#f4f8ee', ground: '#a8b780', fill: 1.35, air: '#8ccbe2', sea: '#f3efe4' },
-  { at: 12, sun: '#fff1d2', power: 3.1, sky: '#f4f8ee', ground: '#a8b780', fill: 1.45, air: '#7cc6e6', sea: '#ffffff' },
-  { at: 16.5, sun: '#ffeac2', power: 3, sky: '#f8f4e6', ground: '#a8b780', fill: 1.35, air: '#86c8e0', sea: '#fffaf0' },
-  { at: 18.6, sun: '#ffb765', power: 2.6, sky: '#ffe0bd', ground: '#97946c', fill: 1.1, air: '#f0b07c', sea: '#eec4a0' },
-  { at: 20, sun: '#ff8a55', power: 1, sky: '#c9a0b4', ground: '#5a5a66', fill: 0.95, air: '#8d6588', sea: '#8f7a94' },
-  { at: 21.3, sun: '#9db8ff', power: 0.6, sky: '#5a75ac', ground: '#2a3c4c', fill: 0.95, air: '#17304f', sea: '#3c5078' },
-  { at: 24, sun: '#9db8ff', power: 0.75, sky: '#5570a8', ground: '#26384a', fill: 0.95, air: '#0f2440', sea: '#33466b' },
+  { at: 0, sun: '#9db8ff', power: 0.94, sky: '#5570a8', ground: '#26384a', fill: 0.68, air: '#0f2440', sea: '#33466b' },
+  { at: 5, sun: '#9db8ff', power: 0.75, sky: '#5a75ac', ground: '#2a3c4c', fill: 0.68, air: '#17304f', sea: '#3c5078' },
+  { at: 6.4, sun: '#ffb07a', power: 1.88, sky: '#ffd6b8', ground: '#7d7a62', fill: 0.76, air: '#e2a184', sea: '#c7a596' },
+  { at: 8, sun: '#ffe7c0', power: 3.38, sky: '#f4f8ee', ground: '#a8b780', fill: 0.97, air: '#8ccbe2', sea: '#f3efe4' },
+  { at: 12, sun: '#fff1d2', power: 3.88, sky: '#f4f8ee', ground: '#a8b780', fill: 1.04, air: '#7cc6e6', sea: '#ffffff' },
+  { at: 16.5, sun: '#ffeac2', power: 3.75, sky: '#f8f4e6', ground: '#a8b780', fill: 0.97, air: '#86c8e0', sea: '#fffaf0' },
+  { at: 18.6, sun: '#ffb765', power: 3.25, sky: '#ffe0bd', ground: '#97946c', fill: 0.79, air: '#f0b07c', sea: '#eec4a0' },
+  { at: 20, sun: '#ff8a55', power: 1.25, sky: '#c9a0b4', ground: '#5a5a66', fill: 0.68, air: '#8d6588', sea: '#8f7a94' },
+  { at: 21.3, sun: '#9db8ff', power: 0.75, sky: '#5a75ac', ground: '#2a3c4c', fill: 0.68, air: '#17304f', sea: '#3c5078' },
+  { at: 24, sun: '#9db8ff', power: 0.94, sky: '#5570a8', ground: '#26384a', fill: 0.68, air: '#0f2440', sea: '#33466b' },
 ]
 
 /** Sun, moon and sky for the time on the estate clock. */
@@ -39,7 +39,7 @@ export class Daylight {
     const { sun } = this
     sun.castShadow = true
     sun.shadow.mapSize.set(shadowSize, shadowSize)
-    sun.shadow.radius = 2
+    sun.shadow.radius = 1
     sun.shadow.normalBias = 0.05
     sun.shadow.bias = -0.0004
     Object.assign(sun.shadow.camera, { left: -62, right: 62, top: 56, bottom: -56, near: 1, far: 220 })

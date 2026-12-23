@@ -5,17 +5,22 @@ import type { CourseManager } from './CourseManager'
 import type { GolfRound } from './GolfRound'
 import type { TerrainManager } from './TerrainManager'
 import type { Guest, Person, Rally } from './AgentManager'
-import { COURT_HALF, rallyBall } from './AgentManager'
+import { COURT_HALF, newPerson, rallyBall } from './AgentManager'
 import { Daylight } from './Daylight'
 import { SLIP_TERMS } from './GameBalanceConfig'
 import type { BoatKind, MarinaManager } from './MarinaManager'
 import type { SailingSimulator } from './SailingSimulator'
 import { MIN_BUOYS } from './SailingSimulator'
 import { LAMP, box, cylinder, modelMaterial, night, part } from './modelParts'
-import { BoatYard, MODELS, golferModel, pierGeometry, pinModel } from './meshes'
+import { clock, loadPhotos } from './photos'
+import { foliageMaterial, foliageShadow, tuftGeometry } from './foliage'
+import { BoatYard, MODELS, pierGeometry, pinModel } from './meshes'
 import type { BoatModel } from './meshes'
 import type { MiniScene } from './MiniGames'
 import { FoamRenderer } from './FoamRenderer'
+import { ParticleRenderer } from './ParticleRenderer'
+import type { Animal } from './PreserveManager'
+import { WildlifeRenderer } from './WildlifeRenderer'
 import { PeopleRenderer } from './PeopleRenderer'
 import { padelPanes } from './sportMeshes'
 import { glowMaterial, skyMaterial, surfacePalette, terrainMaterial, waterMaterial } from './shaders'
@@ -24,8 +29,8 @@ import { GRID, OBJECT_DEFS, Surface, VERTS, isSlip } from './types'
 import type { Hole, PlacedObject, Tile, TileRect } from './types'
 
 /** atan(1/√2): the elevation at which a cube's three faces look equal. */
-const ELEVATION = Math.atan(1 / Math.SQRT2)
-const CAMERA_DISTANCE = 300
+/** The map is seen from higher up as it zooms out. */
+const elevationAt = (zoom: number) => THREE.MathUtils.lerp(0.5, 0.78, THREE.MathUtils.smoothstep(zoom, 4, 40))
 const MIN_ZOOM = 5
 const MAX_ZOOM = 58
 const FOCUS_HEIGHT = 1
@@ -33,10 +38,13 @@ const SKIRT_BOTTOM = -6
 const BALL_RADIUS = 0.085
 const MAX_CURSOR_TILES = 40
 const MAX_FLOATERS = 14
+const MAX_TUFTS = 14000
+/** The golfer in a round is drawn larger, to suit the size of the ball. */
+const GOLFER_SCALE = 2
 const FLOATER_SECONDS = 1.4
 const TRAIL_POINTS = 600
 /** A lens this narrow looks the same as the flat map camera. */
-const FLAT_FOV = 1.2
+const FLAT_FOV = 26
 /** Open sea by day, in linear light. */
 const DEEP = new THREE.Color('#1c84ae')
 
@@ -52,6 +60,7 @@ export interface Frame {
   guests: readonly Guest[]
   staff: readonly Person[]
   rallies: Iterable<Rally>
+  animals: readonly Animal[]
   /** Time of day in hours. */
   hour: number
   mini: MiniScene | null
@@ -89,7 +98,6 @@ export class WorldRenderer {
   readonly canvas: HTMLCanvasElement
   private readonly gl: THREE.WebGLRenderer
   private readonly scene = new THREE.Scene()
-  private readonly camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 800)
   private readonly raycaster = new THREE.Raycaster()
   private readonly container: HTMLElement
   private readonly terrain: TerrainManager
@@ -146,8 +154,13 @@ export class WorldRenderer {
   private readonly gateArrow: THREE.Mesh
   private readonly gates = new THREE.Group()
   private readonly foam = new FoamRenderer()
+  readonly particles = new ParticleRenderer()
+  private readonly wildlife: WildlifeRenderer
   private readonly floaters: Floater[] = []
   private readonly chart = { value: 0 }
+  /** Direction to the sun or moon. */
+  private readonly sunward = { value: new THREE.Vector3(0, 1, 0) }
+  private readonly tufts: THREE.InstancedMesh
   private chartGoal = 0
   private savedView: { focus: THREE.Vector3; zoom: number } | null = null
   private readonly pinGroup = new THREE.Group()
@@ -157,7 +170,8 @@ export class WorldRenderer {
   private readonly linkGroup = new THREE.Group()
 
   private readonly play = new THREE.Group()
-  private readonly golfer = golferModel()
+  private readonly golfer: Person = { ...newPerson(0, 0, 0, '#2f6fd0', ''), pose: 'golf', prop: 'club' }
+  private golferPlaced = false
   private readonly ball: THREE.Mesh
   private readonly aimArrow = new THREE.Group()
   private readonly landing: THREE.Mesh
@@ -173,9 +187,12 @@ export class WorldRenderer {
     this.course = course
     this.marina = marina
 
-    this.gl = new THREE.WebGLRenderer({ antialias: true })
+    this.gl = new THREE.WebGLRenderer({ antialias: true, stencil: true })
     this.gl.setPixelRatio(Math.min(window.devicePixelRatio, 2))
+    this.gl.toneMapping = THREE.ACESFilmicToneMapping
+    this.gl.toneMappingExposure = 0.92
     this.gl.shadowMap.enabled = true
+    loadPhotos()
     this.gl.shadowMap.type = THREE.PCFShadowMap
     this.gl.shadowMap.autoUpdate = false
     this.canvas = this.gl.domElement
@@ -184,7 +201,7 @@ export class WorldRenderer {
     container.appendChild(this.canvas)
     // Phones have less graphics memory, and their small screens hide the difference.
     this.daylight = new Daylight(this.scene, window.matchMedia('(pointer: coarse)').matches ? 2048 : 4096)
-    this.sky = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 16), skyMaterial({ value: this.daylight.air }))
+    this.sky = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 16), skyMaterial({ value: this.daylight.air }, this.sunward, { value: this.daylight.sun.color }, clock))
     this.sky.renderOrder = -10
     this.sky.frustumCulled = false
     this.scene.add(this.sky)
@@ -200,7 +217,7 @@ export class WorldRenderer {
     this.ground = new THREE.Mesh(gridGeometry(), terrainMaterial(this.uniforms))
     this.ground.castShadow = this.ground.receiveShadow = true
     this.skirt = new THREE.Mesh(skirtGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }))
-    this.water = new THREE.Mesh(new THREE.PlaneGeometry(1400, 1400).rotateX(-Math.PI / 2), waterMaterial(this.heightTexture, this.chart, { value: this.daylight.sea }))
+    this.water = new THREE.Mesh(new THREE.PlaneGeometry(1400, 1400).rotateX(-Math.PI / 2), waterMaterial(this.heightTexture, this.chart, { value: this.daylight.sea }, { value: this.daylight.air }, this.sunward, { value: this.daylight.sun.color }))
     this.water.position.set(GRID / 2, 0, GRID / 2)
     this.water.renderOrder = 1
     this.scene.add(this.ground, this.skirt, this.water)
@@ -220,10 +237,19 @@ export class WorldRenderer {
       }),
     ) as Record<ModelType, THREE.InstancedMesh>
     this.piers = this.addInstanced(pierGeometry(), GRID * GRID)
+    const [leafy, leafyShadow] = [foliageMaterial(), foliageShadow()]
+    for (const tree of [this.instanced.pine, this.instanced.palm]) {
+      tree.material = leafy
+      tree.customDepthMaterial = leafyShadow
+    }
+    this.tufts = this.addInstanced(tuftGeometry(), MAX_TUFTS)
+    this.tufts.material = leafy
+    this.tufts.castShadow = false
     this.scene.add(this.pinGroup, this.linkGroup, this.boatGroup, this.regatta, this.gates, this.foam.mesh)
 
     this.people = new PeopleRenderer(container, (x, z) => terrain.groundAt(x, z) + courtLift(course, x, z))
-    this.scene.add(this.people.group)
+    this.wildlife = new WildlifeRenderer((x, z) => terrain.groundAt(x, z))
+    this.scene.add(this.people.group, this.wildlife.group, this.particles.group)
 
     this.panes = this.addInstanced(padelPanes(), 400)
     this.panes.material = new THREE.MeshLambertMaterial({ vertexColors: true, transparent: true, opacity: 0.3, depthWrite: false })
@@ -267,8 +293,7 @@ export class WorldRenderer {
     )
     this.splash.renderOrder = 6
     this.splash.visible = false
-    this.play.add(this.ball, this.aimArrow, this.landing, this.trail, this.splash, this.golfer.root)
-    this.golfer.root.scale.setScalar(1.3)
+    this.play.add(this.ball, this.aimArrow, this.landing, this.trail, this.splash)
     this.play.visible = false
     this.scene.add(this.play)
 
@@ -294,18 +319,22 @@ export class WorldRenderer {
     return Math.max(0.25, Math.min(w, h - this.insetGoal, h) / Math.max(1, h))
   }
 
-  /** The camera in use. */
   private get view(): THREE.Camera {
-    return this.closeness > 0 ? this.eye : this.camera
+    return this.eye
   }
 
   /** Direction from the camera through a point on screen, or through the middle of the clear view. */
-  ray(clientX?: number, clientY?: number): { origin: THREE.Vector3; direction: THREE.Vector3 } {
+  ray(clientX?: number, clientY?: number): { origin: THREE.Vector3; direction: THREE.Vector3; at: { x: number; y: number } } {
     const rect = this.canvas.getBoundingClientRect()
     const x = clientX ?? rect.left + rect.width / 2
     const y = clientY ?? rect.top + (rect.height - this.inset) / 2
     this.raycaster.setFromCamera(new THREE.Vector2(((x - rect.left) / rect.width) * 2 - 1, 1 - ((y - rect.top) / rect.height) * 2), this.view)
-    return { origin: this.raycaster.ray.origin.clone(), direction: this.raycaster.ray.direction.clone() }
+    return { origin: this.raycaster.ray.origin.clone(), direction: this.raycaster.ray.direction.clone(), at: { x: ((x - rect.left) / rect.width) * 2 - 1, y: 1 - ((y - rect.top) / rect.height) * 2 } }
+  }
+
+  /** Height of the middle of the uncovered view, in pixels from the top. */
+  get middle(): number {
+    return (this.container.clientHeight - this.inset) / 2
   }
 
   /** Half the height of the map view in tiles. */
@@ -322,15 +351,11 @@ export class WorldRenderer {
   }
 
   /** Move the map with the pointer, by a drag measured in CSS pixels. */
-  pan(dx: number, dy: number): void {
-    const unitsPerPixel = (this.zoom * 2) / this.container.clientHeight
-    const right = dx * unitsPerPixel
-    const forward = (dy * unitsPerPixel) / Math.sin(ELEVATION)
-    const c = Math.cos(this.azimuth)
-    const s = Math.sin(this.azimuth)
-    // The camera looks along (-c, -s) on the ground, and its right side is (s, -c).
-    this.focusGoal.x += -right * s - forward * c
-    this.focusGoal.z += right * c - forward * s
+  pan(fromX: number, fromY: number, toX: number, toY: number): void {
+    const from = this.under(fromX, fromY, this.zoom, this.azimuth)
+    const to = this.under(toX, toY, this.zoom, this.azimuth)
+    this.focusGoal.x += from.x - to.x
+    this.focusGoal.z += from.z - to.z
     this.clampFocus()
     // Follow the hand exactly instead of easing.
     this.focus.copy(this.focusGoal)
@@ -341,15 +366,10 @@ export class WorldRenderer {
     const before = this.zoomGoal
     this.framed = null
     this.zoomGoal = THREE.MathUtils.clamp(before * factor, MIN_ZOOM, MAX_ZOOM / this.fit)
-    const rect = this.canvas.getBoundingClientRect()
-    const px = clientX - rect.left - rect.width / 2
-    const py = clientY - rect.top - (rect.height - this.inset) / 2
-    const change = ((before - this.zoomGoal) * 2) / rect.height
-    const forward = (-py * change) / Math.sin(ELEVATION)
-    const c = Math.cos(this.azimuthGoal)
-    const s = Math.sin(this.azimuthGoal)
-    this.focusGoal.x += px * change * s - forward * c
-    this.focusGoal.z += -px * change * c - forward * s
+    const held = this.under(clientX, clientY, before, this.azimuthGoal)
+    const now = this.under(clientX, clientY, this.zoomGoal, this.azimuthGoal)
+    this.focusGoal.x += held.x - now.x
+    this.focusGoal.z += held.z - now.z
     this.clampFocus()
     if (instant) {
       this.zoom = this.zoomGoal
@@ -466,17 +486,60 @@ export class WorldRenderer {
 
   // ---- Frame ----
 
-  render({ round, sail, guests, staff, rallies, hour, mini }: Frame): void {
+  /** Draw fewer pixels on devices that cannot keep up. */
+  adaptive = true
+  private sharpness = 1
+  /** Sharpness that proved too slow, so it is not tried again. */
+  private tooSharp = Infinity
+  private pace = { frames: 0, seconds: 0, smooth: 0 }
+
+  private keepPace(seconds: number): void {
+    // A long gap means the tab was hidden.
+    if (seconds > 1) return
+    const p = this.pace
+    p.frames++
+    p.seconds += seconds
+    if (p.seconds < 1.5 || p.frames < 6) return
+    const each = p.seconds / p.frames
+    p.frames = p.seconds = 0
+    if (each > 1 / 34 && this.sharpness > 0.5) {
+      this.tooSharp = this.sharpness
+      this.setSharpness(this.sharpness * 0.8)
+    } else if (each < 1 / 55 && this.sharpness < 1 && this.sharpness * 1.25 < this.tooSharp * 0.99 && ++p.smooth > 6) {
+      p.smooth = 0
+      this.setSharpness(Math.min(1, this.sharpness * 1.25))
+    }
+  }
+
+  private setSharpness(value: number): void {
+    this.sharpness = Math.max(0.5, value)
+    this.gl.setPixelRatio(Math.min(window.devicePixelRatio, 2) * this.sharpness)
+  }
+
+  render({ round, sail, guests, staff, rallies, animals, hour, mini }: Frame): void {
     this.timer.update()
     const dt = Math.min(this.timer.getDelta(), 0.1)
+    if (this.adaptive) this.keepPace(this.timer.getDelta())
     const time = this.timer.getElapsed()
     this.sync()
     this.updatePlay(round, dt)
-    const shot = mini?.shot ?? null
+    const shot = mini?.shot ?? (round && this.golfClose ? this.golfShot(round) : null)
     this.shot = shot
     if (this.daylight.update(hour)) this.gl.shadowMap.needsUpdate = true
     ;(this.scene.background as THREE.Color).copy(this.daylight.sea).multiply(DEEP)
-    this.people.update([...guests, ...staff], time, mini?.actors, mini?.actorScale)
+    this.sunward.value.copy(this.daylight.sun.position).sub(this.daylight.sun.target.position).normalize()
+    clock.value = time
+    this.tufts.visible = this.sharpness > 0.55 && (this.zoom < 24 || shot !== null)
+    this.people.humans.light.value.copy(this.daylight.sun.target.position).sub(this.daylight.sun.position).normalize()
+    this.people.humans.shade.value = Math.min(0.42, this.daylight.sun.intensity * 0.16)
+    const golfer = round ? [this.golfer] : []
+    // Life size from behind the player, larger from the air so they can be seen.
+    const near = this.golfClose && round !== null
+    // Keep bystanders off a court while a match is on it.
+    const court = mini && mini.actors.length > 1 ? mini.shot : null
+    const clear = court ? { x: court.x, z: court.z, reach: 2.4 } : near ? { x: round.sim.ball.x, z: round.sim.ball.z, reach: 1.6 } : null
+    const crowd = clear ? [...guests, ...staff].filter((p) => Math.hypot(p.shownX - clear.x, p.shownZ - clear.z) > clear.reach) : [...guests, ...staff]
+    this.people.update(crowd, time, this.view, this.container.clientHeight, mini?.actors ?? golfer, mini ? mini.actorScale : near ? 1 : GOLFER_SCALE)
     for (const p of [...guests, ...(mini?.actors ?? [])]) if (p.pose === 'jetski' && p.moving) this.foam.emit(p.id, p.shownX - Math.cos(p.heading) * 0.35, p.shownZ - Math.sin(p.heading) * 0.35, 0.16)
     for (const b of this.marina.boats) if (b.speed > 0.4) this.foam.emit(-b.id, b.x - Math.cos(b.heading) * 0.6, b.z - Math.sin(b.heading) * 0.6, 0.2)
     if (sail && sail.boat.speed > 1.5) this.foam.emit(-1e6, sail.boat.x - Math.cos(sail.boat.heading) * 0.7, sail.boat.z - Math.sin(sail.boat.heading) * 0.7, 0.24)
@@ -486,6 +549,8 @@ export class WorldRenderer {
     this.updateSail(sail, time)
     this.updateGuide(mini?.guide ?? null, time)
     this.updateCamera(dt)
+    this.wildlife.update(animals, time, mini?.clay ?? null, this.closeness === 1 ? (mini?.weapon ?? null) : null, this.eye)
+    this.particles.update(dt)
     this.updateFloaters(dt)
     this.people.think(guests, (x, z) => this.project(x, z), !shot && this.zoom < 30)
     this.chart.value += (this.chartGoal - this.chart.value) * (1 - Math.exp(-dt * 8))
@@ -498,7 +563,7 @@ export class WorldRenderer {
     this.flags.forEach((f, i) => (f.rotation.y = -this.azimuth + Math.PI / 2 + 0.35 * Math.sin(time * 2.1 + i)))
     // Keep hole labels the same size on screen at every zoom level.
     for (const { label } of this.links) label.scale.set(this.zoom * 0.4, this.zoom * 0.1, 1)
-    if (round) this.gl.shadowMap.needsUpdate = true
+    if (round?.phase === 'flight') this.gl.shadowMap.needsUpdate = true
     this.gl.render(this.scene, this.view)
   }
 
@@ -528,7 +593,7 @@ export class WorldRenderer {
   // ---- Internals ----
 
   private addInstanced(geometry: THREE.BufferGeometry, capacity: number): THREE.InstancedMesh {
-    const mesh = new THREE.InstancedMesh(geometry, modelMaterial(), capacity)
+    const mesh = new THREE.InstancedMesh(geometry, modelMaterial(true), capacity)
     mesh.count = 0
     mesh.castShadow = mesh.receiveShadow = true
     mesh.frustumCulled = false
@@ -542,6 +607,7 @@ export class WorldRenderer {
     const surfacesChanged = this.seenSurfaces !== this.terrain.surfaceVersion
     const courseChanged = this.seenCourse !== this.course.version
     if (!heightsChanged && !surfacesChanged && !courseChanged) return
+    this.syncTufts()
     if (heightsChanged) this.syncHeights()
     if (surfacesChanged) this.syncSurfaces()
     if (heightsChanged || surfacesChanged) this.syncPiers()
@@ -587,6 +653,39 @@ export class WorldRenderer {
       for (let x = 0; x < GRID; x++) data[z * GRID + x] = this.terrain.visibleSurface(x, z)
     }
     this.surfaceTexture.needsUpdate = true
+  }
+
+  /** Long grass on open ground, thick in the rough and thin on the lawns. */
+  private syncTufts(): void {
+    const m = new THREE.Matrix4()
+    const q = new THREE.Quaternion()
+    const up = new THREE.Vector3(0, 1, 0)
+    const tint = new THREE.Color()
+    let n = 0
+    for (let z = 0; z < GRID; z++) {
+      for (let x = 0; x < GRID; x++) {
+        const s = this.terrain.tileSurface(x, z)
+        if ((s !== Surface.Grass && s !== Surface.Rough) || this.course.objectAt({ x, z })) continue
+        const roll = (k: number) => {
+          const v = Math.sin(x * 127.1 + z * 311.7 + k * 74.7) * 43758.5453
+          return v - Math.floor(v)
+        }
+        const count = s === Surface.Rough ? 7 : roll(0) < 0.4 ? 1 + Math.floor(roll(1) * 2) : 0
+        for (let i = 0; i < count && n < MAX_TUFTS; i++) {
+          const [px, pz] = [x + 0.1 + roll(i * 3 + 2) * 0.8, z + 0.1 + roll(i * 3 + 3) * 0.8]
+          const y = this.terrain.heightAt(px, pz)
+          if (y < 0.35) continue
+          const size = (s === Surface.Rough ? 0.2 : 0.1) * (0.7 + roll(i * 3 + 4) * 0.6)
+          q.setFromAxisAngle(up, roll(i + 50) * 6.28)
+          this.tufts.setMatrixAt(n, m.compose(new THREE.Vector3(px, y, pz), q, new THREE.Vector3(size * 1.2, size, size * 1.2)))
+          const dry = roll(i + 70)
+          this.tufts.setColorAt(n++, tint.setRGB(0.42 + dry * 0.3, 0.44 + dry * 0.12, 0.4))
+        }
+      }
+    }
+    this.tufts.count = n
+    this.tufts.instanceMatrix.needsUpdate = true
+    if (this.tufts.instanceColor) this.tufts.instanceColor.needsUpdate = true
   }
 
   private syncPiers(): void {
@@ -887,7 +986,9 @@ export class WorldRenderer {
     if (!round) return
     const { ball } = round.sim
     this.ball.visible = round.phase !== 'holed' && round.sim.state !== 'water'
-    this.ball.position.set(ball.x, ball.y + BALL_RADIUS + (round.atTee ? 0.05 : 0), ball.z)
+    const size = this.golfClose && round.phase !== 'flight' ? 0.3 : this.golfClose ? 0.6 : 1
+    this.ball.scale.setScalar(size)
+    this.ball.position.set(ball.x, ball.y + BALL_RADIUS * size + (round.atTee ? 0.05 : 0), ball.z)
 
     const aiming = round.phase === 'power' || round.phase === 'accuracy'
     this.aimArrow.visible = aiming
@@ -905,16 +1006,20 @@ export class WorldRenderer {
     const swinging = round.phase === 'swing'
     if (aiming || swinging) {
       const walk = swinging ? 1 : 1 - Math.exp(-dt * 7)
-      this.golfer.root.position.lerp(new THREE.Vector3(ball.x, ball.y, ball.z), this.golfer.root.userData.placed ? walk : 1)
-      this.golfer.root.userData.placed = true
-      this.golfer.root.rotation.y = -round.aim
+      const { golfer } = this
+      const t = this.golferPlaced ? walk : 1
+      golfer.shownX += (ball.x - golfer.shownX) * t
+      golfer.shownZ += (ball.z - golfer.shownZ) * t
+      golfer.y = Math.max(0, ball.y)
+      golfer.heading = round.aim
+      this.golferPlaced = true
     }
-    const backswing = -2.3
+    const backswing = -1
     let angle = 0
     if (round.phase === 'accuracy') angle = backswing * Math.max(0.35, round.power)
-    else if (round.phase === 'flight' || swinging) angle = 2.2
+    else if (round.phase === 'flight' || swinging) angle = 1
     this.swingAngle += (angle - this.swingAngle) * (1 - Math.exp(-dt * (angle > 0 ? 16 : 9)))
-    this.golfer.swing.rotation.z = this.swingAngle
+    this.golfer.swing = this.swingAngle
 
     if (round.phase === 'flight') {
       this.focusGoal.set(ball.x, FOCUS_HEIGHT, ball.z)
@@ -932,8 +1037,24 @@ export class WorldRenderer {
     this.splash.material.opacity = Math.max(0, 1 - this.splashAge / 0.9)
   }
 
+  /** Golf from behind the player, or from the air. */
+  golfClose = true
+
+  /** Stand behind the ball to aim, then follow it. */
+  private golfShot(round: GolfRound): Shot {
+    const { ball } = round.sim
+    const flying = round.phase === 'flight'
+    const putting = round.club === 'putter'
+    const back = flying ? 5.5 : putting ? 2.1 : 2.6
+    const ahead = flying ? 0 : 1.2
+    return {
+      x: ball.x + Math.cos(round.aim) * ahead, y: ball.y + (flying ? 0.35 : 0.5), z: ball.z + Math.sin(round.aim) * ahead,
+      azimuth: round.aim + Math.PI, elevation: flying ? 0.26 : putting ? 0.3 : 0.17, distance: back + ahead, fov: 46,
+    }
+  }
+
   resetGolfer(): void {
-    this.golfer.root.userData.placed = false
+    this.golferPlaced = false
     this.swingAngle = 0
     this.splashAge = Infinity
     this.clearTrail()
@@ -946,22 +1067,8 @@ export class WorldRenderer {
     this.azimuth += (this.azimuthGoal - this.azimuth) * ease
     if (Math.abs(this.azimuthGoal - this.azimuth) < 1e-4) this.azimuth = this.azimuthGoal
 
-    const flat = Math.cos(ELEVATION) * CAMERA_DISTANCE
-    this.camera.position.set(
-      this.focus.x + Math.cos(this.azimuth) * flat,
-      this.focus.y + Math.sin(ELEVATION) * CAMERA_DISTANCE,
-      this.focus.z + Math.sin(this.azimuth) * flat,
-    )
-    this.camera.lookAt(this.focus)
     const aspect = this.container.clientWidth / Math.max(1, this.container.clientHeight)
-    this.camera.left = -this.zoom * aspect
-    this.camera.right = this.zoom * aspect
     this.inset += (this.insetGoal - this.inset) * ease
-    const shift = (this.zoom * this.inset) / Math.max(1, this.container.clientHeight)
-    this.camera.top = this.zoom - shift
-    this.camera.bottom = -this.zoom - shift
-    this.camera.updateProjectionMatrix()
-    this.camera.updateMatrixWorld()
     this.updateEye(dt, aspect)
   }
 
@@ -974,12 +1081,9 @@ export class WorldRenderer {
     this.closeness += Math.sign(goal - this.closeness) * Math.min(Math.abs(goal - this.closeness), dt / 1.1)
     this.sky.visible = this.closeness > 0
     if (this.shot) this.close = this.close && !this.shot.rigid ? easeShot(this.close, this.shot, 1 - Math.exp(-dt * 7)) : { ...this.shot }
-    if (!this.closeness || !this.close) {
-      this.close = null
-      return
-    }
+    if (!this.closeness) this.close = null
     const t = this.closeness * this.closeness * (3 - 2 * this.closeness)
-    const s = this.close
+    const s = this.close ?? { x: 0, y: 0, z: 0, azimuth: this.azimuth, elevation: 0, distance: 1, fov: FLAT_FOV, rigid: true }
     // Narrow screens stand further back, so the sides still fit.
     const wide = s.rigid ? 1 : THREE.MathUtils.clamp(1.15 / aspect, 1, 1.9)
     const mix = (a: number, b: number) => a + (b - a) * t
@@ -989,7 +1093,7 @@ export class WorldRenderer {
     const distance = height / half(fov)
     const turn = Math.atan2(Math.sin(s.azimuth - this.azimuth), Math.cos(s.azimuth - this.azimuth))
     const azimuth = this.azimuth + turn * t
-    const elevation = mix(ELEVATION, s.elevation)
+    const elevation = mix(elevationAt(this.zoom), s.elevation)
     const target = new THREE.Vector3(mix(this.focus.x, s.x), mix(this.focus.y, s.y), mix(this.focus.z, s.z))
     const flat = Math.cos(elevation) * distance
     this.eye.position.set(target.x + Math.cos(azimuth) * flat, target.y + Math.sin(elevation) * distance, target.z + Math.sin(azimuth) * flat)
@@ -998,13 +1102,31 @@ export class WorldRenderer {
     this.eye.lookAt(target)
     this.eye.fov = fov
     this.eye.aspect = aspect
-    this.eye.near = Math.max(0.05, distance - 260)
-    this.eye.far = distance + 900
+    this.eye.near = this.closeness ? 0.05 : distance * 0.12
+    this.eye.far = distance + 700
     const { clientWidth: w, clientHeight: h } = this.container
     this.eye.setViewOffset(w, h, 0, this.inset / 2, w, h)
     this.eye.updateMatrixWorld()
     this.sky.position.copy(this.eye.position)
     this.sky.scale.setScalar(this.eye.near * 2 + 5)
+  }
+
+  /** Where the ground under a screen point lies, measured from the middle of the view. */
+  private under(clientX: number, clientY: number, zoom: number, azimuth: number): { x: number; z: number } {
+    const rect = this.canvas.getBoundingClientRect()
+    const half = Math.tan((FLAT_FOV * Math.PI) / 360)
+    const scale = (2 * half) / rect.height
+    const right = (clientX - rect.left - rect.width / 2) * scale
+    const up = ((rect.height - this.inset) / 2 - (clientY - rect.top)) * scale
+    const elevation = elevationAt(zoom)
+    const [sin, cos] = [Math.sin(elevation), Math.cos(elevation)]
+    const distance = zoom / half
+    // Points close to the horizon would run away, so they are held back.
+    const reach = (sin * distance) / Math.max(0.15, sin - up * cos)
+    const ahead = reach * (cos + up * sin) - cos * distance
+    const across = reach * right
+    const [c, s] = [Math.cos(azimuth), Math.sin(azimuth)]
+    return { x: across * s - ahead * c, z: -across * c - ahead * s }
   }
 
   private clampFocus(): void {
