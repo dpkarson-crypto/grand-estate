@@ -1,6 +1,9 @@
 import { FastForward, Moon, Pause, Play, Star, Sun, Users } from 'lucide-react'
 import type { GameEngine, GameView, Speed } from '../game/GameEngine'
 import { money } from './format'
+import { SoundControl } from './SoundControl'
+import { CLUB_WINDOWS } from './windows'
+import type { WindowName } from './windows'
 
 const SPEEDS: { speed: Speed; label: string; face: React.ReactNode }[] = [
   { speed: 0, label: 'Pause', face: <Pause size={16} /> },
@@ -31,26 +34,35 @@ function timeOfDay(hour: number): string {
 }
 
 /** Cash, prestige, guests, the clock and game speed. Shown in every mode. */
-export function StatusBar({ engine, view }: { engine: GameEngine; view: GameView }) {
+export function StatusBar({ engine, view, onOpen }: { engine: GameEngine; view: GameView; onOpen: ((name: WindowName) => void) | null }) {
   const { estate, speed } = view
   return (
-    <section aria-label="Estate status" className="panel flex items-center gap-4 px-4 py-2 compact:w-full compact:justify-between compact:gap-1.5 short:!w-auto short:!gap-3 compact:px-2.5 compact:py-1">
-      <h1 className="text-lg leading-tight font-semibold text-club compact:sr-only">Grand Estate</h1>
+    <section aria-label="Estate status" className="panel flex items-center gap-4 snug:gap-2.5 px-4 py-2 compact:w-full compact:justify-between compact:gap-1.5 short:!w-auto short:!gap-3 compact:px-2.5 compact:py-1">
+      <h1 className="text-lg leading-tight font-semibold text-club snug:sr-only compact:sr-only">Grand Estate</h1>
       <span className={`text-lg font-semibold tabular-nums compact:text-base ${estate.cash < 0 ? 'text-flag' : ''}`} title="Cash">
         {money(estate.cash)}
       </span>
       <span className="flex items-center gap-1 tabular-nums" title={`${estate.guests} guests on the estate`}>
         <Users size={16} aria-label="Guests" /> {estate.guests}
       </span>
-      <span className="compact:hidden"><Stars value={estate.stars} /></span>
-      <span className="hidden items-center gap-0.5 tabular-nums compact:flex" title="Club Prestige out of 5"><Star size={15} className="fill-gold" aria-label="Club Prestige" /> {estate.stars.toFixed(1)}</span>
+      <span className="snug:hidden compact:hidden"><Stars value={estate.stars} /></span>
+      <span className="hidden items-center gap-0.5 tabular-nums snug:flex compact:flex" title="Club Prestige out of 5"><Star size={15} className="fill-gold" aria-label="Club Prestige" /> {estate.stars.toFixed(1)}</span>
       <span className="flex items-center gap-1.5 text-sm leading-tight whitespace-nowrap tabular-nums compact:text-xs">
         {estate.hour >= 6 && estate.hour < 20 ? <Sun size={17} className="text-gold compact:hidden" aria-hidden="true" /> : <Moon size={17} className="text-club compact:hidden" aria-hidden="true" />}
-        <span className="w-16 compact:w-14">
-          <span className="block font-semibold">Day {estate.day}</span>
+        <span className="w-18 compact:w-16">
+          <span className="block font-semibold" title={estate.season.name}>{estate.weekday}, day {estate.day}</span>
           {timeOfDay(estate.hour)}
         </span>
       </span>
+      {onOpen && (
+        <div className="flex snug:hidden compact:hidden">
+          {CLUB_WINDOWS.map(({ name, label, Icon }) => (
+            <button key={name} type="button" aria-label={label} title={label} onClick={() => onOpen(name)} className="grid size-8 place-items-center rounded-lg hover:bg-parchment">
+              <Icon size={18} className={name === 'trophies' ? 'fill-gold' : ''} />
+            </button>
+          ))}
+        </div>
+      )}
       <div className="flex" role="group" aria-label="Game speed">
         {SPEEDS.map(({ speed: s, label, face }) => (
           <button
@@ -66,6 +78,7 @@ export function StatusBar({ engine, view }: { engine: GameEngine; view: GameView
           </button>
         ))}
       </div>
+      <div className="snug:hidden compact:hidden"><SoundControl engine={engine} /></div>
     </section>
   )
 }

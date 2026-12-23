@@ -200,7 +200,7 @@ export class EventManager {
     return this.objects((o) => types.includes(o.type)).map((o) => o.id)
   }
 
-  private venues(kind: EventKind): TileRect[] {
+  venues(kind: EventKind): TileRect[] {
     return this.venueIds(kind).flatMap((id) => {
       const hole = this.course.holes.find((h) => h.id === id)
       const o = this.course.objects.get(hole ? hole.pinId : id)

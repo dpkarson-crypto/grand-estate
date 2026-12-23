@@ -17,6 +17,7 @@ import { foliageMaterial, foliageShadow, tuftGeometry } from './foliage'
 import { BoatYard, MODELS, pierGeometry, pinModel } from './meshes'
 import type { BoatModel } from './meshes'
 import type { MiniScene } from './MiniGames'
+import { buntingGeometry } from './bunting'
 import { FoamRenderer } from './FoamRenderer'
 import { ParticleRenderer } from './ParticleRenderer'
 import type { Animal } from './PreserveManager'
@@ -25,10 +26,9 @@ import { PeopleRenderer } from './PeopleRenderer'
 import { padelPanes } from './sportMeshes'
 import { glowMaterial, skyMaterial, surfacePalette, terrainMaterial, waterMaterial } from './shaders'
 import type { TerrainUniforms } from './shaders'
-import { GRID, OBJECT_DEFS, Surface, VERTS, isSlip } from './types'
+import { CLUBS, GRID, OBJECT_DEFS, Surface, VERTS, isSlip } from './types'
 import type { Hole, PlacedObject, Tile, TileRect } from './types'
 
-/** atan(1/√2): the elevation at which a cube's three faces look equal. */
 /** The map is seen from higher up as it zooms out. */
 const elevationAt = (zoom: number) => THREE.MathUtils.lerp(0.5, 0.78, THREE.MathUtils.smoothstep(zoom, 4, 40))
 const MIN_ZOOM = 5
@@ -160,6 +160,7 @@ export class WorldRenderer {
   private readonly chart = { value: 0 }
   /** Direction to the sun or moon. */
   private readonly sunward = { value: new THREE.Vector3(0, 1, 0) }
+  private readonly preview: THREE.Line
   private readonly tufts: THREE.InstancedMesh
   private chartGoal = 0
   private savedView: { focus: THREE.Vector3; zoom: number } | null = null
@@ -293,7 +294,11 @@ export class WorldRenderer {
     )
     this.splash.renderOrder = 6
     this.splash.visible = false
-    this.play.add(this.ball, this.aimArrow, this.landing, this.trail, this.splash)
+    const arc = new THREE.BufferGeometry()
+    arc.setAttribute('position', new THREE.BufferAttribute(new Float32Array(24 * 3), 3))
+    this.preview = new THREE.Line(arc, new THREE.LineDashedMaterial({ color: '#fff3c4', dashSize: 0.12, gapSize: 0.08, transparent: true, opacity: 0.9 }))
+    this.preview.frustumCulled = false
+    this.play.add(this.preview, this.ball, this.aimArrow, this.landing, this.trail, this.splash)
     this.play.visible = false
     this.scene.add(this.play)
 
@@ -475,7 +480,57 @@ export class WorldRenderer {
 
   // ---- Play mode ----
 
+  /** Poles, bunting and banners around the places an event uses, or none. */
+  dressEvent(areas: TileRect[]): void {
+    this.scene.remove(this.festoon)
+    this.festoon.traverse((o) => o instanceof THREE.Mesh && o.geometry.dispose())
+    this.festoon.clear()
+    if (areas.length) {
+      const mesh = new THREE.Mesh(buntingGeometry(areas, (x, z) => this.terrain.groundAt(x, z)), this.buntingMaterial)
+      mesh.castShadow = true
+      this.festoon.add(mesh)
+    }
+    this.scene.add(this.festoon)
+    this.gl.shadowMap.needsUpdate = true
+  }
+
+  get listener(): { x: number; z: number; zoom: number } {
+    return { x: this.focus.x, z: this.focus.z, zoom: this.zoom }
+  }
+
+  /** Confetti over the cup. */
+  celebrate(x: number, z: number): void {
+    const y = Math.max(0, this.terrain.groundAt(x, z)) + 0.3
+    for (const color of ['#f2b632', '#d8463c', '#2c5a8c', '#ffffff']) this.particles.burst(x, y, z, color, 14, 1.6)
+  }
+
+  /** How strongly each kind of place is in earshot, 0 to 1. */
+  surroundings(): { coast: number; woods: number; near: number } {
+    const at = this.closeness > 0.5 && this.close ? this.close : this.focus
+    const near = this.closeness > 0.5 ? 1 : THREE.MathUtils.clamp(1.25 - this.zoom / 40, 0.12, 1)
+    let water = 0
+    let trees = 0
+    let n = 0
+    for (let dz = -9; dz <= 9; dz += 3) {
+      for (let dx = -9; dx <= 9; dx += 3) {
+        const [x, z] = [Math.floor(at.x + dx), Math.floor(at.z + dz)]
+        n++
+        if (!this.terrain.inBounds(x, z)) {
+          water++
+          continue
+        }
+        if (this.terrain.heightAt(x + 0.5, z + 0.5) < 0) water++
+        const type = this.course.objectAt({ x, z })?.type
+        if (type === 'pine' || type === 'palm') trees++
+      }
+    }
+    return { coast: Math.min(1, (water / n) * 2.4) * near, woods: Math.min(1, (trees / n) * 5) * near, near }
+  }
+
   startSplash(x: number, z: number): void {
+    for (const size of [0.35, 0.7, 1.1]) this.particles.ring(x, z, size)
+    this.particles.burst(x, 0.05, z, '#e8f4f8', 16, 1.3)
+
     this.splash.position.set(x, 0.05, z)
     this.splashAge = 0
   }
@@ -981,6 +1036,24 @@ export class WorldRenderer {
     while (this.floaters.length && this.floaters[0].age > FLOATER_SECONDS) this.floaters.shift()!.element.remove()
   }
 
+  /** The first part of the flight the current power would give. False for a putt. */
+  private showArc(round: GolfRound): boolean {
+    const { loftDeg } = CLUBS[round.club]
+    if (!loftDeg) return false
+    const loft = (loftDeg * Math.PI) / 180
+    const reach = round.rangeOf(round.club) * (round.phase === 'accuracy' ? round.power : Math.max(0.08, round.meter))
+    const { ball } = round.sim
+    const pos = this.preview.geometry.getAttribute('position') as THREE.BufferAttribute
+    for (let i = 0; i < pos.count; i++) {
+      const d = (i / (pos.count - 1)) * 0.32 * reach
+      // A thrown arc that lands at full reach.
+      pos.setXYZ(i, ball.x + Math.cos(round.aim) * d, ball.y + 0.06 + d * Math.tan(loft) * (1 - d / Math.max(0.01, reach)), ball.z + Math.sin(round.aim) * d)
+    }
+    pos.needsUpdate = true
+    this.preview.computeLineDistances()
+    return true
+  }
+
   private updatePlay(round: GolfRound | null, dt: number): void {
     this.play.visible = round !== null
     if (!round) return
@@ -993,6 +1066,7 @@ export class WorldRenderer {
     const aiming = round.phase === 'power' || round.phase === 'accuracy'
     this.aimArrow.visible = aiming
     this.landing.visible = aiming
+    this.preview.visible = aiming && this.showArc(round)
     if (aiming) {
       this.aimArrow.position.copy(this.ball.position)
       this.aimArrow.rotation.y = -round.aim
@@ -1036,6 +1110,9 @@ export class WorldRenderer {
     this.splash.scale.setScalar(0.2 + this.splashAge * 1.8)
     this.splash.material.opacity = Math.max(0, 1 - this.splashAge / 0.9)
   }
+
+  private readonly festoon = new THREE.Group()
+  private readonly buntingMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide, roughness: 0.8 })
 
   /** Golf from behind the player, or from the air. */
   golfClose = true

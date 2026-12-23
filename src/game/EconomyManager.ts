@@ -1,6 +1,8 @@
 import {
-  DAY_SECONDS, LOAN_RATE, LOAN_STEP, MAX_LOAN, MAX_PRICE, MIN_PRICE, OPENING_HOUR, PERFECT, PRESTIGE_SCALE, PRIZE_PER_STAR, START_CASH, TIER_LEVEL, TILE_UPKEEP, TROPHY_STANDING, WAGES, WORN_OUT,
+  DAY_SECONDS, LOAN_RATE, LOAN_STEP, MAX_PRICE, MIN_PRICE, OPENING_HOUR, PERFECT, PRESTIGE_SCALE, PRIZE_PER_STAR, START_CASH, TIER_LEVEL, TILE_UPKEEP, TROPHY_STANDING, WAGES, WORN_OUT,
 } from './GameBalanceConfig'
+import { clubDay, duesPerDay, marketingPerDay, newClub } from './Club'
+import type { ClubState } from './Club'
 import { newEvents } from './EventManager'
 import type { EventState } from './EventManager'
 import { OBJECT_DEFS, SURFACES, Surface } from './types'
@@ -24,6 +26,11 @@ export interface DayRecord {
   /** Net building spend. Kept apart from operating profit. */
   build: number
   rewards: number
+  /** Membership dues and joining fees. */
+  dues: number
+  marketing: number
+  /** People who arrived. */
+  arrivals: number
 }
 
 export interface EconomyState {
@@ -65,14 +72,15 @@ export interface EconomyState {
   /** Names engraved on trophies. */
   engraved: Record<string, string>
   events: EventState
+  club: ClubState
 }
 
 const perCategory = (n: number) => Object.fromEntries(CATEGORIES.map((c) => [c, n])) as Record<Category, number>
 
-export const emptyDay = (): DayRecord => ({ income: perCategory(0), upkeep: 0, wages: 0, interest: 0, build: 0, rewards: 0 })
-export const incomeOf = (d: DayRecord) => CATEGORIES.reduce((sum, c) => sum + d.income[c], 0)
-/** Operating profit: income less running costs, wages and interest, before building. */
-export const profitOf = (d: DayRecord) => incomeOf(d) - d.upkeep - d.wages - d.interest
+export const emptyDay = (): DayRecord => ({ income: perCategory(0), upkeep: 0, wages: 0, interest: 0, build: 0, rewards: 0, dues: 0, marketing: 0, arrivals: 0 })
+export const incomeOf = (d: DayRecord) => CATEGORIES.reduce((sum, c) => sum + d.income[c], d.dues)
+/** Operating profit: income less running costs, wages, advertising and interest, before building. */
+export const profitOf = (d: DayRecord) => incomeOf(d) - d.upkeep - d.wages - d.marketing - d.interest
 
 export function newEconomy(): EconomyState {
   return {
@@ -99,6 +107,7 @@ export function newEconomy(): EconomyState {
     prizeDays: {},
     engraved: {},
     events: newEvents(),
+    club: newClub(),
   }
 }
 
@@ -124,6 +133,8 @@ export const surfaceCost = (s: Surface) => SURFACES[s].cost
 export interface Bills {
   upkeep: number
   wages: number
+  /** What the grounds offer members. */
+  perks?: number
 }
 
 /** Cash, the clock, loans, prices, payroll, trophies and the daily books. The one ledger every part of the estate uses. */
@@ -135,6 +146,8 @@ export class EconomyManager {
   surge = 1
   /** Extra taken because of the surge since it was last read. */
   surgeTakings = 0
+  /** What the bank will lend, set from the value of the estate. */
+  credit = 200_000
 
   capture(): EconomyState {
     return structuredClone(this.state)
@@ -253,7 +266,7 @@ export class EconomyManager {
   }
 
   borrow(): boolean {
-    if (this.state.loan + LOAN_STEP > MAX_LOAN) return false
+    if (this.state.loan + LOAN_STEP > this.credit) return false
     this.state.loan += LOAN_STEP
     this.state.cash += LOAN_STEP
     return true
@@ -266,7 +279,7 @@ export class EconomyManager {
     return true
   }
 
-  /** Move the clock. At midnight, pay upkeep, wages and interest, close the books and return true. */
+  /** Move the clock. At midnight, take dues, pay upkeep, wages, advertising and interest, close the books and return true. */
   advance(seconds: number, bills: Bills): boolean {
     const s = this.state
     const day = this.today
@@ -275,7 +288,9 @@ export class EconomyManager {
     s.today.upkeep += bills.upkeep
     s.today.wages += bills.wages
     s.today.interest += s.loan * LOAN_RATE
-    s.cash -= bills.upkeep + bills.wages + s.loan * LOAN_RATE
+    s.today.marketing += marketingPerDay(s.club)
+    s.today.dues += duesPerDay(s.club) + clubDay(s.club, bills.perks ?? 0, this.stars, s.rating)
+    s.cash += s.today.dues - s.today.marketing - bills.upkeep - bills.wages - s.loan * LOAN_RATE
     s.past.push(s.today)
     if (s.past.length > HISTORY_DAYS) s.past.shift()
     s.today = emptyDay()
@@ -308,6 +323,8 @@ export interface GoalFacts {
   hunts: number
   shown: number
   eventsHeld: number
+  members: number
+  value: number
 }
 
 export interface Goal {
@@ -333,9 +350,11 @@ export const GOALS: Goal[] = [
   { id: 'slalom', text: 'Finish a jet ski slalom', reward: 10_000, met: (f) => f.slaloms >= 1 },
   { id: 'hunt', text: 'Build a stand or a blind and bring home game', reward: 12_000, met: (f) => f.hunts >= 1 },
   { id: 'trophies', text: 'Put 3 trophies on show in the Trophy Room', reward: 20_000, met: (f) => f.shown >= 3 },
+  { id: 'members', text: 'Sign up 25 club members', reward: 15_000, met: (f) => f.members >= 25 },
   { id: 'guests60', text: 'Have 60 guests on the estate at once', reward: 30_000, met: (f) => f.guests >= 60 },
   { id: 'stars4', text: 'Reach 4 stars of Club Prestige', reward: 30_000, met: (f) => f.stars >= 4 && f.reviews >= 50 },
   { id: 'holes9', text: 'Open a 9-hole course', reward: 60_000, met: (f) => f.holes >= 9 },
   { id: 'event', text: 'Host a tournament', reward: 20_000, met: (f) => f.eventsHeld >= 1 },
+  { id: 'million', text: 'Build an estate worth $1 million', reward: 50_000, met: (f) => f.value >= 1_000_000 },
   { id: 'profit15', text: 'Make $15,000 profit in a day', reward: 100_000, met: (f) => f.bestProfit >= 15_000 },
 ]

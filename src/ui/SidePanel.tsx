@@ -3,6 +3,7 @@ import type { GameEngine, GameView } from '../game/GameEngine'
 import { HolePanel } from './HolePanel'
 import { Inspector } from './Inspector'
 import { OfficePanel } from './OfficePanel'
+import type { WindowName } from './windows'
 import { COMPACT, useMediaQuery } from './useMediaQuery'
 
 export type Side = 'holes' | 'office' | null
@@ -12,10 +13,11 @@ interface Props {
   view: GameView
   side: Side
   setSide: (side: Side) => void
+  onOpen: (name: WindowName) => void
 }
 
 /** Buttons for the holes, the office and sailing, with one panel open at a time. */
-export function SidePanel({ engine, view, side, setSide }: Props) {
+export function SidePanel({ engine, view, side, setSide, onOpen }: Props) {
   const compact = useMediaQuery(COMPACT)
   const ready = view.hasTee && view.hasPin
   const { selected } = view
@@ -28,7 +30,7 @@ export function SidePanel({ engine, view, side, setSide }: Props) {
     `panel flex h-10 items-center gap-1.5 px-3 font-medium compact:h-11 compact:px-2.5 compact:text-sm ${active ? '!bg-club text-cream' : 'hover:bg-parchment'}`
 
   return (
-    <div className="flex min-h-0 flex-col items-end gap-2.5">
+    <div className="relative flex min-h-0 flex-col items-end gap-2.5">
       <div className="flex gap-1.5">
         <button type="button" className={tab(shown === 'office')} aria-expanded={shown === 'office'} onClick={() => open('office')}>
           <Landmark size={17} className="compact:hidden" /> <span className="compact:hidden">Staff &amp; Finances</span><span className="hidden compact:inline">Office</span>
@@ -54,7 +56,7 @@ export function SidePanel({ engine, view, side, setSide }: Props) {
         </button>
       </div>
       {shown && (
-        <section aria-label={selected?.name ?? (side === 'office' ? 'Staff & Finances' : 'Golf holes')} className="panel flex max-h-[58vh] w-70 short:!w-60 flex-col gap-2.5 overflow-y-auto p-3 compact:max-h-[60vh]">
+        <section aria-label={selected?.name ?? (side === 'office' ? 'Staff & Finances' : 'Golf holes')} className="panel flex max-h-[58vh] w-70 short:!w-60 flex-col gap-2.5 overflow-y-auto p-3 compact:absolute compact:top-full compact:right-0 compact:z-10 compact:mt-2 compact:max-h-[60vh]">
           {(selected || compact) && (
             <div className="-mb-1 flex items-center justify-between">
               <h2 className="font-semibold">{selected?.name ?? (side === 'office' ? 'Staff & Finances' : 'Golf holes')}</h2>
@@ -63,7 +65,7 @@ export function SidePanel({ engine, view, side, setSide }: Props) {
               </button>
             </div>
           )}
-          {selected ? <Inspector engine={engine} selected={selected} /> : side === 'office' ? <OfficePanel engine={engine} estate={view.estate} /> : <HolePanel engine={engine} view={view} />}
+          {selected ? <Inspector engine={engine} selected={selected} onOpen={onOpen} /> : side === 'office' ? <OfficePanel engine={engine} estate={view.estate} /> : <HolePanel engine={engine} view={view} />}
         </section>
       )}
     </div>

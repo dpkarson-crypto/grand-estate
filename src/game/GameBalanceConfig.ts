@@ -14,10 +14,52 @@ export const DAY_SECONDS = 120
 /** New estates open at seven in the morning. */
 export const OPENING_HOUR = 7
 export const LOAN_STEP = 25_000
-export const MAX_LOAN = 200_000
+/** The bank never goes past this. Credit starts at $200,000 and grows with the value of the estate. */
+export const MAX_LOAN = 2_000_000
+/** Share of the estate's value the bank will lend. */
+export const CREDIT_SHARE = 0.4
+/** Days of average profit counted in the value of the estate. */
+export const PROFIT_DAYS = 30
 export const LOAN_RATE = 0.003
 export const MIN_PRICE = 0.5
 export const MAX_PRICE = 2
+
+// ---- The calendar. Each multiplies arrivals, and each averages about 1. ----
+
+export type Audience = 'golf' | 'holiday' | 'sport'
+/** Day 1 is a Friday. */
+export const WEEK = [
+  { name: 'Fri', pull: 1.08 }, { name: 'Sat', pull: 1.2 }, { name: 'Sun', pull: 1.12 }, { name: 'Mon', pull: 0.88 }, { name: 'Tue', pull: 0.86 }, { name: 'Wed', pull: 0.9 }, { name: 'Thu', pull: 0.96 },
+]
+export const SEASON_DAYS = 10
+export const SEASONS: { name: string; pull: Record<Audience, number> }[] = [
+  { name: 'Spring', pull: { golf: 1.05, holiday: 1, sport: 0.9 } },
+  { name: 'Summer', pull: { golf: 1.1, holiday: 1.25, sport: 0.75 } },
+  { name: 'Autumn', pull: { golf: 1.05, holiday: 0.95, sport: 1.4 } },
+  { name: 'Winter', pull: { golf: 0.8, holiday: 0.8, sport: 0.95 } },
+]
+
+// ---- Members ----
+
+/** Daily dues at the standard level, and what a new member pays to join. */
+export const DUES = 24
+export const JOINING_FEE = 400
+/** What each thing adds to a membership. Every golf hole counts 1. */
+export const PERKS: Partial<Record<ObjectType, number>> = {
+  clubhouse: 1, restaurant: 0.8, proshop: 0.4, pool: 1, spa: 1.2, yachtclub: 1.5, racketclub: 1, tennis: 0.4, tennisgrass: 0.8, tennisclay: 0.6, padel: 0.6, watershack: 0.5, lodge: 0.8, clays: 0.5,
+}
+export const MEMBERS_PER_PERK = 5
+
+// ---- Advertising ----
+
+/** Daily cost with no, some or heavy spending. */
+export const CAMPAIGNS: Record<Audience, { name: string; reaches: string; cost: [number, number, number] }> = {
+  golf: { name: 'Golf and club press', reaches: 'Golfers, players and new members', cost: [0, 120, 350] },
+  holiday: { name: 'Travel magazines', reaches: 'Holiday guests', cost: [0, 140, 400] },
+  sport: { name: 'Yachting and field sports', reaches: 'Hunters and visiting boats', cost: [0, 100, 300] },
+}
+/** Extra arrivals from an audience that knows the club as well as it can. */
+export const AWARENESS_LIFT = 0.35
 
 // ---- Building ----
 

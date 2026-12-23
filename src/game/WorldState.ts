@@ -1,3 +1,5 @@
+import { AUDIENCES, newClub } from './Club'
+import type { Budget, ClubState } from './Club'
 import { sizeOf } from './CourseManager'
 import type { CourseManager } from './CourseManager'
 import { CATEGORIES, SHELF_SIZE, TIERS, emptyDay, newEconomy } from './EconomyManager'
@@ -227,7 +229,7 @@ function parseEconomy(v: unknown): EconomyState {
   }
   const day = (d: unknown): DayRecord => {
     if (!isRecord(d)) throw damaged()
-    return { ...emptyDay(), income: perCategory(d.income, 0, money), upkeep: money(d.upkeep), wages: money(d.wages ?? 0), interest: money(d.interest), build: money(d.build), rewards: money(d.rewards) }
+    return { ...emptyDay(), income: perCategory(d.income, 0, money), upkeep: money(d.upkeep), wages: money(d.wages ?? 0), interest: money(d.interest), build: money(d.build), rewards: money(d.rewards), dues: money(d.dues ?? 0), marketing: money(d.marketing ?? 0), arrivals: money(d.arrivals ?? 0) }
   }
   const table = <T>(r: unknown, read: (value: unknown) => T): Record<string, T> => {
     if (r === undefined) return {}
@@ -270,7 +272,19 @@ function parseEconomy(v: unknown): EconomyState {
     prizeDays: table(v.prizeDays, money),
     engraved: table(v.engraved, (name) => String(name).slice(0, 60)),
     events: parseEvents(v.events),
+    club: parseClub(v.club),
   }
+}
+
+/** Saves from before memberships and advertising start both fresh. */
+function parseClub(v: unknown): ClubState {
+  const fresh = newClub()
+  if (!isRecord(v)) return fresh
+  const n = (value: unknown, min: number, max: number, missing: number) => (typeof value === 'number' && Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : missing)
+  const each = (r: unknown, max: number) => Object.fromEntries(AUDIENCES.map((a) => [a, n(isRecord(r) ? r[a] : 0, 0, max, 0)])) as ClubState['awareness']
+  const budget = each(v.budget, 2)
+  for (const a of AUDIENCES) fresh.budget[a] = Math.round(budget[a]) as Budget
+  return { ...fresh, members: n(v.members, 0, 1e5, 0), peak: n(v.peak, 0, 1e5, 0), dues: n(v.dues, MIN_PRICE, MAX_PRICE, 1), awareness: each(v.awareness, 1) }
 }
 
 const damaged = () => new Error('That save is damaged and cannot be loaded')

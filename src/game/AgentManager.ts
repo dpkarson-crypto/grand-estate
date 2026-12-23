@@ -1,3 +1,5 @@
+import { calendar, lift } from './Club'
+import type { Audience } from './GameBalanceConfig'
 import { tilesIn, toWorld } from './CourseManager'
 import type { CourseManager } from './CourseManager'
 import type { EconomyManager } from './EconomyManager'
@@ -454,10 +456,15 @@ export class AgentManager {
     for (const h of this.course.holes) member += 3 + this.playingQuality(h.id) * 0.09
     const pull = (0.35 + (this.economy.state.rating / 100) * 1.3) * (0.85 + (this.economy.stars - 1) * 0.12)
     const crowd = this.gathering
+    const { club } = this.economy.state
+    const now = calendar(this.economy.today)
+    const by = (a: Audience) => pull * now.week * now.pull[a] * lift(club, a)
+    // Members drop in every few days on top of the passing trade.
+    member += club.members * 0.12
     return {
-      member: member * pull,
-      vacationer: vacationer * pull,
-      outdoorsman: lodge ? (3 + outdoorsman) * (0.5 + this.habitat / 100) * pull : 0,
+      member: member * by('golf'),
+      vacationer: vacationer * by('holiday'),
+      outdoorsman: lodge ? (3 + outdoorsman) * (0.5 + this.habitat / 100) * by('sport') : 0,
       spectator: crowd?.spectators ?? 0,
       athlete: crowd?.athletes ?? 0,
     }
@@ -641,6 +648,7 @@ export class AgentManager {
     }
     if (r() < STAYS_OVER[kind]) this.bookRoom(g)
     this.guests.push(g)
+    this.economy.state.today.arrivals++
     return g
   }
 

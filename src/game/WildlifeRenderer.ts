@@ -28,7 +28,7 @@ function antlers(): THREE.BufferGeometry {
 type PartName = 'deer' | 'deerLeg' | 'deerHead' | 'antlers' | 'turkey' | 'pheasant' | 'duck' | 'wing'
 
 /** Every model faces +x with its feet at the origin. Heads, legs and wings hang from their joints. */
-const MODELS: Record<PartName, () => THREE.BufferGeometry> = {
+export const MODELS: Record<PartName, () => THREE.BufferGeometry> = {
   deer: () => mergeGeometries([
     tube([[-0.225, 0.375, 0], [-0.17, 0.385, 0], [-0.06, 0.365, 0], [0.07, 0.355, 0], [0.17, 0.37, 0], [0.235, 0.4, 0]], [[0.03, 0.04], [0.066, 0.078], [0.07, 0.078], [0.07, 0.088], [0.06, 0.082], [0.035, 0.05]], deerCoat, 16),
     // Haunches and shoulders.

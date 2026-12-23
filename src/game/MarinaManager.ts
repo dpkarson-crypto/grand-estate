@@ -1,3 +1,4 @@
+import { lift } from './Club'
 import { tilesIn } from './CourseManager'
 import type { CourseManager } from './CourseManager'
 import { DAY_SECONDS, DOCKHAND_PRESTIGE, DOCKHAND_SPEED, SLIP_TERMS, SUPERYACHT_STARS } from './GameBalanceConfig'
@@ -296,7 +297,7 @@ export class MarinaManager {
     const fees = (this.membershipPerDay * dt) / DAY_SECONDS
     if (fees) this.economy.earn('marina', fees)
 
-    const eager = 0.6 + Math.min(1.4, this.economy.prestigePoints / 110) + (this.hasClub ? 0.4 : 0)
+    const eager = (0.6 + Math.min(1.4, this.economy.prestigePoints / 110) + (this.hasClub ? 0.4 : 0)) * lift(this.economy.state.club, 'sport')
     for (const slip of this.slips) {
       // The grandest yachts only call at a club with a name.
       if (slip.type === 'slipsuper' && this.economy.stars < SUPERYACHT_STARS) continue

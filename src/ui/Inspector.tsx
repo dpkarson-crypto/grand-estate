@@ -2,6 +2,8 @@ import { Play, Sailboat, Shovel } from 'lucide-react'
 import type { GameEngine, SelectedView } from '../game/GameEngine'
 import { TIERS } from '../game/EconomyManager'
 import { money } from './format'
+import { CLUB_WINDOWS } from './windows'
+import type { WindowName } from './windows'
 
 const STATUS: Record<string, string> = {
   yours: 'Your boat is here',
@@ -19,7 +21,7 @@ const TIER_NOTES = {
 }
 
 /** Facts and actions for the building or slip the player clicked. */
-export function Inspector({ engine, selected }: { engine: GameEngine; selected: SelectedView }) {
+export function Inspector({ engine, selected, onOpen }: { engine: GameEngine; selected: SelectedView; onOpen: (name: WindowName) => void }) {
   const { slip, tier, condition, profit, hole } = selected
   const place = hole?.id ?? selected.id
   const primary = 'flex items-center justify-center gap-1.5 rounded-lg py-1.5 font-medium compact:h-11'
@@ -75,6 +77,11 @@ export function Inspector({ engine, selected }: { engine: GameEngine; selected: 
           <Play size={17} /> {selected.play.label}
         </button>
       )}
+      {selected.clubhouse && CLUB_WINDOWS.map(({ name, label, Icon }) => (
+        <button key={name} type="button" onClick={() => onOpen(name)} className={`${primary} ${name === 'events' ? 'bg-club text-cream hover:bg-pine' : 'bg-gold hover:brightness-105'}`}>
+          <Icon size={17} /> {label}
+        </button>
+      ))}
       {hole && (
         <button type="button" onClick={() => engine.playHole(hole.id)} className={`${primary} bg-club text-cream hover:bg-pine`}>
           <Play size={17} /> Play Hole {hole.number}

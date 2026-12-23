@@ -40,6 +40,13 @@ body {
 }
 
 /* Phones held sideways, where height is scarce. */
+/* Windows too narrow for the full status bar. */
+@custom-variant snug {
+  @media (min-width: 768px) and (max-width: 1279px) and (min-height: 501px) {
+    @slot;
+  }
+}
+
 @custom-variant short {
   @media (max-height: 500px) {
     @slot;
@@ -107,4 +114,17 @@ button:not(:disabled) {
     linear-gradient(#0b0f0d, #0b0f0d) 50% var(--middle) / 1.5px 100% no-repeat,
     linear-gradient(#0b0f0d, #0b0f0d) 50% calc(var(--middle) - 0.75px) / 100% 1.5px no-repeat,
     radial-gradient(circle at 50% var(--middle), transparent calc(var(--size) - 18px), rgb(4 8 6 / 0.55) calc(var(--size) - 4px), #040806 var(--size));
+}
+
+/* Birdies and eagles. */
+.scorecard {
+  translate: -50% 0;
+  animation: scorecard 4.5s ease-out both;
+}
+
+@keyframes scorecard {
+  0% { opacity: 0; transform: translateY(2rem) scale(0.7); }
+  8% { opacity: 1; transform: translateY(0) scale(1.06); }
+  14%, 80% { opacity: 1; transform: none; }
+  100% { opacity: 0; transform: translateY(-2rem); }
 }

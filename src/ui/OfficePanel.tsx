@@ -1,18 +1,22 @@
 import { Minus, Plus } from 'lucide-react'
 import { useState } from 'react'
 import { CATEGORIES, incomeOf, profitOf } from '../game/EconomyManager'
-import { LOAN_STEP, MAX_LOAN, MAX_PRICE, MIN_PRICE, WAGES } from '../game/GameBalanceConfig'
+import { CAMPAIGNS, DUES, JOINING_FEE, LOAN_STEP, MAX_PRICE, MIN_PRICE, WAGES } from '../game/GameBalanceConfig'
+import { AUDIENCES } from '../game/Club'
+import type { Budget } from '../game/Club'
 import { ROLE_INFO } from '../game/StaffManager'
 import type { EstateView, GameEngine } from '../game/GameEngine'
 import { CATEGORY_NAMES } from '../game/types'
 import { money } from './format'
 
-type Tab = 'goals' | 'staff' | 'money' | 'prices'
+type Tab = 'goals' | 'staff' | 'money' | 'prices' | 'club' | 'report'
 const TABS: { id: Tab; name: string }[] = [
   { id: 'goals', name: 'Goals' },
   { id: 'staff', name: 'Staff' },
   { id: 'money', name: 'Money' },
   { id: 'prices', name: 'Prices' },
+  { id: 'club', name: 'Club' },
+  { id: 'report', name: 'Report' },
 ]
 
 function Row({ name, children, strong }: { name: string; children: React.ReactNode; strong?: boolean }) {
@@ -48,6 +52,7 @@ function Goals({ estate }: { estate: EstateView }) {
         </div>
       )}
       <dl className="flex flex-col gap-0.5 text-sm">
+        <Row name={estate.season.name}>{estate.season.daysLeft} {estate.season.daysLeft === 1 ? 'day' : 'days'} left</Row>
         <Row name="Expected arrivals">{Math.round(estate.arrivals)} a day</Row>
         <Row name="Rooms taken">{estate.rooms.taken} of {estate.rooms.total}</Row>
         <Row name="Boats visiting">{estate.boats} for {estate.slips} slips</Row>
@@ -122,9 +127,11 @@ function Money({ engine, estate }: { engine: GameEngine; estate: EstateView }) {
         {CATEGORIES.map((c) => (
           <Row key={c} name={CATEGORY_NAMES[c]}>{money(day.income[c])}</Row>
         ))}
+        <Row name="Member dues">{money(day.dues)}</Row>
         <Row name="Income" strong>{money(incomeOf(day))}</Row>
         <Row name="Running costs">{money(-day.upkeep)}</Row>
         <Row name="Wages">{money(-day.wages)}</Row>
+        <Row name="Advertising">{money(-day.marketing)}</Row>
         <Row name="Loan interest">{money(-day.interest)}</Row>
         <Row name="Profit" strong><span className={profitOf(day) < 0 ? 'text-flag' : 'text-club'}>{money(profitOf(day))}</span></Row>
         <Row name="Building work">{money(-day.build)}</Row>
@@ -135,9 +142,9 @@ function Money({ engine, estate }: { engine: GameEngine; estate: EstateView }) {
       </p>
       {estate.profits.length > 1 && <Profits values={estate.profits} />}
       <div>
-        <p className="text-sm"><span className="font-semibold">Bank loan</span> {money(estate.loan)} of {money(MAX_LOAN)}, 0.3% a day</p>
+        <p className="text-sm"><span className="font-semibold">Bank loan</span> {money(estate.loan)} of {money(estate.credit)}, 0.3% a day. Credit grows with the value of the estate</p>
         <div className="mt-1 flex gap-1.5">
-          <button type="button" className={button} disabled={estate.loan >= MAX_LOAN} onClick={() => engine.borrow()}>Borrow {money(LOAN_STEP)}</button>
+          <button type="button" className={button} disabled={estate.loan + LOAN_STEP > estate.credit} onClick={() => engine.borrow()}>Borrow {money(LOAN_STEP)}</button>
           <button type="button" className={button} disabled={estate.loan <= 0 || estate.cash < LOAN_STEP} onClick={() => engine.repay()}>Repay {money(LOAN_STEP)}</button>
         </div>
       </div>
@@ -171,18 +178,100 @@ function Prices({ engine, estate }: { engine: GameEngine; estate: EstateView }) 
   )
 }
 
+const BUDGETS = ['None', 'Some', 'Heavy']
+
+function Club({ engine, estate }: { engine: GameEngine; estate: EstateView }) {
+  const { club } = estate
+  const step = 'grid size-8 place-items-center rounded-lg bg-parchment enabled:hover:brightness-95 disabled:opacity-40 compact:size-10'
+  const trend = club.target - club.members
+  return (
+    <>
+      <h3 className="text-sm font-semibold">Members</h3>
+      <dl className="flex flex-col gap-0.5 text-sm">
+        <Row name="Paying members">{Math.floor(club.members)}</Row>
+        <Row name="Heading for">{Math.round(club.target)}</Row>
+        <Row name="Dues today">{money(club.income)}</Row>
+      </dl>
+      <div className="flex items-center gap-1.5 text-sm">
+        <span className="flex-1">Dues, {money(DUES * club.dues)} a day</span>
+        <button type="button" className={step} aria-label="Lower dues" disabled={club.dues <= MIN_PRICE} onClick={() => engine.setDues(club.dues - 0.1)}><Minus size={15} /></button>
+        <span className="w-11 text-center font-semibold tabular-nums">{Math.round(club.dues * 100)}%</span>
+        <button type="button" className={step} aria-label="Raise dues" disabled={club.dues >= MAX_PRICE} onClick={() => engine.setDues(club.dues + 0.1)}><Plus size={15} /></button>
+      </div>
+      <p className="text-sm">
+        {trend < -1 ? 'Members are leaving. Lower the dues, or add more for them to do.' : `Each new member pays ${money(JOINING_FEE)} to join. More holes, courts and amenities attract more.`}
+      </p>
+      <h3 className="text-sm font-semibold">Advertising, {money(club.marketing)} a day</h3>
+      <ul className="flex flex-col gap-2">
+        {AUDIENCES.map((a) => (
+          <li key={a} className="rounded-lg bg-parchment/60 px-2 py-1.5 text-sm">
+            <span className="block font-semibold">{CAMPAIGNS[a].name}</span>
+            <span className="text-xs">{CAMPAIGNS[a].reaches}. Awareness {Math.round(club.awareness[a] * 100)}%</span>
+            <div className="mt-1 flex gap-1" role="group" aria-label={CAMPAIGNS[a].name}>
+              {BUDGETS.map((name, i) => (
+                <button key={name} type="button" aria-pressed={club.budget[a] === i} onClick={() => engine.setBudget(a, i as Budget)} className={`flex-1 rounded-md py-1 leading-tight compact:py-1.5 ${club.budget[a] === i ? 'bg-gold font-semibold' : 'bg-parchment hover:brightness-95'}`}>
+                  {name}<span className="block text-xs font-normal">{money(CAMPAIGNS[a].cost[i])}</span>
+                </button>
+              ))}
+            </div>
+          </li>
+        ))}
+      </ul>
+    </>
+  )
+}
+
+function Report({ engine, estate }: { engine: GameEngine; estate: EstateView }) {
+  const { yesterday: day, report, rooms } = estate
+  const income = day ? incomeOf(day) : 0
+  return (
+    <>
+      <dl className="flex flex-col gap-0.5 text-sm">
+        <Row name="Estate value">{money(estate.value)}</Row>
+        <Row name="Less bank loan">{money(-estate.loan)}</Row>
+        <Row name="Owner's equity" strong>{money(estate.value - estate.loan + estate.cash)}</Row>
+      </dl>
+      <p className="text-xs">Value is buildings at resale plus 30 days of average profit. Equity includes cash.</p>
+      {!day && <p className="text-sm">Trading figures appear after the first full day.</p>}
+      {day && (
+        <>
+          <h3 className="text-sm font-semibold">Yesterday</h3>
+          <dl className="flex flex-col gap-0.5 text-sm">
+            <Row name="Profit margin">{income > 0 ? `${Math.round((profitOf(day) / income) * 100)}%` : 'No income'}</Row>
+            <Row name="Arrivals">{day.arrivals}</Row>
+            {day.arrivals > 0 && <Row name="Income per arrival">{money((income - day.dues) / day.arrivals)}</Row>}
+            {rooms.total > 0 && <Row name="Income per room">{money(day.income.rooms / rooms.total)}</Row>}
+            {income > 0 && <Row name="Wages, share of income">{Math.round((day.wages / income) * 100)}%</Row>}
+          </dl>
+          <h3 className="text-sm font-semibold">Profit by venue, before wages</h3>
+          <ul className="text-sm">
+            {report.map((r) => (
+              <li key={r.id}>
+                <button type="button" onClick={() => engine.showPlace(r.id)} className="flex w-full items-baseline justify-between gap-2 rounded-md px-1.5 py-1 text-left hover:bg-parchment compact:py-2">
+                  <span className="min-w-0"><span className="block truncate">{r.name}</span><span className="text-xs">{r.visits} {r.visits === 1 ? 'sale' : 'sales'}{r.payback !== null && r.payback >= 1 ? `, pays back in ${Math.round(r.payback)} ${Math.round(r.payback) === 1 ? 'day' : 'days'}` : ''}</span></span>
+                  <span className={`font-semibold tabular-nums ${r.income < r.cost ? 'text-flag' : ''}`}>{money(r.income - r.cost)}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </>
+  )
+}
+
 export function OfficePanel({ engine, estate }: { engine: GameEngine; estate: EstateView }) {
   const [tab, setTab] = useState<Tab>('goals')
   return (
     <>
-      <div className="flex gap-1" role="tablist" aria-label="Staff and finances">
+      <div className="grid grid-cols-3 gap-1" role="tablist" aria-label="Staff and finances">
         {TABS.map(({ id, name }) => (
           <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => setTab(id)} className={`flex-1 rounded-lg py-1 text-sm font-medium compact:h-10 ${tab === id ? 'bg-club text-cream' : 'hover:bg-parchment'}`}>
             {name}
           </button>
         ))}
       </div>
-      {tab === 'goals' ? <Goals estate={estate} /> : tab === 'staff' ? <Staff engine={engine} estate={estate} /> : tab === 'money' ? <Money engine={engine} estate={estate} /> : <Prices engine={engine} estate={estate} />}
+      {tab === 'goals' ? <Goals estate={estate} /> : tab === 'staff' ? <Staff engine={engine} estate={estate} /> : tab === 'money' ? <Money engine={engine} estate={estate} /> : tab === 'prices' ? <Prices engine={engine} estate={estate} /> : tab === 'club' ? <Club engine={engine} estate={estate} /> : <Report engine={engine} estate={estate} />}
     </>
   )
 }

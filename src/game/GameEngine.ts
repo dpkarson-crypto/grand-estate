@@ -1,10 +1,14 @@
 import { CourseManager, tilesIn } from './CourseManager'
 import { EconomyManager, GOALS, demolitionRefund, newEconomy, profitOf, surfaceCost, upkeepPerDay } from './EconomyManager'
 import type { DayRecord, EconomyState, GoalFacts, Tier } from './EconomyManager'
+import { calendar, creditLimit, duesPerDay, enterpriseValue, marketingPerDay, memberTarget, perksOf } from './Club'
+import type { Budget, ClubState } from './Club'
 import { AgentManager } from './AgentManager'
 import { StaffManager } from './StaffManager'
-import { EventManager } from './EventManager'
-import { DREDGE_COST, EARTH_COST, MEDAL_SHARE, PAVILION_FEE, PRIZE_PER_STAR, REGATTA_MAX_TILES, REGATTA_PER_TILE, REGATTA_PRESTIGE, SLIP_TERMS, greenFee } from './GameBalanceConfig'
+import { EventManager, placeName } from './EventManager'
+import type { ClubEvent, EventKind, FinalResult } from './EventManager'
+import type { Audience, EventTier } from './GameBalanceConfig'
+import { DREDGE_COST, EARTH_COST, EVENT_TIERS, MAX_PRICE, MEDAL_SHARE, MIN_PRICE, PRIZES, PAVILION_FEE, PRIZE_PER_STAR, REGATTA_MAX_TILES, REGATTA_PER_TILE, REGATTA_PRESTIGE, SLIP_TERMS, greenFee } from './GameBalanceConfig'
 import { BOATS, MarinaManager, connectedPiers, fitTurn, tDockTiles } from './MarinaManager'
 import type { SlipStatus } from './MarinaManager'
 import { SailingSimulator, Wind, bestBoom, pointOfSail, raceLength } from './SailingSimulator'
@@ -15,9 +19,12 @@ import { TerrainManager } from './TerrainManager'
 import { CLUB_ORDER, OBJECT_DEFS, ROLES, Surface, isCourt, isLodging, isSlip } from './types'
 import type { BrushSize, Category, ClubId, Hole, PlacedObject, Result, Role, Tile, TileRect, Tool, Turn } from './types'
 import { WorldRenderer } from './WorldRenderer'
-import { MatchGame, SkiGame, skiLaunch } from './MiniGames'
-import type { MiniGame, MiniView, MiniWorld } from './MiniGames'
+import { MatchGame, SkiGame, awardTrophy, skiLaunch } from './MiniGames'
+import type { MiniEvent, MiniGame, MiniView, MiniWorld } from './MiniGames'
 import { HuntGame, isHuntPlace } from './HuntGame'
+import { CLAYS } from './HuntingSimulator'
+import { SoundManager } from './SoundManager'
+import type { SoundName } from './SoundManager'
 import { PreserveManager } from './PreserveManager'
 import { trophyDef } from './Trophies'
 import type { TrophyShape } from './Trophies'
@@ -75,6 +82,24 @@ export interface EstateView {
   wants: string[]
   goals: { id: string; text: string; reward: number }[]
   goalsDone: number
+  weekday: string
+  season: { name: string; daysLeft: number }
+  club: ClubState & { target: number; income: number; marketing: number }
+  /** Buildings and earning power, before debt. */
+  value: number
+  credit: number
+  report: VenueReport[]
+}
+
+/** One place's trading for the last full day. */
+export interface VenueReport {
+  id: number
+  name: string
+  income: number
+  cost: number
+  visits: number
+  /** Days of this profit to earn back the price of building it, or null. */
+  payback: number | null
 }
 
 export interface TrophyView {
@@ -86,6 +111,12 @@ export interface TrophyView {
   color: string
   /** Its place in the Trophy Room, or null in the cupboard. */
   place: number | null
+}
+
+/** Shown for a moment after a hole under par. */
+export interface ScoreCard {
+  title: string
+  detail: string
 }
 
 export interface SaveSlot {
@@ -141,6 +172,9 @@ export interface GameView {
   sail: SailView | null
   mini: MiniView | null
   trophies: TrophyView[]
+  /** How the player did in a tournament final. */
+  verdict: string
+  card: ScoreCard | null
   shelf: (string | null)[]
   holes: HoleView[]
   hasTee: boolean
@@ -191,7 +225,17 @@ export class GameEngine {
   readonly events: EventManager
   readonly preserve: PreserveManager
   /** Set while a full-screen room hides the map, so it is not drawn for nothing. */
-  covered = false
+  private covered = false
+  readonly sound = new SoundManager()
+  /** The booked event the current game decides. */
+  private finalId: number | null = null
+  private dressed = ''
+  private perks = 0
+  private value = 0
+  private around = { coast: 0, woods: 0, near: 0 }
+  private heardAt = 0
+  private verdict = ''
+  private card: ScoreCard | null = null
   readonly wind = new Wind()
   /** The boat being sailed, if any. */
   sail: { boat: SailingSimulator; slipId: number; message: string; messageUntil: number; prize: number } | null = null
@@ -239,11 +283,25 @@ export class GameEngine {
     this.events = new EventManager(this.course, this.economy, this.agents, this.staff)
     this.preserve = new PreserveManager(this.terrain, this.course, this.economy)
     this.agents.onHunt = (place) => this.preserve.alarm(place.x, place.z, 8)
+    this.staff.onMow = (x, z) => this.renderer.particles.burst(x, Math.max(0, this.terrain.groundAt(x, z)) + 0.08, z, '#7fae4a', 3, 0.7)
+    this.agents.onThought = (tone, g) => {
+      if (tone === 'info' || !this.building) return
+      this.sound.play(tone === 'good' ? 'happy' : 'buzz', this.loudness(g.shownX, g.shownZ) * 0.7)
+    }
+    this.events.onNews = (kind, event) => {
+      if (kind === 'open') this.sound.play('fanfare')
+      if (kind === 'close') this.sound.play('applause')
+      this.say(kind === 'open' ? `${event.name} is under way` : kind === 'close' ? `${event.name} is over` : `${event.name} was called off, with half the fee back`)
+      this.scheduleSave()
+    }
     this.marina.onBerth = (slip, party) => this.agents.disembark(slip, party)
     const resumed = this.resume()
     if (!resumed.ok) this.plantTrees(42)
     this.renderer = new WorldRenderer(container, this.terrain, this.course, this.marina)
-    this.agents.onSale = ({ x, z, amount }) => this.renderer.floatMoney(x, z, amount)
+    this.agents.onSale = ({ x, z, amount }) => {
+      this.renderer.floatMoney(x, z, amount)
+      if (this.building) this.sound.play('coin', this.loudness(x, z) * 0.6)
+    }
     this.marina.onSale = ({ x, z, amount }, slipId) => {
       const stats = this.agents.statsOf(slipId)
       stats.visits++
@@ -254,6 +312,111 @@ export class GameEngine {
     if (!resumed.ok && resumed.reason) this.say(resumed.reason)
     this.listen()
     this.frame = requestAnimationFrame(this.tick)
+  }
+
+  private get building(): boolean {
+    return !this.playing
+  }
+
+  /** How well a spot is heard from where the camera is. */
+  private loudness(x: number, z: number): number {
+    const { x: fx, z: fz, zoom } = this.renderer.listener
+    return Math.max(0, 1 - Math.hypot(x - fx, z - fz) / (zoom * 1.6)) * Math.min(1, 14 / zoom)
+  }
+
+  // ---- Tournaments ----
+
+  bookEvent(kind: EventKind, tier: EventTier, name: string, daysAhead: number): boolean {
+    const result = this.events.book(kind, tier, name, daysAhead)
+    if (result.ok) {
+      this.sound.play('coin')
+      this.say(`Booked for day ${this.economy.today + daysAhead + 1}. It opens at 8 in the morning`)
+      this.scheduleSave()
+    } else this.say(result.reason)
+    return result.ok
+  }
+
+  cancelEvent(id: number): void {
+    this.events.cancel(id)
+    this.scheduleSave()
+    this.publish()
+  }
+
+  simulateEvent(): void {
+    const event = this.events.simulate()
+    if (event) this.settle(event)
+  }
+
+  dismissSummary(): void {
+    this.events.dismissSummary()
+    this.scheduleSave()
+    this.publish()
+  }
+
+  /** Play the live event's final yourself. The clock waits while you do. */
+  compete(): void {
+    const event = this.events.live
+    if (!event || event.board) return
+    this.endStroke()
+    const { kind, name, id } = event
+    const { skill } = EVENT_TIERS[event.tier]
+    const pick = (...types: string[]) => [...this.course.objects.values()].filter((o) => types.includes(o.type)).sort((a, b) => this.economy.conditionOf(b.id) - this.economy.conditionOf(a.id))[0]
+    this.verdict = ''
+    if (kind === 'golf') {
+      const best = [...this.course.holes].sort((a, b) => this.agents.ratingOf(b.id).quality - this.agents.ratingOf(a.id).quality)[0]
+      if (best) this.playHole(best.id)
+      if (!this.round) return
+    } else if (kind === 'regatta') {
+      this.goSailing()
+      if (!this.sail?.boat.race) return this.say('The regatta needs a course of three buoys or more')
+    } else if (kind === 'racket') {
+      const court = pick('tennis', 'tennisgrass', 'tennisclay', 'padel')
+      if (!court || !isCourt(court.type)) return
+      this.begin(new MatchGame(this.miniWorld, { ...court, type: court.type }, 0.35 + skill * 0.5, name))
+    } else if (kind === 'watersports') {
+      const shack = pick('watershack')
+      const start = shack && skiLaunch(this.world, shack)
+      if (!start) return this.say('There is no open water near the Water Sports Shack')
+      this.begin(new SkiGame(this.miniWorld, shack, start, name))
+    } else {
+      const clays = pick('clays')
+      if (!clays || !isHuntPlace(clays.type)) return
+      this.begin(new HuntGame(this.miniWorld, this.preserve, this.wind, { ...clays, type: clays.type }, name))
+    }
+    this.finalId = id
+    this.publish()
+  }
+
+  /** Rank a finished final against the field. */
+  private decide(result: FinalResult | null): void {
+    const event = this.events.live
+    if (this.finalId === null || !result || !event || event.id !== this.finalId) return
+    this.finalId = null
+    const noise = Math.random
+    const race = event.kind === 'regatta' ? this.sail?.boat.race?.par.gold : this.mini instanceof SkiGame ? this.mini.sim.par.gold : 0
+    const seconds = (v: number) => `${v.toFixed(1)}s`
+    const over = (v: number) => (v === 0 ? 'Even' : v > 0 ? `+${v}` : String(v))
+    const fields: Record<EventKind, [boolean, (v: number) => string, (skill: number) => number]> = {
+      golf: [true, over, (s) => Math.round(1.9 - s * 2.4 + (noise() - 0.5) * 1.6)],
+      regatta: [true, seconds, (s) => (race ?? 60) * (1.75 - s * 0.62 + noise() * 0.3)],
+      watersports: [true, seconds, (s) => (race ?? 30) * (1.8 - s * 0.66 + noise() * 0.35)],
+      racket: [false, (v) => `Won ${Math.max(0, Math.round(v))}`, (s) => Math.round(s * 5 + noise() * 1.5)],
+      preserve: [false, (v) => `${v} of ${CLAYS}`, (s) => Math.min(CLAYS, Math.max(2, Math.round(3.5 + s * 5 + (noise() - 0.5) * 2)))],
+    }
+    const [lower, format, spread] = fields[event.kind]
+    // Winning the racket final wins the event. Losing it still ranks by how close it was.
+    const mine = event.kind === 'racket' ? { value: result.value > 0 ? 99 : result.value + 6, label: result.label } : result
+    const done = this.events.finish(mine, lower, format, spread)
+    if (done) this.settle(done)
+  }
+
+  private settle(event: ClubEvent): void {
+    const place = event.board!.findIndex((s) => s.you)
+    this.verdict = `${place < 3 ? `You took ${placeName(event.board!)} place` : `You finished ${placeName(event.board!)}`} in ${event.name}${event.prize ? `, for $${event.prize.toLocaleString('en-US')}` : ''}${place === 0 ? '. Your trophy is in the Trophy Room' : ''}`
+    this.sound.play(place < 3 ? 'applause' : 'whistle')
+    if (this.building) this.say(this.verdict)
+    this.scheduleSave()
+    this.publish()
   }
 
   // ---- React store ----
@@ -332,6 +495,15 @@ export class GameEngine {
   select(id: number | null): void {
     this.selectedId = id
     this.publish()
+  }
+
+  /** Move the camera to a place and select it. */
+  showPlace(id: number): void {
+    const o = this.course.objects.get(id)
+    if (!o) return
+    const c = this.course.centerOf(o)
+    this.renderer.lookAt(c.x, c.z, 8)
+    this.select(id)
   }
 
   /** Buy a boat to keep in a slip. */
@@ -432,6 +604,7 @@ export class GameEngine {
   }
 
   private begin(game: MiniGame): void {
+    this.verdict = ''
     this.mini?.leave?.()
     if (this.mini) this.agents.closed.delete(this.mini.placeId)
     else if (!this.round && !this.sail) this.renderer.saveView()
@@ -448,6 +621,9 @@ export class GameEngine {
   }
 
   private leaveMini(): void {
+    this.finalId = null
+    this.verdict = ''
+    this.card = null
     this.mini?.leave?.()
     if (this.mini) this.agents.closed.delete(this.mini.placeId)
     this.mini = null
@@ -477,6 +653,12 @@ export class GameEngine {
   }
 
   /** The second action of a mini-game: the scope. */
+  /** Stop drawing the estate while a full-screen window hides it. */
+  cover(on: boolean): void {
+    this.covered = on
+    this.publish()
+  }
+
   /** Golf from behind the player, or from the air to plan a shot. */
   toggleOverhead(): void {
     this.renderer.golfClose = !this.renderer.golfClose
@@ -607,8 +789,9 @@ export class GameEngine {
     const tee = hole && this.course.objects.get(hole.teeId)
     const pin = hole && this.course.objects.get(hole.pinId)
     if (!hole || !tee || !pin) return
+    const inPlay = this.playing
     this.leaveMini()
-    if (!this.round) this.renderer.saveView()
+    if (!inPlay) this.renderer.saveView()
     this.sail = null
     this.tool = null
     this.selectedId = null
@@ -625,11 +808,13 @@ export class GameEngine {
   exitPlay(): void {
     if (!this.playing) return
     // Guests may use the court again. Everything else kept running.
+    const { verdict } = this
     this.leaveMini()
     this.round = null
     this.sail = null
     this.turning.clear()
     this.renderer.restoreView()
+    if (verdict) this.say(verdict)
     this.publish()
   }
 
@@ -662,6 +847,7 @@ export class GameEngine {
     this.abort.abort()
     this.listeners.clear()
     this.renderer.dispose()
+    this.sound.dispose()
   }
 
   // ---- Loop ----
@@ -675,6 +861,7 @@ export class GameEngine {
     else if (this.sail) this.updateSail(this.sail, dt, now)
     else if (this.mini) this.updateMini(this.mini, dt)
     else this.updateBuild(now)
+    this.updateAmbience(now)
     if (this.covered) return
     this.renderer.render({
       round: this.round,
@@ -701,28 +888,83 @@ export class GameEngine {
     this.agents.habitat = this.preserve.habitat.rating
     this.agents.beginFrame()
     const { buildings, grounds } = this.dailyUpkeep()
+    // The clock waits for the player during a final.
+    const waiting = this.finalId !== null
     for (let left = dt * this.speed; left > 1e-6; left -= MAX_STEP_SECONDS) {
       const step = Math.min(left, MAX_STEP_SECONDS)
       this.agents.step(step)
       this.staff.step(step)
       this.marina.step(step)
       if (!hunting) this.preserve.step(step, people)
+      if (waiting) continue
       this.events.step()
-      if (this.economy.advance(step, { upkeep: buildings + grounds, wages: this.economy.wagesPerDay })) {
+      if (this.economy.advance(step, { upkeep: buildings + grounds, wages: this.economy.wagesPerDay, perks: this.perks })) {
+        this.valueEstate()
         this.agents.endDay()
         if (this.economy.state.cash < 0) this.say('You are in debt. Raise income, take a loan or demolish something')
       }
     }
     this.checkGoals()
+    this.dressEvent()
+  }
+
+  private dressEvent(): void {
+    const event = this.events.live
+    const key = event ? `${event.id}/${this.course.version}` : ''
+    if (key === this.dressed) return
+    this.dressed = key
+    const club = event ? [...this.course.objects.values()].find((o) => o.type === 'clubhouse') : undefined
+    this.renderer.dressEvent(event ? [...(club ? [this.course.rectOf(club)] : []), ...this.events.venues(event.kind)].slice(0, 14) : [])
   }
 
   private dailyUpkeep(): { buildings: number; grounds: number } {
     const key = `${this.course.version}/${this.terrain.surfaceVersion}`
     if (key !== this.upkeep.key) {
       this.upkeep = { key, ...upkeepPerDay(this.course.objects.values(), this.terrain.surfaces) }
+      this.perks = perksOf([...this.course.objects.values()].map((o) => o.type), this.course.holes.length)
+      this.valueEstate()
       this.economy.standing = [...this.course.objects.values()].reduce((sum, o) => sum + (OBJECT_DEFS[o.type].standing ?? 0), 0)
     }
     return this.upkeep
+  }
+
+  private valueEstate(): void {
+    const { past } = this.economy.state
+    const recent = past.slice(-7)
+    const average = recent.length ? recent.reduce((sum, d) => sum + profitOf(d), 0) / recent.length : 0
+    let buildings = 0
+    for (const o of this.course.objects.values()) buildings += Math.max(0, this.refundOf(o))
+    this.value = enterpriseValue(buildings, average)
+    this.economy.credit = creditLimit(this.value)
+  }
+
+  setDues(level: number): void {
+    this.economy.state.club.dues = Math.round(Math.min(MAX_PRICE, Math.max(MIN_PRICE, level)) * 10) / 10
+    this.scheduleSave()
+    this.publish()
+  }
+
+  setBudget(audience: Audience, budget: Budget): void {
+    this.economy.state.club.budget[audience] = budget
+    this.scheduleSave()
+    this.publish()
+  }
+
+  /** Yesterday's trading for every place that earns, best first. */
+  private report(): VenueReport[] {
+    const rows: VenueReport[] = this.course.holes.map((h, i) => {
+      const s = this.agents.statsOf(h.id)
+      return { id: h.teeId, name: `Hole ${i + 1}`, income: s.lastIncome, cost: 0, visits: s.lastVisits, payback: null }
+    })
+    for (const o of this.course.objects.values()) {
+      const def = OBJECT_DEFS[o.type]
+      if (!def.building && !isSlip(o.type)) continue
+      const s = this.agents.statsOf(o.id)
+      const cost = def.building?.upkeep ?? 0
+      const profit = s.lastIncome - cost
+      rows.push({ id: o.id, name: def.name, income: s.lastIncome, cost, visits: s.lastVisits, payback: profit > 0 ? def.cost / profit : null })
+    }
+    return rows.sort((a, b) => b.income - b.cost - (a.income - a.cost))
   }
 
   private checkGoals(): void {
@@ -746,6 +988,8 @@ export class GameEngine {
       hunts: state.records.hunts ?? 0,
       shown: state.shelf.filter(Boolean).length,
       eventsHeld: state.events.held,
+      members: state.club.members,
+      value: this.value,
       reviews: state.totalGuests,
       bestProfit: Math.max(0, ...state.past.map(profitOf)),
       boatVisits: state.boatVisits,
@@ -755,6 +999,7 @@ export class GameEngine {
     if (!goal) return
     state.goalsDone.push(goal.id)
     this.economy.reward(goal.reward)
+    this.sound.play('happy')
     this.say(`Goal reached: ${goal.text}. +$${goal.reward.toLocaleString('en-US')}`)
   }
 
@@ -762,8 +1007,36 @@ export class GameEngine {
     if (COARSE) this.turning.add('throttle')
     const pointer = this.pointer && this.mouseAims ? this.renderer.ray(this.pointer.x, this.pointer.y) : null
     const events = mini.update(dt, this.turning, pointer)
+    for (const e of events) this.hear(e)
+    if (mini instanceof SkiGame) {
+      if (events.includes('land')) this.renderer.startSplash(mini.sim.x, mini.sim.z)
+    }
+    if (mini.final && mini.view().result) this.decide(mini.outcome())
     if (events.length) this.publish()
     if (events.includes('over') || events.includes('finish')) this.scheduleSave()
+  }
+
+  private hear(event: MiniEvent): void {
+    const sounds: Partial<Record<MiniEvent, SoundName[]>> = {
+      hit: ['thwack'], bounce: ['bounce'], glass: ['glass'], net: ['net'], won: ['applause'], lost: ['whistle'], over: ['whistle'], start: ['gate'], gate: ['gate'], finish: ['horn', 'applause'],
+      jump: ['whoosh'], land: ['splash'], bump: ['knock'], rifle: ['rifle'], shotgun: ['shotgun'], strike: ['happy'], break: ['shatter'], throw: ['clack'],
+    }
+    for (const name of sounds[event] ?? []) this.sound.play(name)
+  }
+
+  private updateAmbience(now: number): void {
+    if (now - this.heardAt > 250) {
+      this.heardAt = now
+      this.around = this.renderer.surroundings()
+    }
+    const { coast, woods, near } = this.around
+    const night = this.economy.hour < 6 || this.economy.hour > 20 ? 1 : 0
+    const ski = this.mini instanceof SkiGame && !this.mini.view().result ? this.mini.sim : null
+    const afloat = this.sail !== null || ski !== null
+    this.sound.ambience({
+      waves: afloat ? 0.5 : coast, wind: Math.max(woods, this.sail ? 0.7 : near * 0.15), birds: night ? 0 : Math.max(woods, near * 0.2), lapping: this.sail ? Math.min(1, 0.35 + this.sail.boat.speed * 0.08) : 0,
+      crickets: night * near, engine: ski ? Math.min(1, Math.abs(ski.speed) / 9 + (ski.boosting ? 0.2 : 0)) : null,
+    })
   }
 
   private updateSail(sail: NonNullable<GameEngine['sail']>, dt: number, now: number): void {
@@ -771,6 +1044,7 @@ export class GameEngine {
     const held = (...keys: string[]) => (keys.some((k) => this.turning.has(k)) ? 1 : 0)
     let trim = held('arrowup', 'w') - held('arrowdown', 's')
     if (this.autoTrim && !trim) trim = Math.max(-1, Math.min(1, (boat.boom - bestBoom(boat.windAngle)) / 6))
+    if (boat.efficiency < 0.12 && boat.speed > 0.2) this.sound.play('flap', 0.6)
     const event = boat.step(dt, { rudder: held('arrowright', 'd') - held('arrowleft', 'a'), trim })
     if (!event) return
     const { race } = boat
@@ -778,6 +1052,7 @@ export class GameEngine {
     if (event === 'bump') text = 'Careful! Something is in the way'
     if (event === 'start') text = 'Go! Follow the arrows'
     if (event === 'gate' && race) text = `Gate ${race.next} of ${race.gates.length}`
+    this.sound.play(event === 'finish' ? 'horn' : event === 'gate' || event === 'start' ? 'gate' : 'knock')
     if (event === 'finish') text = this.finishRace(sail)
     sail.message = text
     sail.messageUntil = now + 3000
@@ -794,6 +1069,10 @@ export class GameEngine {
     const last = state.regatta
     const best = last?.course === key ? Math.min(last.best, race.time) : race.time
     const paid = last?.prizeDay === today
+    if (this.finalId !== null) {
+      this.decide({ value: race.time, label: `${race.time.toFixed(1)}s` })
+      return this.verdict
+    }
     if (race.medal && !paid) {
       const share = MEDAL_SHARE[race.medal]
       sail.prize = Math.round(Math.min(REGATTA_MAX_TILES, raceLength(race.gates)) * REGATTA_PER_TILE * share * (1 + (this.economy.stars - 1) * PRIZE_PER_STAR))
@@ -814,10 +1093,27 @@ export class GameEngine {
     const event = round.update(dt)
     // A disabled button never sends its release, so drop held turns once aiming ends.
     if (!round.canAim) this.turning.clear()
-    if (event === 'strike') this.renderer.clearTrail()
-    if (event === 'splash') this.renderer.startSplash(round.sim.ball.x, round.sim.ball.z)
+    if (event === 'strike') {
+      this.renderer.clearTrail()
+      this.sound.play(round.club === 'putter' ? 'putt' : 'strike')
+    }
+    if (phase !== 'swing' && round.phase === 'swing' && round.club !== 'putter') this.sound.play('whoosh')
+    if (event === 'splash') {
+      this.renderer.startSplash(round.sim.ball.x, round.sim.ball.z)
+      this.sound.play('splash')
+    }
     if (event === 'holed') {
       this.course.recordScore(round.hole.id, round.strokes)
+      const { par } = round.hole
+      const under = par - round.strokes
+      this.sound.play('cup')
+      const first = this.golfPrize(round.strokes, par)
+      if (under > 0) {
+        this.sound.play('applause')
+        this.renderer.celebrate(round.sim.ball.x, round.sim.ball.z)
+        this.card = { title: round.strokes === 1 ? 'Hole in one!' : under === 1 ? 'Birdie!' : under === 2 ? 'Eagle!' : 'Albatross!', detail: `Hole ${round.number}, par ${par}, in ${round.strokes}${first}` }
+      }
+      this.decide({ value: round.strokes - par, label: under === 0 ? 'Even' : under > 0 ? String(-under) : `+${-under}` })
       this.scheduleSave()
     }
     if (event === 'next') {
@@ -825,6 +1121,14 @@ export class GameEngine {
       this.frameShot(round)
     }
     if (event || round.phase !== phase || round.yardsToPin !== this.view.play?.yardsToPin) this.publish()
+  }
+
+  /** Pay for a hole under par, once a day, and award the trophies. Returns a note for the scorecard. */
+  private golfPrize(strokes: number, par: number): string {
+    if (strokes >= par) return ''
+    const won = [strokes < par && awardTrophy(this.economy, 'birdie'), strokes === 1 && awardTrophy(this.economy, 'ace')].filter(Boolean)
+    const prize = this.finalId === null ? this.economy.prize('golf', PRIZES.golf.cash, PRIZES.golf.prestige) : 0
+    return `${prize ? `. $${prize.toLocaleString('en-US')} prize` : ''}${won.length ? `. New trophy: ${won.join(' and ')}` : ''}`
   }
 
   /** Show the ball and the shot ahead, zooming in as the pin gets closer. */
@@ -887,6 +1191,7 @@ export class GameEngine {
       result = this.course.editTerrain(() => this.terrain.sculpt(tool.op, this.brushRect(tile), target))
       if (result.ok) {
         const moved = this.terrain.heights.reduce((sum, h, i) => sum + Math.abs(h - before[i]), 0)
+        if (moved > 0) this.sound.play(tool.op === 'dredge' ? 'splash' : 'thud', 0.8)
         this.economy.build(Math.round(moved * (tool.op === 'dredge' ? DREDGE_COST : EARTH_COST)))
       }
     } else if (tool.kind === 'tdock' || (tool.kind === 'paint' && tool.surface === Surface.Pier)) {
@@ -900,11 +1205,13 @@ export class GameEngine {
       const cost = tiles.length * surfaceCost(Surface.Pier)
       if (!this.afford(cost)) return
       for (const t of tiles) this.terrain.setPier(t, true)
+      this.sound.play('knock')
       this.economy.build(cost)
     } else if (tool.kind === 'paint') {
       if (!this.afford(1)) return
       const changed = this.terrain.paint(this.brushRect(tile), tool.surface)
       this.economy.build(changed * surfaceCost(tool.surface))
+      if (changed) this.sound.play('pop', 0.35)
     } else if (tool.kind === 'bulldoze') {
       this.clearArea(this.brushRect(tile))
     } else {
@@ -917,7 +1224,10 @@ export class GameEngine {
       if (result.ok) {
         if (!this.afford(def.cost)) return
         result = this.course.place(tool.object, tile, turn)
-        if (result.ok) this.economy.build(def.cost)
+        if (result.ok) {
+          this.economy.build(def.cost)
+          this.sound.play(def.marina ? 'knock' : 'pop')
+        }
       }
       if (result.ok && tool.object === 'pin' && this.terrain.tileSurface(tile.x, tile.z) !== Surface.Green) {
         this.say('Paint a Putting Green around the pin so putts roll true')
@@ -1351,6 +1661,8 @@ export class GameEngine {
       sail: this.sailView(),
       mini: this.mini?.view() ?? null,
       trophies: this.trophyViews(),
+      verdict: this.verdict,
+      card: this.card,
       shelf: [...this.economy.state.shelf],
       tool: this.tool,
       brush: this.brush,
@@ -1391,6 +1703,7 @@ export class GameEngine {
 
   private estateView(): EstateView {
     const s: EconomyState = this.economy.state
+    const now = calendar(this.economy.today)
     return {
       cash: s.cash,
       loan: s.loan,
@@ -1420,6 +1733,12 @@ export class GameEngine {
       wants: [...this.agents.wants].filter(([, n]) => n >= 2).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([want]) => want),
       goals: GOALS.filter((g) => !s.goalsDone.includes(g.id)).slice(0, 3).map(({ id, text, reward }) => ({ id, text, reward })),
       goalsDone: s.goalsDone.length,
+      weekday: now.weekday,
+      season: { name: now.season, daysLeft: now.daysLeft },
+      club: { ...structuredClone(s.club), target: memberTarget(s.club, this.perks, this.economy.stars, s.rating), income: duesPerDay(s.club), marketing: marketingPerDay(s.club) },
+      value: this.value,
+      credit: this.economy.credit,
+      report: s.past.length ? this.report() : [],
     }
   }
 

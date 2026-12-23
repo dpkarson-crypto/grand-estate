@@ -1,3 +1,4 @@
+import { calendar, creditLimit, enterpriseValue, memberTarget } from './Club'
 import { describe, expect, it } from 'vitest'
 import { CourseManager, parForYards } from './CourseManager'
 import { AgentManager, newPerson, walkTo } from './AgentManager'
@@ -482,6 +483,63 @@ function smallResort(w: World) {
   put(w, 'shed', 14, 20)
   for (const z of [16, 24]) addHole(w, 28, z)
 }
+
+describe('Club', () => {
+  it('signs up members toward a target, takes dues at midnight and charges to join only once', () => {
+    const e = new EconomyManager()
+    const day = () => {
+      for (let i = 0; i < DAY_SECONDS; i++) e.advance(1, { upkeep: 0, wages: 0, perks: 10 })
+    }
+    for (let i = 0; i < 20; i++) day()
+    const { club } = e.state
+    expect(club.members).toBeGreaterThan(5)
+    expect(club.members).toBeCloseTo(memberTarget(club, 10, e.stars, e.state.rating), 0)
+    expect(e.state.past.at(-1)!.dues).toBeGreaterThan(club.members * 23)
+    // Driving members out and winning them back earns no second joining fee.
+    const { peak } = club
+    club.dues = 2
+    for (let i = 0; i < 10; i++) day()
+    expect(club.members).toBeLessThan(peak * 0.5)
+    club.dues = 1
+    day()
+    const back = e.state.past.at(-1)!
+    expect(back.dues).toBeLessThan(peak * 25)
+    expect(club.peak).toBe(peak)
+  })
+
+  it('charges for advertising, and awareness builds then fades', () => {
+    const e = new EconomyManager()
+    const { club } = e.state
+    club.budget.holiday = 2
+    const day = () => {
+      for (let i = 0; i < DAY_SECONDS; i++) e.advance(1, { upkeep: 0, wages: 0 })
+    }
+    for (let i = 0; i < 5; i++) day()
+    expect(e.state.cash).toBeCloseTo(START_CASH - 5 * 400, 0)
+    expect(profitOf(e.state.past[0])).toBe(-400)
+    const known = club.awareness.holiday
+    expect(known).toBeGreaterThan(0.8)
+    club.budget.holiday = 0
+    day()
+    expect(club.awareness.holiday).toBeLessThan(known)
+  })
+
+  it('averages the week to 1 and lends more against a richer estate', () => {
+    expect(Array.from({ length: 7 }, (_, d) => calendar(d).week).reduce((a, b) => a + b) / 7).toBeCloseTo(1, 2)
+    expect(creditLimit(0)).toBe(200_000)
+    expect(creditLimit(enterpriseValue(500_000, 20_000))).toBe(425_000)
+  })
+
+  it('opens saves from before memberships', () => {
+    const w = worldOf(new TerrainManager())
+    const data = JSON.parse(serializeWorld(captureWorld(w)))
+    delete data.economy.club
+    delete data.economy.today.dues
+    expect(parseWorld(JSON.stringify(data)).economy!.club).toEqual(newEconomy().club)
+    data.economy.club = { members: -5, dues: 99, budget: { golf: 7 }, awareness: 'x' }
+    expect(parseWorld(JSON.stringify(data)).economy!.club).toMatchObject({ members: 0, dues: 2, budget: { golf: 2, holiday: 0 } })
+  })
+})
 
 describe('AgentManager', () => {
   const profitWith = (prices: number) => {
