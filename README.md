@@ -22,7 +22,13 @@ npm run dev
 | 1 to 4 | Brush size (1 to 3) | Choose a club |
 | Left / Right or A / D | | Fine-tune the aim |
 | Space | | Set power, then accuracy |
+| Ctrl or Cmd + Z | Undo | |
+| Ctrl or Cmd + Shift + Z, or Ctrl + Y | Redo | |
 | Esc | Put the tool away | Back to building |
+
+## Saving
+
+The course autosaves in the browser after every edit and reopens on the next visit. **Save** downloads it as a file, and **Load** opens one. Loading a file or starting a new island can be undone. Undo history lasts until the page closes.
 
 ## Code layout
 
@@ -33,6 +39,7 @@ npm run dev
 | `CourseManager.ts` | Placed objects, placement rules and golf holes |
 | `GolfSimulator.ts` | Ball flight, bounce, roll and collisions |
 | `GolfRound.ts` | One playthrough: strokes, clubs, swing meter and penalties |
+| `WorldState.ts` | Everything the player has built, with undo history and the save format |
 | `WorldRenderer.ts` | Three.js scene, camera and picking. Reads state and never changes it |
 | `meshes.ts`, `shaders.ts` | Low-poly models, terrain and water materials |
 | `GameEngine.ts` | Connects input, simulation and renderer, and publishes state to React |

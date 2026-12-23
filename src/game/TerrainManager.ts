@@ -244,6 +244,13 @@ export class TerrainManager {
     this.heightVersion++
   }
 
+  restore(heights: Float32Array, surfaces: Uint8Array): void {
+    this.heights.set(heights)
+    this.surfaces.set(surfaces)
+    this.heightVersion++
+    this.surfaceVersion++
+  }
+
   private vertsIn(rect: TileRect): number[] {
     const out: number[] = []
     for (let z = rect.z; z <= rect.z + rect.d; z++) {

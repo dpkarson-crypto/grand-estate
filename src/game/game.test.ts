@@ -6,6 +6,7 @@ import type { Ground, Obstacle } from './GolfSimulator'
 import { MAX_STEP, TerrainManager } from './TerrainManager'
 import { CLUBS, GRID, Surface, VERTS } from './types'
 import type { SculptOp } from './types'
+import { History, captureWorld, parseWorld, restoreWorld, sameWorld, serializeWorld } from './WorldState'
 
 function steepest(t: TerrainManager): number {
   let max = 0
@@ -229,5 +230,127 @@ describe('GolfRound', () => {
     advance(r, () => r.phase === 'power')
     expect(r.strokes).toBe(2)
     expect(r.sim.ball.x).toBe(10.5)
+  })
+})
+
+describe('WorldState', () => {
+  function builtWorld() {
+    const terrain = new TerrainManager()
+    terrain.heights.fill(1)
+    const course = new CourseManager(terrain)
+    course.place('tee', { x: 10, z: 10 })
+    course.place('pin', { x: 40, z: 10 })
+    course.place('clubhouse', { x: 20, z: 30 })
+    course.linkHole()
+    return { terrain, course, capture: () => captureWorld(terrain, course) }
+  }
+
+  it('round-trips through a save file', () => {
+    const w = builtWorld()
+    w.course.recordScore(w.course.holes[0].id, 4)
+    const other = new TerrainManager()
+    const course = new CourseManager(other)
+    restoreWorld(parseWorld(serializeWorld(w.capture())), other, course)
+    expect(sameWorld(captureWorld(other, course), w.capture())).toBe(true)
+    expect(course.holes).toEqual(w.course.holes)
+    // New objects must not reuse a saved id.
+    course.place('pine', { x: 50, z: 50 })
+    expect(new Set([...course.objects.keys(), course.holes[0].id]).size).toBe(5)
+  })
+
+  it('keeps generated islands within half a thousandth through a save', () => {
+    const t = new TerrainManager()
+    const saved = parseWorld(serializeWorld(captureWorld(t, new CourseManager(t))))
+    expect(Math.max(...t.heights.map((h, i) => Math.abs(h - saved.heights[i])))).toBeLessThan(0.00051)
+  })
+
+  it('undoes and redoes edits, and drops redo after a new edit', () => {
+    const w = builtWorld()
+    const history = new History()
+    const edit = (fn: () => void) => {
+      const before = w.capture()
+      fn()
+      return history.record(before, w.capture())
+    }
+    const start = w.capture()
+    expect(edit(() => w.terrain.sculpt('raise', { x: 50, z: 50, w: 3, d: 3 }))).toBe(true)
+    expect(edit(() => w.course.clear({ x: 10, z: 10, w: 1, d: 1 }))).toBe(true)
+    expect(edit(() => {})).toBe(false)
+    const end = w.capture()
+    expect(w.course.holes).toHaveLength(0)
+
+    const go = (d: 'undo' | 'redo') => restoreWorld(history[d](w.capture())!, w.terrain, w.course)
+    go('undo')
+    expect(w.course.holes).toHaveLength(1)
+    go('undo')
+    expect(sameWorld(w.capture(), start)).toBe(true)
+    expect(history.canUndo).toBe(false)
+    go('redo')
+    go('redo')
+    expect(sameWorld(w.capture(), end)).toBe(true)
+    go('undo')
+    edit(() => w.course.place('pine', { x: 5, z: 5 }))
+    expect(history.canRedo).toBe(false)
+  })
+
+  it('keeps a best score when an earlier edit is undone', () => {
+    const w = builtWorld()
+    const before = w.capture()
+    w.course.place('pine', { x: 5, z: 5 })
+    w.course.recordScore(w.course.holes[0].id, 3)
+    restoreWorld(before, w.terrain, w.course)
+    expect(w.course.holes[0].best).toBe(3)
+  })
+
+  it('does not carry scores between courses that share ids', () => {
+    const w = builtWorld()
+    const before = w.capture()
+    const moved = before.objects.map((o) => (o.type === 'pin' ? { ...o, z: 20 } : o))
+    expect(sameWorld(before, { ...before, objects: moved })).toBe(false)
+    w.course.restore(moved, before.holes, false)
+    w.course.recordScore(w.course.holes[0].id, 2)
+    restoreWorld(before, w.terrain, w.course)
+    expect(w.course.holes[0].best).toBeNull()
+  })
+
+  it('limits history length', () => {
+    const w = builtWorld()
+    const history = new History(3)
+    for (let i = 0; i < 5; i++) {
+      const before = w.capture()
+      w.course.place('pine', { x: 50 + i, z: 50 })
+      history.record(before, w.capture())
+    }
+    let steps = 0
+    while (history.undo(w.capture())) steps++
+    expect(steps).toBe(3)
+  })
+
+  it('rejects damaged or foreign files', () => {
+    const good = JSON.parse(serializeWorld(builtWorld().capture()))
+    const broken: unknown[] = [
+      null,
+      [],
+      { hello: 1 },
+      { ...good, version: 99 },
+      { ...good, heights: good.heights.slice(1) },
+      { ...good, heights: good.heights.with(0, null) },
+      { ...good, surfaces: good.surfaces.with(0, 8) },
+      { ...good, objects: [{ id: 1, type: 'toString', x: 1, z: 1 }] },
+      { ...good, objects: [...good.objects, good.objects[0]] },
+      { ...good, holes: [{ ...good.holes[0], pinId: good.holes[0].teeId }] },
+    ]
+    for (const b of broken) expect(() => parseWorld(JSON.stringify(b))).toThrow()
+    expect(() => parseWorld('not json')).toThrow('not a Grand Estate save')
+  })
+
+  it('generates a sound island from any seed', () => {
+    for (let seed = 1; seed < 1e6; seed += 33331) {
+      const t = new TerrainManager(seed)
+      expect(t.vertexHeight(0, 20)).toBeLessThan(0)
+      expect(t.vertexHeight(40, GRID)).toBeLessThan(0)
+      expect(t.vertexHeight(60, 4)).toBeGreaterThan(3)
+      expect(steepest(t)).toBeLessThanOrEqual(MAX_STEP + 1e-4)
+    }
   })
 })

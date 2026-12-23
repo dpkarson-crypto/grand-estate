@@ -2,6 +2,7 @@ import type { Obstacle } from './GolfSimulator'
 import type { TerrainManager } from './TerrainManager'
 import { GRID, OBJECT_DEFS, Surface, WATER_LEVEL, YARDS_PER_TILE } from './types'
 import type { Hole, ObjectType, PlacedObject, Result, Tile, TileRect } from './types'
+import type { SavedHole } from './WorldState'
 
 export function parForYards(yards: number): 3 | 4 | 5 {
   if (yards <= 250) return 3
@@ -135,13 +136,53 @@ export class CourseManager {
   linkHole(): Result {
     const { tee, pin } = this.unlinked()
     if (!tee || !pin) return { ok: false, reason: 'Place a Tee Box and a Pin first' }
-    const a = this.centerOf(tee)
-    const b = this.centerOf(pin)
-    const yards = Math.round(Math.hypot(a.x - b.x, a.z - b.z) * YARDS_PER_TILE)
+    const yards = this.yardsBetween(tee, pin)
     if (yards < 30) return { ok: false, reason: 'The pin must be at least 30 yards from the tee' }
     this.holes.push({ id: this.nextId++, teeId: tee.id, pinId: pin.id, yards, par: parForYards(yards), best: null })
     this.version++
     return { ok: true }
+  }
+
+  capture(): { objects: PlacedObject[]; holes: Hole[] } {
+    // Placed objects never change after creation, so only holes need copying.
+    return { objects: [...this.objects.values()], holes: this.holes.map((h) => ({ ...h })) }
+  }
+
+  /**
+   * Replace all objects and holes. Best scores are kept for holes that exist on
+   * both sides, so undoing an edit does not undo a round of golf. Pass
+   * keepScores as false when switching to a different course.
+   */
+  restore(objects: PlacedObject[], holes: SavedHole[], keepScores = true): void {
+    // Courses from different files can share ids, so a hole is matched by id and position.
+    const keyOf = (id: number, tee: PlacedObject, pin: PlacedObject) => [id, tee.x, tee.z, pin.x, pin.z].join()
+    const scores = new Map<string, number | null>()
+    for (const h of keepScores ? this.holes : []) {
+      const tee = this.objects.get(h.teeId)
+      const pin = this.objects.get(h.pinId)
+      if (tee && pin) scores.set(keyOf(h.id, tee, pin), h.best)
+    }
+    this.objects.clear()
+    this.occupied.clear()
+    for (const o of objects) this.put(o)
+    this.holes = []
+    for (const { id, teeId, pinId, best } of holes) {
+      const tee = this.objects.get(teeId)
+      const pin = this.objects.get(pinId)
+      if (!tee || !pin) continue
+      const yards = this.yardsBetween(tee, pin)
+      const known = [best, scores.get(keyOf(id, tee, pin))].filter((s) => s != null)
+      this.holes.push({ id, teeId, pinId, yards, par: parForYards(yards), best: known.length ? Math.min(...known) : null })
+    }
+    // Ids only ever grow, so an id from an undone edit is never reused.
+    for (const { id } of [...objects, ...holes]) this.nextId = Math.max(this.nextId, id + 1)
+    this.version++
+  }
+
+  private yardsBetween(tee: PlacedObject, pin: PlacedObject): number {
+    const a = this.centerOf(tee)
+    const b = this.centerOf(pin)
+    return Math.round(Math.hypot(a.x - b.x, a.z - b.z) * YARDS_PER_TILE)
   }
 
   unlinkHole(id: number): void {
@@ -171,7 +212,10 @@ export class CourseManager {
   }
 
   private add(type: ObjectType, x: number, z: number): void {
-    const o: PlacedObject = { id: this.nextId++, type, x, z }
+    this.put({ id: this.nextId++, type, x, z })
+  }
+
+  private put(o: PlacedObject): void {
     this.objects.set(o.id, o)
     for (const t of tilesIn(this.rectOf(o))) this.occupied.set(t.z * GRID + t.x, o.id)
   }

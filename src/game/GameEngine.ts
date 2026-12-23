@@ -5,6 +5,8 @@ import { TerrainManager } from './TerrainManager'
 import { CLUB_ORDER, OBJECT_DEFS, Surface } from './types'
 import type { BrushSize, ClubId, Hole, Result, Tile, TileRect, Tool } from './types'
 import { WorldRenderer } from './WorldRenderer'
+import { History, captureWorld, parseWorld, restoreWorld, serializeWorld } from './WorldState'
+import type { WorldState } from './WorldState'
 
 export interface PlayView {
   holeId: number
@@ -27,10 +29,15 @@ export interface GameView {
   hasTee: boolean
   hasPin: boolean
   notice: { id: number; text: string } | null
+  canUndo: boolean
+  canRedo: boolean
   play: PlayView | null
 }
 
 const SCULPT_REPEAT_MS = 90
+const AUTOSAVE_KEY = 'grand-estate:autosave'
+const DAMAGED_KEY = 'grand-estate:damaged-autosave'
+const AUTOSAVE_DELAY_MS = 600
 const BRUSHES: BrushSize[] = [1, 3, 5]
 
 /** Connects input, simulation and renderer, and publishes view state to the UI. */
@@ -49,7 +56,10 @@ export class GameEngine {
 
   private pointer: { x: number; y: number } | null = null
   private hover: Tile | null = null
-  private stroke: { target: number; tile: Tile; lastApplied: number } | null = null
+  private stroke: { target: number; tile: Tile; lastApplied: number; before: WorldState } | null = null
+  private readonly history = new History()
+  private saveTimer: number | null = null
+  private saveFailed = false
   private panFrom: { x: number; y: number } | null = null
   private readonly turning = new Set<string>()
   private frame = 0
@@ -58,10 +68,11 @@ export class GameEngine {
   constructor(container: HTMLElement) {
     this.terrain = new TerrainManager()
     this.course = new CourseManager(this.terrain)
-    let seed = 42
-    this.course.plantStarterTrees(() => (seed = (seed * 48271) % 2147483647) / 2147483647)
+    const resumed = this.resume()
+    if (!resumed.ok) this.plantTrees(42)
     this.renderer = new WorldRenderer(container, this.terrain, this.course)
     this.publish()
+    if (!resumed.ok && resumed.reason) this.say(resumed.reason)
     this.listen()
     this.frame = requestAnimationFrame(this.tick)
   }
@@ -78,8 +89,8 @@ export class GameEngine {
   // ---- Commands ----
 
   setTool(tool: Tool | null): void {
+    this.endStroke()
     this.tool = tool
-    this.stroke = null
     this.publish()
   }
 
@@ -89,24 +100,73 @@ export class GameEngine {
   }
 
   linkHole(): void {
+    this.endStroke()
+    const before = this.capture()
     const result = this.course.linkHole()
+    this.recordEdit(before)
     this.say(result.ok ? `Hole ${this.course.holes.length} is ready to play` : result.reason)
     if (result.ok) this.setTool(null)
   }
 
   unlinkHole(id: number): void {
+    this.endStroke()
+    const before = this.capture()
     this.course.unlinkHole(id)
+    this.recordEdit(before)
     this.publish()
   }
 
+  undo(): void {
+    this.stepHistory('undo')
+  }
+
+  redo(): void {
+    this.stepHistory('redo')
+  }
+
+  /** The current course as save file text. */
+  exportSave(): string {
+    this.endStroke()
+    return serializeWorld(this.capture())
+  }
+
+  /** Replace the course with a save file. The old course stays one undo away. */
+  importSave(text: string): void {
+    if (this.round) return
+    this.endStroke()
+    try {
+      const world = parseWorld(text)
+      const before = this.capture()
+      restoreWorld(world, this.terrain, this.course, false)
+      this.recordEdit(before)
+      // Best scores alone may differ, which is not an edit but still needs saving.
+      this.scheduleSave()
+      this.say('Course loaded. Undo brings back the last one')
+    } catch (error) {
+      this.say(error instanceof Error ? error.message : 'That file could not be read')
+    }
+  }
+
+  newIsland(): void {
+    if (this.round) return
+    this.endStroke()
+    const before = this.capture()
+    const seed = 1 + Math.floor(Math.random() * 1e6)
+    this.terrain.generate(seed)
+    this.course.restore([], [], false)
+    this.plantTrees(seed)
+    this.recordEdit(before)
+    this.say('New island. Undo brings back the last one')
+  }
+
   playHole(id: number): void {
+    this.endStroke()
     const index = this.course.holes.findIndex((h) => h.id === id)
     const hole = this.course.holes[index]
     const tee = hole && this.course.objects.get(hole.teeId)
     const pin = hole && this.course.objects.get(hole.pinId)
     if (!hole || !tee || !pin) return
     this.tool = null
-    this.stroke = null
     this.turning.clear()
     this.round = new GolfRound(hole, index + 1, this.terrain, this.course.centerOf(tee), this.course.centerOf(pin), this.course.obstacles())
     this.renderer.setCursor(null)
@@ -144,6 +204,8 @@ export class GameEngine {
   dispose(): void {
     cancelAnimationFrame(this.frame)
     clearTimeout(this.noticeTimer)
+    this.endStroke()
+    this.saveNow()
     this.abort.abort()
     this.listeners.clear()
     this.renderer.dispose()
@@ -171,7 +233,10 @@ export class GameEngine {
     if (!round.canAim) this.turning.clear()
     if (event === 'strike') this.renderer.clearTrail()
     if (event === 'splash') this.renderer.startSplash(round.sim.ball.x, round.sim.ball.z)
-    if (event === 'holed') this.course.recordScore(round.hole.id, round.strokes)
+    if (event === 'holed') {
+      this.course.recordScore(round.hole.id, round.strokes)
+      this.scheduleSave()
+    }
     if (event === 'next') {
       this.renderer.clearTrail()
       this.frameShot(round)
@@ -250,7 +315,7 @@ export class GameEngine {
     canvas.addEventListener('pointermove', (e) => this.onPointerMove(e), options)
     canvas.addEventListener('pointerleave', () => (this.pointer = null), options)
     const release = () => {
-      this.stroke = null
+      this.endStroke()
       this.panFrom = null
       canvas.style.cursor = ''
     }
@@ -265,6 +330,8 @@ export class GameEngine {
       },
       { ...options, passive: false },
     )
+    window.addEventListener('pagehide', () => this.saveNow(), options)
+    document.addEventListener('visibilitychange', () => document.hidden && this.saveNow(), options)
     window.addEventListener('keydown', (e) => this.onKeyDown(e), options)
     window.addEventListener('keyup', (e) => this.turning.delete(e.key.toLowerCase()), options)
     window.addEventListener(
@@ -284,7 +351,7 @@ export class GameEngine {
     if (e.button === 2 || e.button === 1) {
       e.preventDefault()
       this.panFrom = this.pointer
-      this.stroke = null
+      this.endStroke()
       canvas.style.cursor = 'grabbing'
       return
     }
@@ -296,7 +363,13 @@ export class GameEngine {
       return
     }
     if (!this.tool) return
-    this.stroke = { target: this.terrain.tileHeight(hit.tile.x, hit.tile.z), tile: hit.tile, lastApplied: performance.now() }
+    this.endStroke()
+    this.stroke = {
+      target: this.terrain.tileHeight(hit.tile.x, hit.tile.z),
+      tile: hit.tile,
+      lastApplied: performance.now(),
+      before: this.capture(),
+    }
     this.applyTool(hit.tile, true)
   }
 
@@ -312,8 +385,14 @@ export class GameEngine {
   }
 
   private onKeyDown(e: KeyboardEvent): void {
-    if (e.ctrlKey || e.metaKey || e.altKey) return
     const key = e.key.toLowerCase()
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && (key === 'z' || key === 'y')) {
+      e.preventDefault()
+      if (key === 'y' || e.shiftKey) this.redo()
+      else this.undo()
+      return
+    }
+    if (e.ctrlKey || e.metaKey || e.altKey) return
     if (!e.repeat && (key === 'q' || key === 'e')) this.rotateCamera(key === 'q' ? 1 : -1)
 
     if (this.round) {
@@ -331,6 +410,79 @@ export class GameEngine {
     }
     if (key === 'escape') this.setTool(null)
     else if (BRUSHES[Number(key) - 1]) this.setBrush(BRUSHES[Number(key) - 1])
+  }
+
+  // ---- History and saving ----
+
+  private capture(): WorldState {
+    return captureWorld(this.terrain, this.course)
+  }
+
+  /** Close the current drag, so one press and release is one undo step. */
+  private endStroke(): void {
+    if (!this.stroke) return
+    const { before } = this.stroke
+    this.stroke = null
+    this.recordEdit(before)
+    this.publish()
+  }
+
+  private recordEdit(before: WorldState): void {
+    if (this.history.record(before, this.capture())) this.scheduleSave()
+  }
+
+  private stepHistory(direction: 'undo' | 'redo'): void {
+    if (this.round) return
+    this.endStroke()
+    const state = this.history[direction](this.capture())
+    if (!state) return
+    restoreWorld(state, this.terrain, this.course)
+    this.scheduleSave()
+    this.publish()
+  }
+
+  private plantTrees(seed: number): void {
+    let s = seed
+    this.course.plantStarterTrees(() => (s = (s * 48271) % 2147483647) / 2147483647)
+  }
+
+  private scheduleSave(): void {
+    if (this.saveTimer !== null) clearTimeout(this.saveTimer)
+    this.saveTimer = window.setTimeout(() => this.saveNow(), AUTOSAVE_DELAY_MS)
+  }
+
+  /** Write any pending autosave. Does nothing when the course is already saved. */
+  private saveNow(): void {
+    if (this.saveTimer === null) return
+    clearTimeout(this.saveTimer)
+    this.saveTimer = null
+    try {
+      localStorage.setItem(AUTOSAVE_KEY, serializeWorld(this.capture()))
+      this.saveFailed = false
+    } catch {
+      // Warn once per run of failures instead of after every edit.
+      if (!this.saveFailed) this.say('Autosave is not working here. Use Save to keep your course')
+      this.saveFailed = true
+    }
+  }
+
+  /** Load the autosave. A damaged one is set aside, not overwritten. */
+  private resume(): Result {
+    let text: string | null = null
+    try {
+      text = localStorage.getItem(AUTOSAVE_KEY)
+      if (!text) return { ok: false, reason: '' }
+      restoreWorld(parseWorld(text), this.terrain, this.course, false)
+      return { ok: true }
+    } catch {
+      if (!text) return { ok: false, reason: '' }
+      try {
+        localStorage.setItem(DAMAGED_KEY, text)
+      } catch {
+        // Storage is full or blocked. There is nowhere to keep a copy.
+      }
+      return { ok: false, reason: 'Your last course could not be opened, so this is a new island' }
+    }
   }
 
   // ---- View state ----
@@ -355,6 +507,8 @@ export class GameEngine {
       hasTee: tee !== null,
       hasPin: pin !== null,
       notice: this.notice,
+      canUndo: this.history.canUndo,
+      canRedo: this.history.canRedo,
       play: r && {
         holeId: r.hole.id,
         number: r.number,

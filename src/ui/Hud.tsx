@@ -3,6 +3,7 @@ import { useSyncExternalStore } from 'react'
 import type { GameEngine } from '../game/GameEngine'
 import { BuildToolbar } from './BuildToolbar'
 import { HolePanel } from './HolePanel'
+import { FilePanel } from './FilePanel'
 import { SwingPanel } from './SwingPanel'
 
 const round = 'panel grid size-11 place-items-center hover:bg-parchment'
@@ -12,10 +13,13 @@ export function Hud({ engine }: { engine: GameEngine }) {
   return (
     <div className="pointer-events-none absolute inset-0 flex flex-col justify-between gap-3 p-3 sm:p-4 [&_.panel]:pointer-events-auto">
       <div className="flex items-start justify-between gap-3">
-        <header className="panel px-4 py-2">
-          <h1 className="text-xl leading-tight font-semibold text-club">Grand Estate</h1>
-          <p className="text-sm leading-tight">Resort &amp; Club Tycoon</p>
-        </header>
+        <div className="flex flex-col items-start gap-3">
+          <header className="panel px-4 py-2">
+            <h1 className="text-xl leading-tight font-semibold text-club">Grand Estate</h1>
+            <p className="text-sm leading-tight">Resort &amp; Club Tycoon</p>
+          </header>
+          {!view.play && <FilePanel engine={engine} view={view} />}
+        </div>
         {!view.play && <HolePanel engine={engine} view={view} />}
       </div>
 
