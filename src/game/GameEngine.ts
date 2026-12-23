@@ -1,12 +1,20 @@
-import { CourseManager } from './CourseManager'
+import { CourseManager, tilesIn } from './CourseManager'
+import { Economy, GOALS, demolitionRefund, newEconomy, profitOf, surfaceCost, upkeepPerDay } from './Economy'
+import type { DayRecord, EconomyState, GoalFacts } from './Economy'
+import { GuestSimulator } from './GuestSimulator'
+import { greenFee } from './HoleRating'
+import { BOATS, MarinaManager, SLIP_TERMS, connectedPiers, fitTurn, tDockTiles } from './MarinaManager'
+import type { SlipStatus } from './MarinaManager'
+import { SailingSimulator, Wind, bestBoom, pointOfSail, raceLength } from './SailingSimulator'
+import type { Medal, Sea } from './SailingSimulator'
 import { GolfRound } from './GolfRound'
 import type { RoundPhase } from './GolfRound'
 import { TerrainManager } from './TerrainManager'
-import { CLUB_ORDER, OBJECT_DEFS, Surface } from './types'
-import type { BrushSize, ClubId, Hole, Result, Tile, TileRect, Tool } from './types'
+import { CLUB_ORDER, OBJECT_DEFS, Surface, isSlip } from './types'
+import type { BrushSize, Category, ClubId, Hole, PlacedObject, Result, Tile, TileRect, Tool, Turn } from './types'
 import { WorldRenderer } from './WorldRenderer'
 import { History, captureWorld, parseWorld, restoreWorld, serializeWorld } from './WorldState'
-import type { WorldState } from './WorldState'
+import type { World, WorldState } from './WorldState'
 
 export interface PlayView {
   holeId: number
@@ -21,11 +29,73 @@ export interface PlayView {
   pinPower: number | null
 }
 
+export interface HoleView extends Hole {
+  quality: number
+  tip: string
+  fee: number
+}
+
+export interface EstateView {
+  cash: number
+  loan: number
+  day: number
+  /** Share of the current day that has passed. */
+  dayPart: number
+  rating: number
+  reviews: number
+  prestige: number
+  guests: number
+  rooms: { total: number; taken: number }
+  arrivals: number
+  boats: number
+  slips: number
+  upkeep: { buildings: number; grounds: number }
+  memberships: number
+  prices: Record<Category, number>
+  today: DayRecord
+  yesterday: DayRecord | null
+  profits: number[]
+  wants: string[]
+  goals: { id: string; text: string; reward: number }[]
+  goalsDone: number
+}
+
+export interface SelectedView {
+  id: number
+  name: string
+  facts: [string, string][]
+  refund: number
+  slip: { status: SlipStatus; boat: string; cost: number } | null
+}
+
+export interface SailView {
+  boat: string
+  aground: boolean
+  /** Knots. */
+  speed: number
+  wind: number
+  /** Percent. */
+  efficiency: number
+  point: string
+  advice: string
+  autoTrim: boolean
+  message: string
+  race: { gate: number; gates: number; time: number | null; finished: boolean; medal: Medal; prize: number; best: number | null; par: { gold: number; silver: number; bronze: number } } | null
+}
+
+export type Speed = 0 | 1 | 2 | 4
+
 /** Immutable picture of the game for React. */
 export interface GameView {
   tool: Tool | null
   brush: BrushSize
-  holes: Hole[]
+  turn: Turn
+  speed: Speed
+  chart: boolean
+  estate: EstateView
+  selected: SelectedView | null
+  sail: SailView | null
+  holes: HoleView[]
   hasTee: boolean
   hasPin: boolean
   notice: { id: number; text: string } | null
@@ -41,6 +111,22 @@ const AUTOSAVE_DELAY_MS = 600
 /** A second finger this soon after the first means a pinch, not an edit. */
 const PINCH_GRACE_MS = 300
 const BRUSHES: BrushSize[] = [1, 3, 5]
+/** Price of moving one tile of earth by one unit of height. */
+const EARTH_COST = 10
+const DREDGE_COST = 20
+const TDOCK_SIZE = 8
+const MAX_STEP_SECONDS = 0.1
+const VIEW_MS = 250
+const SAIL_VIEW_MS = 100
+const AUTOSAVE_EVERY_MS = 10_000
+/** Prize money per tile of regatta course, up to a limit, once a day. */
+const PRIZES: Record<Exclude<Medal, null>, { cash: number; prestige: number }> = {
+  gold: { cash: 60, prestige: 5 },
+  silver: { cash: 35, prestige: 3 },
+  bronze: { cash: 18, prestige: 1.5 },
+}
+const MAX_PRIZE_LENGTH = 120
+const LOANER = -1
 
 interface Point {
   x: number
@@ -55,6 +141,21 @@ export class GameEngine {
   private touchStartedAt = 0
   readonly terrain: TerrainManager
   readonly course: CourseManager
+  readonly economy = new Economy()
+  readonly marina: MarinaManager
+  readonly guests: GuestSimulator
+  readonly wind = new Wind()
+  /** The boat being sailed, if any. */
+  sail: { boat: SailingSimulator; slipId: number; message: string; messageUntil: number; prize: number } | null = null
+  private autoTrim = window.matchMedia('(pointer: coarse)').matches
+  private speed: Speed = 1
+  private chart = false
+  private turn: Turn = 0
+  private selectedId: number | null = null
+  private upkeep = { key: '', buildings: 0, grounds: 0 }
+  private publishedAt = 0
+  private savedAt = 0
+  private tapFrom: Point | null = null
   readonly renderer: WorldRenderer
   round: GolfRound | null = null
   private tool: Tool | null = null
@@ -72,6 +173,7 @@ export class GameEngine {
   private saveTimer: number | null = null
   private saveFailed = false
   private panFrom: { x: number; y: number } | null = null
+  /** Keys and on-screen buttons held down. */
   private readonly turning = new Set<string>()
   private frame = 0
   private lastTime = 0
@@ -79,9 +181,12 @@ export class GameEngine {
   constructor(container: HTMLElement) {
     this.terrain = new TerrainManager()
     this.course = new CourseManager(this.terrain)
+    this.marina = new MarinaManager(this.terrain, this.course, this.economy)
+    this.guests = new GuestSimulator(this.terrain, this.course, this.economy)
     const resumed = this.resume()
     if (!resumed.ok) this.plantTrees(42)
-    this.renderer = new WorldRenderer(container, this.terrain, this.course)
+    this.renderer = new WorldRenderer(container, this.terrain, this.course, this.marina)
+    this.guests.onSale = this.marina.onSale = ({ x, z, amount }) => this.renderer.floatMoney(x, z, amount)
     this.publish()
     if (!resumed.ok && resumed.reason) this.say(resumed.reason)
     this.listen()
@@ -102,11 +207,126 @@ export class GameEngine {
   setTool(tool: Tool | null): void {
     this.endStroke()
     this.tool = tool
+    this.selectedId = null
+    this.showChart()
     this.publish()
   }
 
   setBrush(brush: BrushSize): void {
     this.brush = brush
+    this.publish()
+  }
+
+  setSpeed(speed: Speed): void {
+    this.speed = speed
+    this.publish()
+  }
+
+  toggleChart(): void {
+    this.chart = !this.chart
+    this.showChart()
+    this.publish()
+  }
+
+  /** Turn the next building a quarter clockwise. */
+  turnBuilding(): void {
+    this.turn = ((this.turn + 1) % 4) as Turn
+    this.publish()
+  }
+
+  setPrice(category: Category, level: number): void {
+    this.economy.setPrice(category, level)
+    this.publish()
+  }
+
+  borrow(): void {
+    if (!this.economy.borrow()) this.say('The bank will not lend any more')
+    this.publish()
+  }
+
+  repay(): void {
+    if (!this.economy.repay()) this.say('There is not enough cash to repay')
+    this.publish()
+  }
+
+  select(id: number | null): void {
+    this.selectedId = id
+    this.publish()
+  }
+
+  /** Buy a boat to keep in a slip. */
+  buyBoat(slipId: number): void {
+    const slip = this.course.objects.get(slipId)
+    if (!slip || !isSlip(slip.type) || this.marina.owned.has(slipId)) return
+    const terms = SLIP_TERMS[slip.type]
+    if (this.marina.status(slipId) !== 'vacant' && this.marina.status(slipId) !== 'cut off') return this.say('Wait until the visiting boat has left')
+    if (!this.afford(terms.ownCost)) return
+    const before = this.capture()
+    this.economy.build(terms.ownCost)
+    this.marina.owned.add(slipId)
+    this.recordEdit(before)
+    this.say(`Your ${BOATS[terms.own].name} is in its slip`)
+  }
+
+  sellBoat(slipId: number): void {
+    const slip = this.course.objects.get(slipId)
+    if (!slip) return
+    const before = this.capture()
+    this.economy.build(-this.marina.sell(slipId, slip.type))
+    this.recordEdit(before)
+    this.publish()
+  }
+
+  demolish(id: number): void {
+    const o = this.course.objects.get(id)
+    if (!o) return
+    const before = this.capture()
+    this.clearArea(this.course.rectOf(o))
+    this.selectedId = null
+    this.recordEdit(before)
+    this.publish()
+  }
+
+  /** Take out a boat: the one in this slip, or else the player's best, or else a club dinghy. */
+  goSailing(slipId?: number): void {
+    this.endStroke()
+    const mine = this.marina.slips.filter((s) => this.marina.owned.has(s.id)).sort((a, b) => OBJECT_DEFS[b.type].cost - OBJECT_DEFS[a.type].cost)
+    const reachable = mine.find((s) => (slipId === undefined || s.id === slipId) && this.marina.routeToSea(s))
+    if (slipId !== undefined && slipId !== LOANER && !reachable) return this.say('That slip has no channel deep enough to reach the sea. Dredge one')
+    const slip = reachable && isSlip(reachable.type) ? reachable : null
+    const start = this.marina.launchPoint(slip)
+    if (!start) return this.say('There is no open water to sail on')
+    const kind = slip && isSlip(slip.type) ? SLIP_TERMS[slip.type].own : 'dinghy'
+    const sea: Sea = {
+      depthAt: (x, z) => -this.terrain.heightAt(x, z),
+      blockedAt: (x, z) => {
+        const tile = { x: Math.floor(x), z: Math.floor(z) }
+        if (!this.terrain.inBounds(tile.x, tile.z)) return false
+        const o = this.course.objectAt(tile)
+        return this.terrain.tileSurface(tile.x, tile.z) === Surface.Pier || (o !== null && o.type !== 'buoy')
+      },
+    }
+    if (!this.sail) this.renderer.saveView()
+    this.round = null
+    this.tool = null
+    this.selectedId = null
+    this.turning.clear()
+    const boat = new SailingSimulator(kind, start, sea, this.wind, this.marina.buoys)
+    this.sail = { boat, slipId: slip?.id ?? LOANER, message: boat.race ? 'Sail to the Start buoy' : 'Set sail', messageUntil: performance.now() + 3500, prize: 0 }
+    this.renderer.setCursor(null)
+    this.renderer.lookAt(start.x, start.z, 7.5)
+    this.showChart()
+    this.publish()
+  }
+
+  /** Start the same boat again from its slip. */
+  restartSail(): void {
+    const id = this.sail?.slipId
+    if (id !== undefined) this.goSailing(id)
+  }
+
+  toggleAutoTrim(): void {
+    this.autoTrim = !this.autoTrim
     this.publish()
   }
 
@@ -143,12 +363,15 @@ export class GameEngine {
 
   /** Replace the course with a save file. The old course stays one undo away. */
   importSave(text: string): void {
-    if (this.round) return
+    if (this.playing) return
     this.endStroke()
     try {
       const world = parseWorld(text)
       const before = this.capture()
-      restoreWorld(world, this.terrain, this.course, false)
+      restoreWorld(world, this.world, false)
+      // A fresh id tells undo that this is a different set of books, even for an older copy of the same course.
+      this.economy.restore({ ...(world.economy ?? newEconomy()), courseId: newEconomy().courseId })
+      this.resetLife()
       this.recordEdit(before)
       // Best scores alone may differ, which is not an edit but still needs saving.
       this.scheduleSave()
@@ -159,12 +382,15 @@ export class GameEngine {
   }
 
   newIsland(): void {
-    if (this.round) return
+    if (this.playing) return
     this.endStroke()
     const before = this.capture()
     const seed = 1 + Math.floor(Math.random() * 1e6)
     this.terrain.generate(seed)
     this.course.restore([], [], false)
+    this.marina.restoreOwned([])
+    this.economy.restore(newEconomy())
+    this.resetLife()
     this.plantTrees(seed)
     this.recordEdit(before)
     this.say('New island. Undo brings back the last one')
@@ -177,7 +403,11 @@ export class GameEngine {
     const tee = hole && this.course.objects.get(hole.teeId)
     const pin = hole && this.course.objects.get(hole.pinId)
     if (!hole || !tee || !pin) return
+    if (!this.round) this.renderer.saveView()
+    this.sail = null
     this.tool = null
+    this.selectedId = null
+    this.showChart()
     this.turning.clear()
     this.round = new GolfRound(hole, index + 1, this.terrain, this.course.centerOf(tee), this.course.centerOf(pin), this.course.obstacles())
     this.renderer.setCursor(null)
@@ -186,8 +416,13 @@ export class GameEngine {
     this.publish()
   }
 
+  /** Leave golf or sailing and go back to building. */
   exitPlay(): void {
+    if (!this.playing) return
     this.round = null
+    this.sail = null
+    this.turning.clear()
+    this.renderer.restoreView()
     this.publish()
   }
 
@@ -201,9 +436,9 @@ export class GameEngine {
     this.publish()
   }
 
-  /** Start or stop turning the aim while a button is held. */
-  holdTurn(direction: 'left' | 'right', held: boolean): void {
-    const key = direction === 'left' ? 'arrowleft' : 'arrowright'
+  /** Press or release an on-screen direction button. */
+  holdTurn(direction: 'left' | 'right' | 'up' | 'down', held: boolean): void {
+    const key = `arrow${direction}`
     if (held) this.turning.add(key)
     else this.turning.delete(key)
   }
@@ -228,9 +463,107 @@ export class GameEngine {
     this.frame = requestAnimationFrame(this.tick)
     const dt = Math.min((now - this.lastTime) / 1000, 0.05)
     this.lastTime = now
+    this.live(dt, now)
     if (this.round) this.updateRound(this.round, dt)
+    else if (this.sail) this.updateSail(this.sail, dt, now)
     else this.updateBuild(now)
-    this.renderer.render(this.round)
+    this.renderer.render({
+      round: this.round,
+      sail: this.sail && { boat: this.sail.boat, slipId: this.sail.slipId, flogging: this.sail.boat.efficiency < 0.12 },
+      guests: this.guests.guests,
+    })
+    if (now - this.publishedAt > (this.sail ? SAIL_VIEW_MS : VIEW_MS)) this.publish()
+    if (now - this.savedAt > AUTOSAVE_EVERY_MS && !this.stroke) this.saveNow()
+  }
+
+  /** The estate keeps running in every mode. */
+  private live(dt: number, now: number): void {
+    this.wind.step(dt)
+    if (!this.speed) return
+    this.guests.beginFrame(now)
+    const { buildings, grounds } = this.dailyUpkeep()
+    for (let left = dt * this.speed; left > 1e-6; left -= MAX_STEP_SECONDS) {
+      const step = Math.min(left, MAX_STEP_SECONDS)
+      this.guests.step(step)
+      this.marina.step(step)
+      if (this.economy.advance(step, buildings + grounds)) {
+        this.guests.endDay()
+        if (this.economy.state.cash < 0) this.say('You are in debt. Raise income, take a loan or demolish something')
+      }
+    }
+    this.checkGoals()
+  }
+
+  private dailyUpkeep(): { buildings: number; grounds: number } {
+    const key = `${this.course.version}/${this.terrain.surfaceVersion}`
+    if (key !== this.upkeep.key) this.upkeep = { key, ...upkeepPerDay(this.course.objects.values(), this.terrain.surfaces) }
+    return this.upkeep
+  }
+
+  private checkGoals(): void {
+    const { state } = this.economy
+    const buildings = new Set<string>()
+    let slips = 0
+    for (const o of this.course.objects.values()) {
+      if (OBJECT_DEFS[o.type].building) buildings.add(o.type)
+      if (isSlip(o.type)) slips++
+    }
+    const facts: GoalFacts = {
+      buildings,
+      slips,
+      holes: this.course.holes.length,
+      guests: this.guests.guests.length,
+      rooms: this.guests.rooms.total,
+      rating: state.rating,
+      reviews: state.totalGuests,
+      bestProfit: Math.max(0, ...state.past.map(profitOf)),
+      boatVisits: state.boatVisits,
+      raced: state.regatta !== null,
+    }
+    const goal = GOALS.find((g) => !state.goalsDone.includes(g.id) && g.met(facts))
+    if (!goal) return
+    state.goalsDone.push(goal.id)
+    this.economy.reward(goal.reward)
+    this.say(`Goal reached: ${goal.text}. +$${goal.reward.toLocaleString('en-US')}`)
+  }
+
+  private updateSail(sail: NonNullable<GameEngine['sail']>, dt: number, now: number): void {
+    const { boat } = sail
+    const held = (...keys: string[]) => (keys.some((k) => this.turning.has(k)) ? 1 : 0)
+    let trim = held('arrowup', 'w') - held('arrowdown', 's')
+    if (this.autoTrim && !trim) trim = Math.max(-1, Math.min(1, (boat.boom - bestBoom(boat.windAngle)) / 6))
+    const event = boat.step(dt, { rudder: held('arrowright', 'd') - held('arrowleft', 'a'), trim })
+    if (!event) return
+    const { race } = boat
+    let text = 'Run Aground! Steer for deeper water'
+    if (event === 'bump') text = 'Careful! Something is in the way'
+    if (event === 'start') text = 'Go! Follow the arrows'
+    if (event === 'gate' && race) text = `Gate ${race.next} of ${race.gates.length}`
+    if (event === 'finish') text = this.finishRace(sail)
+    sail.message = text
+    sail.messageUntil = now + 3000
+    this.publish()
+  }
+
+  /** Record the time and pay the prize, at most once a day. */
+  private finishRace(sail: NonNullable<GameEngine['sail']>): string {
+    const { race } = sail.boat
+    if (!race || race.time === null) return ''
+    const { state } = this.economy
+    const key = race.gates.map((g) => `${g.x},${g.z}`).join(' ')
+    const today = Math.floor(state.time)
+    const last = state.regatta
+    const best = last?.course === key ? Math.min(last.best, race.time) : race.time
+    const paid = last?.prizeDay === today
+    if (race.medal && !paid) {
+      const prize = PRIZES[race.medal]
+      sail.prize = Math.round(Math.min(MAX_PRIZE_LENGTH, raceLength(race.gates)) * prize.cash)
+      this.economy.reward(sail.prize)
+      state.prestige += prize.prestige
+    }
+    state.regatta = { course: key, best, prizeDay: race.medal ? today : (last?.prizeDay ?? -1) }
+    if (!race.medal) return 'Finished, but outside the medal times'
+    return paid ? `${medalName(race.medal)} medal. Prize money is paid once a day` : `${medalName(race.medal)} medal!`
   }
 
   private updateRound(round: GolfRound, dt: number): void {
@@ -274,13 +607,27 @@ export class GameEngine {
         this.applyTool(this.hover, false)
       }
     }
+    const chosen = this.selectedId === null ? undefined : this.course.objects.get(this.selectedId)
+    if (chosen) {
+      this.renderer.setCursor(this.course.rectOf(chosen), 'valid')
+      return
+    }
     if (!this.hover) {
       this.renderer.setCursor(null)
       return
     }
     const tool = this.tool
+    const { hover } = this
     if (tool?.kind === 'place') {
-      this.renderer.setCursor(this.course.footprint(tool.object, this.hover), this.course.canPlace(tool.object, this.hover).ok ? 'valid' : 'invalid')
+      const turn = fitTurn(tool.object, hover, this.turn, this.course)
+      this.renderer.setCursor(this.course.footprint(tool.object, hover, turn), this.course.canPlace(tool.object, hover, turn).ok ? 'valid' : 'invalid')
+    } else if (tool?.kind === 'tdock') {
+      const tiles = tDockTiles(hover, this.turn)
+      this.renderer.setCursor(tiles, connectedPiers(tiles, this.terrain, this.course).length === TDOCK_SIZE ? 'valid' : 'invalid')
+    } else if (tool?.kind === 'paint' && tool.surface === Surface.Pier) {
+      const rect = this.brushRect(hover)
+      const fits = connectedPiers([...tilesIn(rect)], this.terrain, this.course).length > 0
+      this.renderer.setCursor(rect, fits ? 'valid' : 'invalid')
     } else {
       this.renderer.setCursor(this.brushRect(this.hover), tool ? 'valid' : 'neutral')
     }
@@ -295,24 +642,75 @@ export class GameEngine {
     if (!tool) return
     let result: Result = { ok: true }
     if (tool.kind === 'sculpt') {
+      if (!this.afford(1)) return
       const target = this.stroke?.target ?? 0
+      const before = this.terrain.snapshotHeights()
       result = this.course.editTerrain(() => this.terrain.sculpt(tool.op, this.brushRect(tile), target))
+      if (result.ok) {
+        const moved = this.terrain.heights.reduce((sum, h, i) => sum + Math.abs(h - before[i]), 0)
+        this.economy.build(Math.round(moved * (tool.op === 'dredge' ? DREDGE_COST : EARTH_COST)))
+      }
+    } else if (tool.kind === 'tdock' || (tool.kind === 'paint' && tool.surface === Surface.Pier)) {
+      const dock = tool.kind === 'tdock'
+      if (dock && !first) return
+      const tiles = connectedPiers(dock ? tDockTiles(tile, this.turn) : [...tilesIn(this.brushRect(tile))], this.terrain, this.course)
+      if (dock ? tiles.length < TDOCK_SIZE : !tiles.length) {
+        if (first) this.say('Piers must connect to the shore or to another pier')
+        return
+      }
+      const cost = tiles.length * surfaceCost(Surface.Pier)
+      if (!this.afford(cost)) return
+      for (const t of tiles) this.terrain.setPier(t, true)
+      this.economy.build(cost)
     } else if (tool.kind === 'paint') {
-      this.terrain.paint(this.brushRect(tile), tool.surface)
+      if (!this.afford(1)) return
+      const changed = this.terrain.paint(this.brushRect(tile), tool.surface)
+      this.economy.build(changed * surfaceCost(tool.surface))
     } else if (tool.kind === 'bulldoze') {
-      this.course.clear(this.brushRect(tile))
+      this.clearArea(this.brushRect(tile))
     } else {
-      // Dragging plants rows of trees. Everything else is placed one click at a time.
-      const isTree = !OBJECT_DEFS[tool.object].protected
-      if (!first && !isTree) return
-      result = this.course.place(tool.object, tile)
+      // Dragging plants rows of trees and flowers. Everything else is placed one click at a time.
+      const def = OBJECT_DEFS[tool.object]
+      if (!first && def.protected) return
+      const turn = fitTurn(tool.object, tile, this.turn, this.course)
+      result = this.course.canPlace(tool.object, tile, turn)
       if (!result.ok && !first) return
+      if (result.ok) {
+        if (!this.afford(def.cost)) return
+        result = this.course.place(tool.object, tile, turn)
+        if (result.ok) this.economy.build(def.cost)
+      }
       if (result.ok && tool.object === 'pin' && this.terrain.tileSurface(tile.x, tile.z) !== Surface.Green) {
         this.say('Paint a Putting Green around the pin so putts roll true')
       }
+      if (result.ok && tool.object === 'clubhouse') this.say('The Clubhouse is open and guests are on their way')
     }
     if (!result.ok) this.say(result.reason)
     this.publish()
+  }
+
+  private afford(cost: number): boolean {
+    const short = Math.ceil(cost - this.economy.state.cash)
+    if (short <= 0) return true
+    this.say(`You are $${short.toLocaleString('en-US')} short`)
+    return false
+  }
+
+  /** Demolish everything in an area, piers included, and pay out what it is worth. */
+  private clearArea(rect: TileRect): void {
+    let refund = 0
+    for (const o of this.course.clear(rect)) refund += demolitionRefund(o) + this.marina.sell(o.id, o.type)
+    const piers = this.marina.liftPiers(rect)
+    refund += (piers.lifted * surfaceCost(Surface.Pier)) / 2
+    if (refund) this.economy.build(-refund)
+    if (piers.blocked) this.say('Remove the slips on that pier first')
+  }
+
+  /** Show the depth chart when asked for, or when the tool in hand depends on depth. */
+  private showChart(): void {
+    const { tool } = this
+    const needsDepth = (tool?.kind === 'place' && OBJECT_DEFS[tool.object].marina !== undefined) || (tool?.kind === 'sculpt' && tool.op === 'dredge')
+    this.renderer.setChart(this.chart || needsDepth)
   }
 
   // ---- Input ----
@@ -377,7 +775,9 @@ export class GameEngine {
       this.round.aimAt(hit.x, hit.z)
       return
     }
-    this.beginStroke(hit.tile)
+    if (this.sail) return
+    if (this.tool) this.beginStroke(hit.tile)
+    else this.select(this.renderer.pickObject(e.clientX, e.clientY))
   }
 
   private beginStroke(tile: Tile): void {
@@ -406,13 +806,14 @@ export class GameEngine {
     if (this.touches.size > 1) return
     // Event times are when the finger landed, so slow frames do not stretch the gap.
     this.touchStartedAt = e.timeStamp
+    this.tapFrom = point
 
     const hit = this.renderer.pick(point.x, point.y)
     if (this.round) {
       this.touchMode = 'aim'
       this.aimBeforeTouch = this.round.aim
       if (hit) this.round.aimAt(hit.x, hit.z)
-    } else if (!this.tool) {
+    } else if (!this.tool || this.sail) {
       this.touchMode = 'pan'
     } else {
       this.pointer = point
@@ -428,6 +829,7 @@ export class GameEngine {
     const point = { x: e.clientX, y: e.clientY }
     const before = pinchOf(this.touches)
     this.touches.set(e.pointerId, point)
+    if (this.tapFrom && Math.hypot(point.x - this.tapFrom.x, point.y - this.tapFrom.y) > 10) this.tapFrom = null
     if (this.touchMode === 'pan') {
       this.renderer.pan(point.x - last.x, point.y - last.y)
     } else if (this.touchMode === 'pinch') {
@@ -444,6 +846,7 @@ export class GameEngine {
 
   private onTouchEnd(e: PointerEvent, lifted: boolean): void {
     if (!this.touches.delete(e.pointerId)) return
+    if (this.touchMode === 'pan' && lifted && this.tapFrom && !this.sail) this.select(this.renderer.pickObject(e.clientX, e.clientY))
     if (this.touchMode === 'place' && lifted) {
       const hit = this.renderer.pick(e.clientX, e.clientY)
       if (hit) this.beginStroke(hit.tile)
@@ -456,9 +859,11 @@ export class GameEngine {
 
   /** Drop what the first finger began once a second finger shows it was a pinch. */
   private cancelTouch(now: number): void {
+    this.tapFrom = null
     if (this.touchMode === 'aim' && this.round?.canAim) this.round.aim = this.aimBeforeTouch
     if (this.stroke && now - this.touchStartedAt < PINCH_GRACE_MS) {
-      restoreWorld(this.stroke.before, this.terrain, this.course)
+      restoreWorld(this.stroke.before, this.world)
+      this.economy.rewind(this.stroke.before.economy)
       this.stroke = null
       this.publish()
     }
@@ -488,6 +893,15 @@ export class GameEngine {
     if (e.ctrlKey || e.metaKey || e.altKey) return
     if (!e.repeat && (key === 'q' || key === 'e')) this.rotateCamera(key === 'q' ? 1 : -1)
 
+    if (this.sail) {
+      if (key === 'escape') this.exitPlay()
+      else if (key === 't' && !e.repeat) this.toggleAutoTrim()
+      else if (['arrowleft', 'arrowright', 'arrowup', 'arrowdown', 'a', 'd', 'w', 's'].includes(key)) {
+        e.preventDefault()
+        this.turning.add(key)
+      }
+      return
+    }
     if (this.round) {
       if (key === ' ') {
         // Drop focus so the space bar does not also press a focused button.
@@ -502,13 +916,30 @@ export class GameEngine {
       return
     }
     if (key === 'escape') this.setTool(null)
+    else if (key === 'r' && !e.repeat) this.turnBuilding()
     else if (BRUSHES[Number(key) - 1]) this.setBrush(BRUSHES[Number(key) - 1])
   }
 
   // ---- History and saving ----
 
+  /** In a mini-game, when building is on hold. */
+  private get playing(): boolean {
+    return this.round !== null || this.sail !== null
+  }
+
+  private get world(): World {
+    return { terrain: this.terrain, course: this.course, marina: this.marina, economy: this.economy }
+  }
+
   private capture(): WorldState {
-    return captureWorld(this.terrain, this.course)
+    return captureWorld(this.world)
+  }
+
+  /** Clear guests and boats when the course under them is replaced. */
+  private resetLife(): void {
+    this.guests.reset()
+    this.marina.reset()
+    this.selectedId = null
   }
 
   /** Close the current drag, so one press and release is one undo step. */
@@ -525,11 +956,14 @@ export class GameEngine {
   }
 
   private stepHistory(direction: 'undo' | 'redo'): void {
-    if (this.round) return
+    if (this.playing) return
     this.endStroke()
     const state = this.history[direction](this.capture())
     if (!state) return
-    restoreWorld(state, this.terrain, this.course)
+    const otherCourse = state.economy.courseId !== this.economy.state.courseId
+    restoreWorld(state, this.world)
+    this.economy.rewind(state.economy)
+    if (otherCourse) this.resetLife()
     this.scheduleSave()
     this.publish()
   }
@@ -544,11 +978,13 @@ export class GameEngine {
     this.saveTimer = window.setTimeout(() => this.saveNow(), AUTOSAVE_DELAY_MS)
   }
 
-  /** Write any pending autosave. Does nothing when the course is already saved. */
+  /** Write the autosave. Time and money move on their own, so this runs regularly as well as after edits. */
   private saveNow(): void {
-    if (this.saveTimer === null) return
-    clearTimeout(this.saveTimer)
+    // Nothing can have changed before the first frame.
+    if (!this.lastTime) return
+    if (this.saveTimer !== null) clearTimeout(this.saveTimer)
     this.saveTimer = null
+    this.savedAt = performance.now()
     try {
       localStorage.setItem(AUTOSAVE_KEY, serializeWorld(this.capture()))
       this.saveFailed = false
@@ -565,7 +1001,9 @@ export class GameEngine {
     try {
       text = localStorage.getItem(AUTOSAVE_KEY)
       if (!text) return { ok: false, reason: '' }
-      restoreWorld(parseWorld(text), this.terrain, this.course, false)
+      const saved = parseWorld(text)
+      restoreWorld(saved, this.world, false)
+      this.economy.restore(saved.economy ?? newEconomy())
       return { ok: true }
     } catch {
       if (!text) return { ok: false, reason: '' }
@@ -586,17 +1024,28 @@ export class GameEngine {
     this.noticeTimer = window.setTimeout(() => {
       this.notice = null
       this.publish()
-    }, 2800)
+    }, 3400)
     this.publish()
   }
 
   private publish(): void {
     const { tee, pin } = this.course.unlinked()
     const r = this.round
+    this.publishedAt = performance.now()
+    if (this.selectedId !== null && !this.course.objects.has(this.selectedId)) this.selectedId = null
     this.view = {
+      turn: this.turn,
+      speed: this.speed,
+      chart: this.chart,
+      estate: this.estateView(),
+      selected: this.selectedView(),
+      sail: this.sailView(),
       tool: this.tool,
       brush: this.brush,
-      holes: this.course.holes.map((h) => ({ ...h })),
+      holes: this.course.holes.map((h) => {
+        const { quality, tip } = this.guests.ratingOf(h.id)
+        return { ...h, quality, tip, fee: this.economy.priceOf('golf', greenFee(quality)) }
+      }),
       hasTee: tee !== null,
       hasPin: pin !== null,
       notice: this.notice,
@@ -617,7 +1066,102 @@ export class GameEngine {
     }
     for (const listener of this.listeners) listener()
   }
+
+  private estateView(): EstateView {
+    const s: EconomyState = this.economy.state
+    return {
+      cash: s.cash,
+      loan: s.loan,
+      day: Math.floor(s.time) + 1,
+      dayPart: s.time % 1,
+      rating: s.rating,
+      reviews: s.totalGuests,
+      prestige: s.prestige,
+      guests: this.guests.guests.length,
+      rooms: this.guests.rooms,
+      arrivals: this.guests.demand,
+      boats: this.marina.boats.length,
+      slips: this.marina.slips.length,
+      upkeep: this.dailyUpkeep(),
+      memberships: this.marina.membershipPerDay,
+      prices: { ...s.prices },
+      today: { ...s.today, income: { ...s.today.income } },
+      yesterday: s.past.at(-1) ?? null,
+      profits: s.past.slice(-14).map(profitOf),
+      wants: [...this.guests.wants].filter(([, n]) => n >= 2).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([want]) => want),
+      goals: GOALS.filter((g) => !s.goalsDone.includes(g.id)).slice(0, 3).map(({ id, text, reward }) => ({ id, text, reward })),
+      goalsDone: s.goalsDone.length,
+    }
+  }
+
+  private selectedView(): SelectedView | null {
+    const o = this.selectedId === null ? undefined : this.course.objects.get(this.selectedId)
+    if (!o) return null
+    const def = OBJECT_DEFS[o.type]
+    const usd = (n: number) => `$${Math.round(n).toLocaleString('en-US')}`
+    const facts: [string, string][] = []
+    if (def.building) {
+      const b = def.building
+      const s = this.guests.statsOf(o.id)
+      const rooms = b.category === 'rooms'
+      facts.push(
+        [rooms ? 'Rooms taken' : 'Guests', `${s.inUse} of ${b.capacity}`],
+        [rooms ? 'Per night' : 'Per visit', usd(this.economy.priceOf(b.category, b.price))],
+        ['Income today', usd(s.income)],
+        ['Income yesterday', usd(s.lastIncome)],
+        ['Running cost', `${usd(b.upkeep)} a day`],
+      )
+      if (o.type === 'yachtclub') facts.push(['Memberships', `${usd(this.marina.membershipPerDay)} a day`])
+    }
+    let slip: SelectedView['slip'] = null
+    if (isSlip(o.type)) {
+      const terms = SLIP_TERMS[o.type]
+      facts.push(['Rent per visit', usd(this.economy.priceOf('marina', terms.rent))], ['Depth needed', String(def.marina?.minDepth)])
+      if (this.marina.hasClub) facts.push(['Membership', `${usd(this.economy.priceOf('marina', terms.membership))} a day`])
+      slip = { status: this.marina.status(o.id), boat: BOATS[terms.own].name, cost: terms.ownCost }
+    }
+    if (o.type === 'fueldock') facts.push(['Fuels', 'Visiting boats as they leave'])
+    return { id: o.id, name: def.name, facts, refund: this.refundOf(o), slip }
+  }
+
+  private refundOf(o: PlacedObject): number {
+    const boat = this.marina.owned.has(o.id) && isSlip(o.type) ? SLIP_TERMS[o.type].ownCost / 2 : 0
+    return demolitionRefund(o) + boat
+  }
+
+  private sailView(): SailView | null {
+    if (!this.sail) return null
+    const { boat, prize } = this.sail
+    const { race } = boat
+    const off = boat.boom - bestBoom(boat.windAngle)
+    const inIrons = pointOfSail(boat.windAngle) === 'In irons'
+    const { regatta } = this.economy.state
+    const key = race?.gates.map((g) => `${g.x},${g.z}`).join(' ')
+    return {
+      boat: BOATS[boat.kind].name,
+      aground: boat.aground,
+      speed: boat.speed,
+      wind: this.wind.knots,
+      efficiency: Math.round(boat.efficiency * 100),
+      point: pointOfSail(boat.windAngle),
+      advice: inIrons ? 'Too close to the wind. Turn away from the red zone' : Math.abs(off) < 9 ? 'Sails set well' : off > 0 ? 'Pull the sails in' : 'Let the sails out',
+      autoTrim: this.autoTrim,
+      message: boat.aground ? 'Run Aground!' : performance.now() < this.sail.messageUntil ? this.sail.message : '',
+      race: race && {
+        gate: race.next,
+        gates: race.gates.length,
+        time: race.time,
+        finished: race.finished,
+        medal: race.medal,
+        prize,
+        best: regatta && regatta.course === key ? regatta.best : null,
+        par: race.par,
+      },
+    }
+  }
 }
+
+const medalName = (medal: Exclude<Medal, null>) => medal[0].toUpperCase() + medal.slice(1)
 
 /** Midpoint of the first two fingers and the distance between them. */
 function pinchOf(touches: Map<number, Point>): Point & { spread: number } {

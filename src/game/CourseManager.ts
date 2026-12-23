@@ -1,7 +1,9 @@
 import type { Obstacle } from './GolfSimulator'
+import { checkMarinaPlacement, checkMarinaTerrain } from './MarinaManager'
+import { fbm } from './TerrainManager'
 import type { TerrainManager } from './TerrainManager'
 import { GRID, OBJECT_DEFS, Surface, WATER_LEVEL, YARDS_PER_TILE } from './types'
-import type { Hole, ObjectType, PlacedObject, Result, Tile, TileRect } from './types'
+import type { Hole, ObjectType, PlacedObject, Result, Tile, TileRect, Turn } from './types'
 import type { SavedHole } from './WorldState'
 
 export function parForYards(yards: number): 3 | 4 | 5 {
@@ -24,48 +26,52 @@ export class CourseManager {
 
   /** Forest on the hills and a few palms along the beach. */
   plantStarterTrees(random: () => number): void {
+    const grove = Math.floor(random() * 1e6)
     for (let z = 0; z < GRID; z++) {
       for (let x = 0; x < GRID; x++) {
         const h = this.terrain.tileHeight(x, z)
-        if (h > 3 ? random() < 0.42 : h > 0.7 && random() < 0.012) this.add('pine', x, z)
-        else if (h > 0.15 && h < 0.5 && random() < 0.09) this.add('palm', x, z)
+        // Woods grow in patches, thicker on high ground, with clearings between them.
+        const wood = fbm(x / 9, z / 9, grove) + Math.min(0.14, Math.max(0, h - 1.5) * 0.06)
+        if (h > 0.6 && random() < (wood > 0.6 ? 0.55 : wood > 0.54 ? 0.12 : 0.006)) this.add('pine', x, z)
+        else if (h > 0.12 && h < 0.6 && random() < (fbm(x / 6, z / 6, grove + 9) > 0.52 ? 0.2 : 0.02)) this.add('palm', x, z)
       }
     }
     this.version++
   }
 
-  footprint(type: ObjectType, center: Tile): TileRect {
-    const [w, d] = OBJECT_DEFS[type].size
+  footprint(type: ObjectType, center: Tile, turn: Turn = 0): TileRect {
+    const [w, d] = sizeOf(type, turn)
     return { x: center.x - Math.floor(w / 2), z: center.z - Math.floor(d / 2), w, d }
   }
 
   rectOf(o: PlacedObject): TileRect {
-    const [w, d] = OBJECT_DEFS[o.type].size
+    const [w, d] = sizeOf(o.type, o.turn)
     return { x: o.x, z: o.z, w, d }
   }
 
   centerOf(o: PlacedObject): { x: number; z: number } {
-    const [w, d] = OBJECT_DEFS[o.type].size
+    const [w, d] = sizeOf(o.type, o.turn)
     return { x: o.x + w / 2, z: o.z + d / 2 }
   }
 
-  canPlace(type: ObjectType, center: Tile): Result {
-    const rect = this.footprint(type, center)
+  canPlace(type: ObjectType, center: Tile, turn: Turn = 0): Result {
+    const rect = this.footprint(type, center, turn)
     if (rect.x < 0 || rect.z < 0 || rect.x + rect.w > GRID || rect.z + rect.d > GRID) {
       return { ok: false, reason: 'That is off the edge of the map' }
     }
     for (const t of tilesIn(rect)) {
       if (this.occupied.has(t.z * GRID + t.x)) return { ok: false, reason: 'Something is already there' }
+      if (OBJECT_DEFS[type].marina) continue
       if (Math.min(...this.terrain.corners(t.x, t.z)) <= WATER_LEVEL + 0.02) return { ok: false, reason: 'That needs dry land' }
       if (this.terrain.tileSurface(t.x, t.z) === Surface.Pier) return { ok: false, reason: 'That cannot go on a pier' }
     }
-    return { ok: true }
+    return checkMarinaPlacement(type, rect, this.terrain, this)
   }
 
-  place(type: ObjectType, center: Tile): Result {
-    const check = this.canPlace(type, center)
+  place(type: ObjectType, center: Tile, turn: Turn = 0): Result {
+    const check = this.canPlace(type, center, turn)
     if (!check.ok) return check
-    const rect = this.footprint(type, center)
+    const rect = this.footprint(type, center, turn)
     if (OBJECT_DEFS[type].levels) {
       let sum = 0
       for (const t of tilesIn(rect)) sum += this.terrain.tileHeight(t.x, t.z)
@@ -75,20 +81,26 @@ export class CourseManager {
     }
     // Tee shots are always played from a mown lie.
     if (type === 'tee') this.terrain.paint(rect, Surface.Fairway)
-    this.add(type, rect.x, rect.z)
+    this.add(type, rect.x, rect.z, turn)
     this.version++
     return { ok: true }
   }
 
-  /** Remove every object touching the area. Returns the number removed. */
-  clear(rect: TileRect): number {
+  objectAt(tile: Tile): PlacedObject | null {
+    const id = this.occupied.get(tile.z * GRID + tile.x)
+    return id === undefined ? null : (this.objects.get(id) ?? null)
+  }
+
+  /** Remove every object touching the area and return them. */
+  clear(rect: TileRect): PlacedObject[] {
     const ids = new Set<number>()
     for (const t of tilesIn(rect)) {
       const id = this.occupied.get(t.z * GRID + t.x)
       if (id !== undefined) ids.add(id)
     }
-    for (const id of ids) this.remove(id)
-    return ids.size
+    const removed = [...ids].flatMap((id) => this.objects.get(id) ?? [])
+    for (const { id } of removed) this.remove(id)
+    return removed
   }
 
   /**
@@ -102,6 +114,11 @@ export class CourseManager {
     for (const o of this.objects.values()) {
       const def = OBJECT_DEFS[o.type]
       const rect = this.rectOf(o)
+      if (def.marina) {
+        if (checkMarinaTerrain(o.type, rect, this.terrain)) continue
+        this.terrain.restoreHeights(before)
+        return { ok: false, reason: `The ${def.name} needs that depth` }
+      }
       let low = Infinity
       let high = -Infinity
       for (const t of tilesIn(rect)) {
@@ -109,7 +126,7 @@ export class CourseManager {
         low = Math.min(low, ...c)
         high = Math.max(high, ...c)
       }
-      const tilted = o.type === 'clubhouse' && high - low > 0.001
+      const tilted = def.levels && o.type !== 'tee' && high - low > 0.001
       if (def.protected && (low <= WATER_LEVEL + 0.02 || tilted)) {
         this.terrain.restoreHeights(before)
         return { ok: false, reason: `The ${def.name} is in the way` }
@@ -203,7 +220,7 @@ export class CourseManager {
       const c = this.centerOf(o)
       const base = this.terrain.heightAt(c.x, c.z)
       out.push(
-        o.type === 'clubhouse'
+        def.levels
           ? { kind: 'box', id: o.id, ...this.rectOf(o), top: base + def.height }
           : { kind: 'tree', id: o.id, x: c.x, z: c.z, base, top: base + def.height },
       )
@@ -211,8 +228,8 @@ export class CourseManager {
     return out
   }
 
-  private add(type: ObjectType, x: number, z: number): void {
-    this.put({ id: this.nextId++, type, x, z })
+  private add(type: ObjectType, x: number, z: number, turn: Turn = 0): void {
+    this.put({ id: this.nextId++, type, x, z, turn })
   }
 
   private put(o: PlacedObject): void {
@@ -230,7 +247,13 @@ export class CourseManager {
   }
 }
 
-function* tilesIn(rect: TileRect): Generator<Tile> {
+/** Footprint after turning. */
+export function sizeOf(type: ObjectType, turn: Turn): [number, number] {
+  const [w, d] = OBJECT_DEFS[type].size
+  return turn % 2 ? [d, w] : [w, d]
+}
+
+export function* tilesIn(rect: TileRect): Generator<Tile> {
   for (let z = Math.max(0, rect.z); z < Math.min(GRID, rect.z + rect.d); z++) {
     for (let x = Math.max(0, rect.x); x < Math.min(GRID, rect.x + rect.w); x++) yield { x, z }
   }

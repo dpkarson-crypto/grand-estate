@@ -1,35 +1,54 @@
 import * as THREE from 'three'
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import { tilesIn } from './CourseManager'
 import type { CourseManager } from './CourseManager'
 import type { GolfRound } from './GolfRound'
 import type { TerrainManager } from './TerrainManager'
-import {
-  clubhouseGeometry,
-  golferModel,
-  modelMaterial,
-  palmGeometry,
-  pierGeometry,
-  pineGeometry,
-  pinModel,
-  teeGeometry,
-} from './meshes'
+import type { Guest } from './GuestSimulator'
+import { MAX_GUESTS } from './GuestSimulator'
+import { SLIP_TERMS } from './MarinaManager'
+import type { BoatKind, MarinaManager } from './MarinaManager'
+import type { SailingSimulator } from './SailingSimulator'
+import { MIN_BUOYS } from './SailingSimulator'
+import { BoatYard, MODELS, golferModel, guestGeometries, modelMaterial, pierGeometry, pinModel } from './meshes'
+import type { BoatModel } from './meshes'
 import { surfacePalette, terrainMaterial, waterMaterial } from './shaders'
 import type { TerrainUniforms } from './shaders'
-import { GRID, Surface, VERTS } from './types'
+import { GRID, OBJECT_DEFS, Surface, VERTS, isSlip } from './types'
 import type { Hole, PlacedObject, Tile, TileRect } from './types'
 
 /** atan(1/√2): the elevation at which a cube's three faces look equal. */
 const ELEVATION = Math.atan(1 / Math.SQRT2)
-const CAMERA_DISTANCE = 150
+const CAMERA_DISTANCE = 300
 const MIN_ZOOM = 5
-const MAX_ZOOM = 42
+const MAX_ZOOM = 58
 const FOCUS_HEIGHT = 1
 const SKIRT_BOTTOM = -6
 const BALL_RADIUS = 0.085
-const MAX_CURSOR_TILES = 25
+const MAX_CURSOR_TILES = 40
+const MAX_FLOATERS = 14
+const FLOATER_SECONDS = 1.4
+const SHIRTS = ['#e4572e', '#2f6fd0', '#f2b632', '#ffffff', '#35a07a', '#c86bff', '#ff8fa3', '#30506b']
 const TRAIL_POINTS = 600
 
 export type CursorTone = 'neutral' | 'valid' | 'invalid'
 const CURSOR_COLORS: Record<CursorTone, string> = { neutral: '#ffffff', valid: '#fff27a', invalid: '#ff4d4d' }
+
+type ModelType = keyof typeof MODELS
+
+/** What to draw this frame besides the land and buildings. */
+export interface Frame {
+  round: GolfRound | null
+  sail: { boat: SailingSimulator; slipId: number; flogging: boolean } | null
+  guests: readonly Guest[]
+}
+
+interface Floater {
+  element: HTMLSpanElement
+  x: number
+  z: number
+  age: number
+}
 
 interface LinkView {
   line: THREE.Line
@@ -41,7 +60,7 @@ export class WorldRenderer {
   readonly canvas: HTMLCanvasElement
   private readonly gl: THREE.WebGLRenderer
   private readonly scene = new THREE.Scene()
-  private readonly camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 400)
+  private readonly camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 800)
   private readonly raycaster = new THREE.Raycaster()
   private readonly container: HTMLElement
   private readonly terrain: TerrainManager
@@ -50,13 +69,15 @@ export class WorldRenderer {
   private readonly timer = new THREE.Timer()
 
   // Camera rig. Values ease toward their goals every frame.
-  private readonly focus = new THREE.Vector3(33, FOCUS_HEIGHT, 31)
+  private readonly focus = new THREE.Vector3(GRID / 2, FOCUS_HEIGHT, GRID / 2)
   private readonly focusGoal = this.focus.clone()
-  private zoom = 25
-  private zoomGoal = 25
+  private zoom = 36
+  private zoomGoal = 36
   /** Pixels at the bottom of the screen covered by panels. The view centres on what is left. */
   private inset = 0
   private insetGoal = 0
+  /** Radius last asked of lookAt, kept while the panel below changes size. Null once the player zooms. */
+  private framed: number | null = null
   private azimuth = (Math.PI * 3) / 4
   private azimuthGoal = this.azimuth
 
@@ -71,7 +92,24 @@ export class WorldRenderer {
   private seenCourse = -1
 
   private readonly cursor: THREE.LineSegments<THREE.BufferGeometry, THREE.LineBasicMaterial>
-  private readonly instanced: Record<'pine' | 'palm' | 'pier' | 'tee' | 'clubhouse', THREE.InstancedMesh>
+  private readonly instanced: Record<ModelType, THREE.InstancedMesh>
+  /** Object ids in instance order, for picking. */
+  private readonly instanceIds = new Map<THREE.Object3D, number[]>()
+  private readonly piers: THREE.InstancedMesh
+  private readonly guestBodies: THREE.InstancedMesh
+  private readonly guestShirts: THREE.InstancedMesh
+  private readonly guestShadows: THREE.InstancedMesh
+  private readonly yard = new BoatYard()
+  private readonly boatGroup = new THREE.Group()
+  private readonly boats = new Map<string, { kind: BoatKind; model: BoatModel; seen: boolean }>()
+  private readonly marina: MarinaManager
+  private readonly regatta = new THREE.Group()
+  private readonly nextGate: THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial>
+  private readonly gateArrow: THREE.Mesh
+  private readonly floaters: Floater[] = []
+  private readonly chart = { value: 0 }
+  private chartGoal = 0
+  private savedView: { focus: THREE.Vector3; zoom: number } | null = null
   private readonly pinGroup = new THREE.Group()
   private readonly pinKit = pinModel()
   private readonly flags: THREE.Object3D[] = []
@@ -89,10 +127,11 @@ export class WorldRenderer {
   private splashAge = Infinity
   private swingAngle = 0
 
-  constructor(container: HTMLElement, terrain: TerrainManager, course: CourseManager) {
+  constructor(container: HTMLElement, terrain: TerrainManager, course: CourseManager, marina: MarinaManager) {
     this.container = container
     this.terrain = terrain
     this.course = course
+    this.marina = marina
 
     this.gl = new THREE.WebGLRenderer({ antialias: true })
     this.gl.setPixelRatio(Math.min(window.devicePixelRatio, 2))
@@ -117,7 +156,7 @@ export class WorldRenderer {
     this.ground = new THREE.Mesh(gridGeometry(), terrainMaterial(this.uniforms))
     this.ground.castShadow = this.ground.receiveShadow = true
     this.skirt = new THREE.Mesh(skirtGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }))
-    this.water = new THREE.Mesh(new THREE.PlaneGeometry(500, 500).rotateX(-Math.PI / 2), waterMaterial(this.heightTexture))
+    this.water = new THREE.Mesh(new THREE.PlaneGeometry(1400, 1400).rotateX(-Math.PI / 2), waterMaterial(this.heightTexture, this.chart))
     this.water.position.set(GRID / 2, 0, GRID / 2)
     this.water.renderOrder = 1
     this.scene.add(this.ground, this.skirt, this.water)
@@ -130,14 +169,38 @@ export class WorldRenderer {
     this.cursor.visible = false
     this.scene.add(this.cursor)
 
-    this.instanced = {
-      pine: this.addInstanced(pineGeometry(), GRID * GRID),
-      palm: this.addInstanced(palmGeometry(), GRID * GRID),
-      pier: this.addInstanced(pierGeometry(), GRID * GRID),
-      tee: this.addInstanced(teeGeometry(), GRID * GRID),
-      clubhouse: this.addInstanced(clubhouseGeometry(), Math.ceil((GRID * GRID) / 15)),
-    }
-    this.scene.add(this.pinGroup, this.linkGroup)
+    this.instanced = Object.fromEntries(
+      Object.entries(MODELS).map(([type, build]) => {
+        const [w, d] = OBJECT_DEFS[type as ModelType].size
+        return [type, this.addInstanced(build(), Math.ceil((GRID * GRID) / (w * d)))]
+      }),
+    ) as Record<ModelType, THREE.InstancedMesh>
+    this.piers = this.addInstanced(pierGeometry(), GRID * GRID)
+    this.scene.add(this.pinGroup, this.linkGroup, this.boatGroup, this.regatta)
+
+    // Guests move every frame, so soft discs stand in for real shadows.
+    const guest = guestGeometries()
+    this.guestBodies = this.addInstanced(guest.body, MAX_GUESTS)
+    this.guestShirts = this.addInstanced(guest.shirt, MAX_GUESTS)
+    this.guestShadows = new THREE.InstancedMesh(
+      new THREE.CircleGeometry(0.15, 10).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({ color: '#0d2b1a', transparent: true, opacity: 0.3, depthWrite: false }),
+      MAX_GUESTS,
+    )
+    this.guestShadows.frustumCulled = false
+    this.guestBodies.castShadow = this.guestShirts.castShadow = false
+    this.guestShirts.setColorAt(0, new THREE.Color())
+    this.scene.add(this.guestShadows)
+
+    this.nextGate = new THREE.Mesh(
+      new THREE.RingGeometry(1.45, 1.7, 40).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({ color: '#ffe14d', transparent: true, depthWrite: false }),
+    )
+    this.gateArrow = new THREE.Mesh(arrowGeometry(), new THREE.MeshBasicMaterial({ color: '#ffe14d', transparent: true, opacity: 0.9, depthTest: false }))
+    this.nextGate.renderOrder = 3
+    this.gateArrow.renderOrder = 6
+    this.nextGate.visible = this.gateArrow.visible = false
+    this.scene.add(this.nextGate, this.gateArrow)
 
     this.ball = new THREE.Mesh(new THREE.SphereGeometry(BALL_RADIUS, 16, 12), new THREE.MeshLambertMaterial({ color: '#ffffff', emissive: '#555555' }))
     this.ball.castShadow = true
@@ -164,7 +227,7 @@ export class WorldRenderer {
     this.resizeObserver.observe(container)
     this.resize()
     // Narrow screens start further out, so the island still fits.
-    this.zoom = this.zoomGoal = 25 / this.fit
+    this.zoom = this.zoomGoal = 36 / this.fit
     // Phones drop the graphics context in the background, and the shadow map with it.
     this.canvas.addEventListener('webglcontextrestored', () => (this.gl.shadowMap.needsUpdate = true))
   }
@@ -173,6 +236,7 @@ export class WorldRenderer {
 
   setBottomInset(pixels: number): void {
     this.insetGoal = pixels
+    if (this.framed !== null) this.zoomGoal = this.framed / this.fit
   }
 
   /** Smaller side of the uncovered view as a fraction of its height, at most 1. */
@@ -203,6 +267,7 @@ export class WorldRenderer {
   /** Zoom while keeping the ground under the pointer in place. */
   zoomBy(factor: number, clientX: number, clientY: number, instant = false): void {
     const before = this.zoomGoal
+    this.framed = null
     this.zoomGoal = THREE.MathUtils.clamp(before * factor, MIN_ZOOM, MAX_ZOOM / this.fit)
     const rect = this.canvas.getBoundingClientRect()
     const px = clientX - rect.left - rect.width / 2
@@ -223,7 +288,8 @@ export class WorldRenderer {
   /** Centre on a point and show at least this many tiles in every direction. */
   lookAt(x: number, z: number, radius: number): void {
     this.focusGoal.set(x, FOCUS_HEIGHT, z)
-    this.zoomGoal = Math.min(MAX_ZOOM, radius) / this.fit
+    this.framed = Math.min(MAX_ZOOM, radius)
+    this.zoomGoal = this.framed / this.fit
   }
 
   /** Point on the land or the sea surface under the pointer, or null when off the map. */
@@ -249,21 +315,65 @@ export class WorldRenderer {
     return { x: rect.left + ((v.x + 1) / 2) * rect.width, y: rect.top + ((1 - v.y) / 2) * rect.height }
   }
 
+  /** The building or slip drawn under the pointer, or null. */
+  pickObject(clientX: number, clientY: number): number | null {
+    const here = this.pick(clientX, clientY)
+    const meshes = (Object.keys(MODELS) as ModelType[]).filter((t) => OBJECT_DEFS[t].building || t === 'fueldock').map((t) => this.instanced[t])
+    // pick() has just aimed the raycaster.
+    const hit = this.raycaster.intersectObjects(meshes, false)[0]
+    if (hit?.instanceId !== undefined) return this.instanceIds.get(hit.object)?.[hit.instanceId] ?? null
+    const o = here && this.course.objectAt(here.tile)
+    return o && (OBJECT_DEFS[o.type].building || OBJECT_DEFS[o.type].marina) ? o.id : null
+  }
+
+  /** Direction of a heading on screen, in radians clockwise from up. */
+  screenAngle(heading: number): number {
+    return Math.atan2(Math.sin(this.azimuth - heading), -Math.cos(this.azimuth - heading))
+  }
+
+  /** Remember the camera before a mini-game takes it over. */
+  saveView(): void {
+    this.savedView ??= { focus: this.focusGoal.clone(), zoom: this.zoomGoal }
+  }
+
+  restoreView(): void {
+    if (!this.savedView) return
+    this.focusGoal.copy(this.savedView.focus)
+    this.zoomGoal = this.savedView.zoom
+    this.framed = null
+    this.savedView = null
+  }
+
   // ---- Build mode ----
 
-  setCursor(rect: TileRect | null, tone: CursorTone = 'neutral'): void {
-    this.cursor.visible = rect !== null
-    if (!rect) return
+  setChart(on: boolean): void {
+    this.chartGoal = on ? 1 : 0
+  }
+
+  /** Show money rising from a spot. Drops extras when the estate is busy. */
+  floatMoney(x: number, z: number, amount: number): void {
+    const newest = this.floaters.at(-1)
+    if (this.floaters.length >= MAX_FLOATERS || (newest && newest.age < 0.12)) return
+    const element = document.createElement('span')
+    element.textContent = `+$${amount.toLocaleString('en-US')}`
+    element.className = 'pointer-events-none absolute top-0 left-0 text-sm font-semibold text-[#fff3b0] [text-shadow:0_1px_2px_#103a2c,0_0_3px_#103a2c]'
+    element.setAttribute('aria-hidden', 'true')
+    this.container.appendChild(element)
+    this.floaters.push({ element, x, z, age: 0 })
+  }
+
+  setCursor(area: TileRect | Tile[] | null, tone: CursorTone = 'neutral'): void {
+    this.cursor.visible = area !== null
+    if (!area) return
+    const tiles = Array.isArray(area) ? area : [...tilesIn(area)]
     const pos = this.cursor.geometry.getAttribute('position') as THREE.BufferAttribute
     let n = 0
     const put = (x: number, z: number) => pos.setXYZ(n++, x, Math.max(this.terrain.vertexHeight(x, z), 0) + 0.03, z)
-    for (let z = rect.z; z < rect.z + rect.d; z++) {
-      for (let x = rect.x; x < rect.x + rect.w; x++) {
-        if (!this.terrain.inBounds(x, z)) continue
-        for (const [ax, az, bx, bz] of [[0, 0, 1, 0], [1, 0, 1, 1], [1, 1, 0, 1], [0, 1, 0, 0]]) {
-          put(x + ax, z + az)
-          put(x + bx, z + bz)
-        }
+    for (const { x, z } of tiles.slice(0, MAX_CURSOR_TILES)) {
+      if (!this.terrain.inBounds(x, z)) continue
+      for (const [ax, az, bx, bz] of [[0, 0, 1, 0], [1, 0, 1, 1], [1, 1, 0, 1], [0, 1, 0, 0]]) {
+        put(x + ax, z + az)
+        put(x + bx, z + bz)
       }
     }
     pos.needsUpdate = true
@@ -284,15 +394,23 @@ export class WorldRenderer {
 
   // ---- Frame ----
 
-  render(round: GolfRound | null): void {
+  render({ round, sail, guests }: Frame): void {
     this.timer.update()
     const dt = Math.min(this.timer.getDelta(), 0.1)
     const time = this.timer.getElapsed()
     this.sync()
     this.updatePlay(round, dt)
+    this.updateGuests(guests, time)
+    this.updateBoats(sail, time)
+    this.updateSail(sail, time)
     this.updateCamera(dt)
+    this.updateFloaters(dt)
+    this.chart.value += (this.chartGoal - this.chart.value) * (1 - Math.exp(-dt * 8))
+    if (Math.abs(this.chart.value - this.chartGoal) < 0.01) this.chart.value = this.chartGoal
+    this.linkGroup.visible = !round && !sail
+    this.regatta.visible = !round
     this.water.material.uniforms.uTime.value = time
-    this.uniforms.uGrid.value = round ? 0 : 0.07
+    this.uniforms.uGrid.value = round || sail ? 0 : 0.05
     this.flags.forEach((f, i) => (f.rotation.y = -this.azimuth + Math.PI / 2 + 0.35 * Math.sin(time * 2.1 + i)))
     // Keep hole labels the same size on screen at every zoom level.
     for (const { label } of this.links) label.scale.set(this.zoom * 0.4, this.zoom * 0.1, 1)
@@ -311,6 +429,8 @@ export class WorldRenderer {
       }
     })
     this.clearLinks()
+    this.yard.dispose()
+    for (const f of this.floaters) f.element.remove()
     this.pinKit.geometries.forEach((g) => g.dispose())
     this.pinKit.materials.forEach((m) => m.dispose())
     this.surfaceTexture.dispose()
@@ -323,9 +443,9 @@ export class WorldRenderer {
   // ---- Internals ----
 
   private addLights(): void {
-    this.scene.add(new THREE.HemisphereLight('#e4f4ff', '#a8b780', 1.45))
+    this.scene.add(new THREE.HemisphereLight('#f4f8ee', '#a8b780', 1.45))
     const sun = new THREE.DirectionalLight('#fff1d2', 3.1)
-    sun.position.set(GRID / 2 - 44, 42, GRID / 2 - 10)
+    sun.position.set(GRID / 2 - 66, 63, GRID / 2 - 15)
     sun.target.position.set(GRID / 2, 0, GRID / 2)
     sun.castShadow = true
     // Phones have less graphics memory, and their small screens hide the difference.
@@ -334,7 +454,7 @@ export class WorldRenderer {
     sun.shadow.radius = 2
     sun.shadow.normalBias = 0.05
     sun.shadow.bias = -0.0004
-    Object.assign(sun.shadow.camera, { left: -46, right: 46, top: 46, bottom: -46, near: 1, far: 140 })
+    Object.assign(sun.shadow.camera, { left: -56, right: 56, top: 56, bottom: -56, near: 1, far: 200 })
     this.scene.add(sun, sun.target)
   }
 
@@ -405,15 +525,15 @@ export class WorldRenderer {
     for (let z = 0; z < GRID; z++) {
       for (let x = 0; x < GRID; x++) {
         if (this.terrain.tileSurface(x, z) !== Surface.Pier) continue
-        this.instanced.pier.setMatrixAt(n++, m.makeTranslation(x + 0.5, this.terrain.deckHeight(x, z), z + 0.5))
+        this.piers.setMatrixAt(n++, m.makeTranslation(x + 0.5, this.terrain.deckHeight(x, z), z + 0.5))
       }
     }
-    this.instanced.pier.count = n
-    this.instanced.pier.instanceMatrix.needsUpdate = true
+    this.piers.count = n
+    this.piers.instanceMatrix.needsUpdate = true
   }
 
   private syncObjects(): void {
-    const counts = { pine: 0, palm: 0, tee: 0, clubhouse: 0 }
+    const ids = new Map<ModelType, number[]>((Object.keys(MODELS) as ModelType[]).map((t) => [t, []]))
     const m = new THREE.Matrix4()
     const q = new THREE.Quaternion()
     const up = new THREE.Vector3(0, 1, 0)
@@ -432,20 +552,27 @@ export class WorldRenderer {
       // The object id gives each tree a stable size and heading.
       const vary = (o.id * 0.618034) % 1
       const scale = tree ? 0.85 + vary * 0.4 : 1
-      q.setFromAxisAngle(up, tree ? vary * Math.PI * 2 : 0)
-      this.instanced[o.type].setMatrixAt(counts[o.type]++, m.compose(p, q, new THREE.Vector3(scale, scale, scale)))
+      q.setFromAxisAngle(up, tree ? vary * Math.PI * 2 : (-o.turn * Math.PI) / 2)
+      const list = ids.get(o.type)!
+      this.instanced[o.type].setMatrixAt(list.length, m.compose(p, q, new THREE.Vector3(scale, scale, scale)))
+      list.push(o.id)
     }
-    for (const type of ['pine', 'palm', 'tee', 'clubhouse'] as const) {
-      this.instanced[type].count = counts[type]
-      this.instanced[type].instanceMatrix.needsUpdate = true
+    for (const [type, list] of ids) {
+      const mesh = this.instanced[type]
+      mesh.count = list.length
+      mesh.instanceMatrix.needsUpdate = true
+      // Picking caches this, and it is stale once anything moves.
+      mesh.boundingSphere = null
+      this.instanceIds.set(mesh, list)
     }
+    this.syncRegatta()
     this.clearLinks()
     this.course.holes.forEach((hole, i) => this.addLink(hole, i + 1))
   }
 
   private positionOf(o: PlacedObject): THREE.Vector3 {
     const c = this.course.centerOf(o)
-    return new THREE.Vector3(c.x, this.terrain.heightAt(c.x, c.z), c.z)
+    return new THREE.Vector3(c.x, OBJECT_DEFS[o.type].marina ? 0 : this.terrain.heightAt(c.x, c.z), c.z)
   }
 
   private clearLinks(): void {
@@ -482,9 +609,153 @@ export class WorldRenderer {
     this.links.push({ line, label })
   }
 
+  private updateGuests(guests: readonly Guest[], time: number): void {
+    const m = new THREE.Matrix4()
+    const q = new THREE.Quaternion()
+    const up = new THREE.Vector3(0, 1, 0)
+    const one = new THREE.Vector3(1, 1, 1)
+    const p = new THREE.Vector3()
+    const color = new THREE.Color()
+    let n = 0
+    for (const g of guests) {
+      if (!g.visible || n >= MAX_GUESTS) continue
+      const step = g.moving ? Math.abs(Math.sin(time * 11 + g.id)) * 0.05 : 0
+      p.set(g.shownX, this.terrain.groundAt(g.shownX, g.shownZ) + 0.03, g.shownZ)
+      q.setFromAxisAngle(up, -g.heading)
+      this.guestShadows.setMatrixAt(n, m.compose(p, q, one))
+      p.y += step
+      m.compose(p, q, one)
+      this.guestBodies.setMatrixAt(n, m)
+      this.guestShirts.setMatrixAt(n, m)
+      this.guestShirts.setColorAt(n, color.set(SHIRTS[g.id % SHIRTS.length]))
+      n++
+    }
+    for (const mesh of [this.guestBodies, this.guestShirts, this.guestShadows]) {
+      mesh.count = n
+      mesh.instanceMatrix.needsUpdate = true
+    }
+    if (this.guestShirts.instanceColor) this.guestShirts.instanceColor.needsUpdate = true
+  }
+
+  private boat(key: string, kind: BoatKind): BoatModel {
+    let entry = this.boats.get(key)
+    if (entry && entry.kind !== kind) {
+      this.boatGroup.remove(entry.model.root)
+      entry = undefined
+    }
+    if (!entry) {
+      entry = { kind, model: this.yard.build(kind), seen: true }
+      this.boats.set(key, entry)
+      this.boatGroup.add(entry.model.root)
+    }
+    entry.seen = true
+    return entry.model
+  }
+
+  /** Visitors, and the player's own boats in their slips. */
+  private updateBoats(sail: Frame['sail'], time: number): void {
+    for (const b of this.boats.values()) b.seen = false
+    const pose = (model: BoatModel, x: number, z: number, heading: number, speed: number, seed: number) => {
+      model.root.position.set(x, 0.03 * Math.sin(time * 1.3 + seed), z)
+      model.root.rotation.set(0.025 * Math.sin(time * 1.1 + seed * 2), -heading, 0)
+      model.wake.visible = speed > 0.2
+      model.wake.scale.set(speed * 0.9, 1, 0.7 + speed * 0.25)
+      for (const s of model.sails) s.visible = speed > 0.2
+    }
+    for (const b of this.marina.boats) {
+      const model = this.boat(`visitor${b.id}`, b.kind)
+      pose(model, b.x, b.z, b.heading, b.speed, b.id)
+      setSails(model, b.speed > 0.2 ? 28 : 0, 1)
+    }
+    for (const slip of this.marina.slips) {
+      if (!isSlip(slip.type) || !this.marina.owned.has(slip.id) || slip.id === sail?.slipId) continue
+      const c = this.course.centerOf(slip)
+      const model = this.boat(`mine${slip.id}`, SLIP_TERMS[slip.type].own)
+      pose(model, c.x, c.z, this.marina.slipHeading(slip), 0, slip.id)
+      setSails(model, 0, 1)
+    }
+    if (sail) {
+      const { boat } = sail
+      const model = this.boat('player', boat.kind)
+      pose(model, boat.x, boat.z, boat.heading, boat.speed * 0.32, 0)
+      for (const s of model.sails) s.visible = true
+      const flap = sail.flogging ? Math.sin(time * 17) * 9 : 0
+      setSails(model, boat.boom + flap, boat.sailSide)
+      // Heel away from the wind, most when it is on the side.
+      model.root.rotation.x += boat.sailSide * Math.min(0.32, boat.speed * 0.03) * Math.sin((boat.windAngle * Math.PI) / 180)
+      if (boat.aground) model.root.rotation.z = 0.06
+    }
+    for (const [key, b] of this.boats) {
+      if (b.seen) continue
+      this.boatGroup.remove(b.model.root)
+      this.boats.delete(key)
+    }
+  }
+
+  /** Follow the boat and mark the next gate. */
+  private updateSail(sail: Frame['sail'], time: number): void {
+    const race = sail?.boat.race
+    const gate = race && !race.finished ? race.gates[race.next] : null
+    this.nextGate.visible = this.gateArrow.visible = Boolean(gate)
+    if (!sail) return
+    const { boat } = sail
+    this.focusGoal.set(boat.x + Math.cos(boat.heading) * 3, FOCUS_HEIGHT, boat.z + Math.sin(boat.heading) * 3)
+    if (!gate) return
+    this.nextGate.position.set(gate.x, 0.06, gate.z)
+    this.nextGate.scale.setScalar(1 + 0.05 * Math.sin(time * 4))
+    this.gateArrow.position.set(boat.x, 0.12, boat.z)
+    this.gateArrow.rotation.y = -Math.atan2(gate.z - boat.z, gate.x - boat.x)
+    this.gateArrow.visible = Math.hypot(gate.x - boat.x, gate.z - boat.z) > 4
+  }
+
+  /** Chevrons from buoy to buoy, and a number over each. */
+  private syncRegatta(): void {
+    this.regatta.traverse((o) => {
+      if (o instanceof THREE.Mesh) {
+        o.geometry.dispose()
+        ;(o.material as THREE.Material).dispose()
+      } else if (o instanceof THREE.Sprite) {
+        o.material.map?.dispose()
+        o.material.dispose()
+      }
+    })
+    this.regatta.clear()
+    const { buoys } = this.marina
+    const outline = [[-0.3, -0.42], [0.32, 0], [-0.3, 0.42], [-0.06, 0]].map(([x, y]) => new THREE.Vector2(x, y))
+    const shapes: THREE.BufferGeometry[] = []
+    buoys.forEach((b, i) => {
+      const name = buoys.length < MIN_BUOYS ? `Buoy ${i + 1}` : i === 0 ? 'Start' : i === buoys.length - 1 ? 'Finish' : `Gate ${i + 1}`
+      const label = labelSprite(name)
+      label.position.set(b.x, 1.9, b.z)
+      label.scale.set(6, 1.5, 1)
+      this.regatta.add(label)
+      const next = buoys[i + 1]
+      if (!next) return
+      const length = Math.hypot(next.x - b.x, next.z - b.z)
+      for (let d = 1.6; d < length - 1; d += 2) {
+        const g = new THREE.ShapeGeometry(new THREE.Shape(outline)).rotateX(-Math.PI / 2).rotateY(-Math.atan2(next.z - b.z, next.x - b.x))
+        shapes.push(g.translate(b.x + ((next.x - b.x) * d) / length, 0.05, b.z + ((next.z - b.z) * d) / length))
+      }
+    })
+    if (!shapes.length) return
+    const chevrons = new THREE.Mesh(mergeGeometries(shapes), new THREE.MeshBasicMaterial({ color: '#ffe9a0', transparent: true, opacity: 0.6, depthWrite: false }))
+    chevrons.renderOrder = 2
+    this.regatta.add(chevrons)
+  }
+
+  private updateFloaters(dt: number): void {
+    const box = this.container.getBoundingClientRect()
+    for (const f of this.floaters) {
+      f.age += dt
+      const { x, y } = this.project(f.x, f.z)
+      f.element.style.transform = `translate(${x - box.left}px, ${y - box.top - 26 - f.age * 26}px) translateX(-50%)`
+      f.element.style.opacity = String(Math.min(1, (FLOATER_SECONDS - f.age) * 2.5))
+    }
+    while (this.floaters.length && this.floaters[0].age > FLOATER_SECONDS) this.floaters.shift()!.element.remove()
+  }
+
   private updatePlay(round: GolfRound | null, dt: number): void {
     this.play.visible = round !== null
-    this.linkGroup.visible = round === null
     if (!round) return
     const { ball } = round.sim
     this.ball.visible = round.phase !== 'holed' && round.sim.state !== 'water'
@@ -575,6 +846,14 @@ export class WorldRenderer {
   }
 }
 
+/** Swing the sails out to one side, by an angle in degrees. */
+function setSails(model: BoatModel, degrees: number, side: number): void {
+  const angle = (side * degrees * Math.PI) / 180
+  if (model.boom) model.boom.rotation.y = angle
+  for (const s of model.sails) s.scale.z = side
+  if (model.jib) model.jib.rotation.set(0, angle * 0.4, model.jib.userData.rake)
+}
+
 /** Indexed grid. Heights and normals are filled in by the first sync. */
 function gridGeometry(): THREE.BufferGeometry {
   const pos = new Float32Array(VERTS * VERTS * 3)
@@ -643,12 +922,13 @@ function labelSprite(text: string): THREE.Sprite {
   canvas.height = 160
   const ctx = canvas.getContext('2d')
   if (ctx) {
+    ctx.font = '600 50px "Fredoka Variable", system-ui, sans-serif'
+    const width = Math.min(620, ctx.measureText(text).width + 64)
     ctx.fillStyle = 'rgba(16, 58, 44, 0.88)'
     ctx.beginPath()
-    ctx.roundRect(20, 40, 600, 80, 40)
+    ctx.roundRect(320 - width / 2, 40, width, 80, 40)
     ctx.fill()
     ctx.fillStyle = '#fff8e4'
-    ctx.font = '600 50px "Fredoka Variable", system-ui, sans-serif'
     ctx.textAlign = 'center'
     ctx.textBaseline = 'middle'
     ctx.fillText(text, 320, 82)

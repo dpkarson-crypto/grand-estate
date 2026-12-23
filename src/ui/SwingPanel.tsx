@@ -80,7 +80,7 @@ export function SwingPanel({ engine, play }: { engine: GameEngine; play: PlayVie
         <p role="status" className="font-medium text-club">
           {play.message}
         </p>
-        <button type="button" onClick={() => engine.exitPlay()} className="flex items-center gap-1.5 rounded-lg px-2.5 py-1 font-medium hover:bg-parchment compact:h-10">
+        <button type="button" aria-label="Back to building" onClick={() => engine.exitPlay()} className="flex items-center gap-1.5 rounded-lg px-2.5 py-1 font-medium hover:bg-parchment compact:h-10">
           <Hammer size={16} /> <span className="hidden compact:inline">Build</span>
           <span className="compact:hidden">Back to building</span>
         </button>

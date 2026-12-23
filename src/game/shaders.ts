@@ -54,7 +54,9 @@ vec3 surfaceColor(vec2 p, float h, float steep) {
   float fine = vnoise(p * 9.0);
   float broad = vnoise(p * 0.45);
   if (s == 0) {
-    c *= mix(0.88, 1.1, broad) * mix(0.95, 1.05, fine);
+    c *= mix(0.86, 1.12, broad) * mix(0.95, 1.05, fine);
+    // Drier meadow drifts through the lawn.
+    c = mix(c, c * vec3(1.32, 1.02, 0.8), smoothstep(0.52, 0.78, vnoise(p * 0.16 + 31.0)) * 0.6);
     c = mix(c, uPalette[3] * 1.05, smoothstep(2.4, 4.2, h) * 0.75);
     c = mix(uPalette[5], c, smoothstep(0.08, 0.3, h + (fine - 0.5) * 0.12));
     c = mix(c, vec3(0.30, 0.19, 0.10), smoothstep(0.62, 0.95, steep) * 0.4);
@@ -97,34 +99,49 @@ vec3 surfaceColor(vec2 p, float h, float steep) {
 export const surfacePalette = () => Object.values(SURFACES).map((s) => new THREE.Color(s.color))
 
 /** Sea level plane. Reads the heightmap so colour, clarity and foam follow the depth. */
-export function waterMaterial(heights: THREE.Texture): THREE.ShaderMaterial {
+export function waterMaterial(heights: THREE.Texture, chart: { value: number }): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
-    uniforms: { uHeights: { value: heights }, uTime: { value: 0 } },
+    uniforms: { uHeights: { value: heights }, uTime: { value: 0 }, uChart: chart },
     vertexShader: /* glsl */ `
 varying vec2 vPos;
 void main() { vec4 w = modelMatrix * vec4(position, 1.0); vPos = w.xz; gl_Position = projectionMatrix * viewMatrix * w; }`,
     fragmentShader: /* glsl */ `
-varying vec2 vPos; uniform sampler2D uHeights; uniform float uTime;
+varying vec2 vPos; uniform sampler2D uHeights; uniform float uTime; uniform float uChart;
 ${NOISE}
 void main() {
   bool inside = vPos.x > 0.0 && vPos.y > 0.0 && vPos.x < ${GRID}.0 && vPos.y < ${GRID}.0;
   float depth = inside ? -texture2D(uHeights, (vPos + 0.5) / ${VERTS}.0).r : 3.0;
   // Fade to deep sea at the map edge so shallows do not end in a hard line.
   vec2 e = min(vPos, ${GRID}.0 - vPos);
-  float deep = max(smoothstep(0.0, 2.0, depth), inside ? smoothstep(4.0, 0.0, min(e.x, e.y)) : 1.0);
-  vec3 c = mix(vec3(0.10, 0.62, 0.66), vec3(0.015, 0.22, 0.45), deep);
-  float alpha = mix(0.42, 0.97, deep);
+  float deep = max(smoothstep(0.1, 2.3, depth + (vnoise(vPos * 0.35) - 0.5) * 0.5), inside ? smoothstep(6.0, 0.0, min(e.x, e.y)) : 1.0);
+  vec3 c = mix(vec3(0.10, 0.72, 0.70), vec3(0.02, 0.42, 0.60), smoothstep(0.0, 0.55, deep));
+  c = mix(c, vec3(0.012, 0.20, 0.42), smoothstep(0.45, 1.0, deep));
+  c *= 0.93 + 0.14 * vnoise(vPos * 0.07);
+  // Fully opaque where deep, which hides the edge of the modelled sea bed.
+  float alpha = mix(0.6, 1.0, smoothstep(0.0, 0.7, deep));
   float swell = vnoise(vPos * 1.1 + vec2(uTime * 0.35, uTime * 0.2)) + vnoise(vPos * 2.3 - vec2(uTime * 0.28, -uTime * 0.31));
-  float glint = smoothstep(1.5, 1.72, swell);
-  c = mix(c, vec3(0.75, 0.95, 1.0), glint * 0.3);
+  // Glints fade as the view widens, where they would turn to speckle.
+  float glint = smoothstep(1.56, 1.75, swell) * smoothstep(0.075, 0.03, fwidth(vPos.x));
+  c = mix(c, vec3(0.75, 0.95, 1.0), glint * 0.12);
   c *= 0.94 + 0.08 * swell;
   float wash = 0.12 + 0.06 * sin(uTime * 1.4 + 6.0 * vnoise(vPos * 0.6));
   float foam = smoothstep(wash, wash - 0.07, depth + (vnoise(vPos * 6.0 + uTime * 0.3) - 0.5) * 0.12);
   foam *= smoothstep(0.1, 0.4, min(e.x, e.y));
   c = mix(c, vec3(0.95, 1.0, 0.98), foam * 0.8);
   alpha = max(alpha, foam * 0.8);
+  if (uChart > 0.0 && depth > 0.0) {
+    // One band per tile, judged by its shallowest corner, which is the rule for placing slips.
+    ivec2 t = ivec2(floor(vPos));
+    float shoal = !inside ? 3.0 : -max(max(texelFetch(uHeights, t, 0).r, texelFetch(uHeights, t + ivec2(1, 0), 0).r),
+      max(texelFetch(uHeights, t + ivec2(0, 1), 0).r, texelFetch(uHeights, t + ivec2(1, 1), 0).r));
+    vec3 band = shoal > 1.797 ? vec3(0.010, 0.035, 0.20) : shoal > 0.797 ? vec3(0.03, 0.22, 0.72) : vec3(0.16, 0.78, 0.74);
+    vec2 g = abs(fract(vPos - 0.5) - 0.5) / fwidth(vPos);
+    band += 0.05 * (1.0 - min(min(g.x, g.y), 1.0));
+    c = mix(c, band, uChart * 0.92);
+    alpha = mix(alpha, 0.95, uChart);
+  }
   gl_FragColor = vec4(c, alpha);
   #include <colorspace_fragment>
 }`,

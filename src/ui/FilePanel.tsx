@@ -33,7 +33,7 @@ export function FilePanel({ engine, view }: { engine: GameEngine; view: GameView
   // Small screens fold these behind the menu button.
   const folded = `${style} ${open ? 'compact:justify-start' : 'compact:hidden'}`
   return (
-    <section aria-label="Course file" className="panel grid grid-cols-2 gap-0.5 p-1.5 compact:grid-cols-3 compact:p-0.5">
+    <section aria-label="Course file" className="panel grid shrink-0 grid-cols-2 gap-0.5 p-1.5 compact:grid-cols-3 compact:p-0.5">
       <button type="button" className={style} disabled={!view.canUndo} title="Undo (Ctrl+Z)" onClick={() => engine.undo()}>
         <Undo2 size={17} /> <span className="compact:sr-only">Undo</span>
       </button>

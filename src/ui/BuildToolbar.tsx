@@ -1,42 +1,82 @@
-import { ArrowDownToLine, ArrowUpToLine, Building2, ChevronDown, ChevronUp, Flag, Hammer, Mountain, Paintbrush, RectangleHorizontal, Shovel, TreePalm, TreePine, UnfoldVertical, Waves } from 'lucide-react'
+import {
+  Anchor, ArrowDownToLine, ArrowUpToLine, Bath, BedDouble, Building2, ChevronDown, ChevronUp, Droplets, Fence, Flag, Flower2, Fuel, Hammer, Hotel, Layers, LifeBuoy,
+  Martini, Mountain, Paintbrush, RectangleHorizontal, RotateCw, Sailboat, Ship, ShoppingBag, Shovel, Sparkles, TreePalm, TreePine, UnfoldVertical, Utensils, Volleyball, Waves, WavesLadder,
+} from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { useState } from 'react'
 import type { GameEngine, GameView } from '../game/GameEngine'
 import { OBJECT_DEFS, SURFACES, Surface } from '../game/types'
 import type { BrushSize, ObjectType, SculptOp, Tool } from '../game/types'
+import { money } from './format'
 import { TOUCH, useMediaQuery } from './useMediaQuery'
 
-type Category = 'sculpt' | 'paint' | 'build'
+type Category = 'sculpt' | 'paint' | 'golf' | 'resort' | 'marina'
 
 const CATEGORIES: { id: Category; name: string; icon: LucideIcon }[] = [
-  { id: 'sculpt', name: 'Sculpt', icon: Mountain },
+  { id: 'sculpt', name: 'Land', icon: Mountain },
   { id: 'paint', name: 'Paint', icon: Paintbrush },
-  { id: 'build', name: 'Build', icon: Hammer },
+  { id: 'golf', name: 'Golf & Nature', icon: Flag },
+  { id: 'resort', name: 'Resort', icon: Hammer },
+  { id: 'marina', name: 'Marina & Docks', icon: Anchor },
 ]
 
-const SCULPT: { op: SculptOp; name: string; icon: LucideIcon }[] = [
-  { op: 'raise', name: 'Raise Land', icon: ArrowUpToLine },
-  { op: 'lower', name: 'Lower Land', icon: ArrowDownToLine },
-  { op: 'flatten', name: 'Flatten', icon: UnfoldVertical },
-  { op: 'smooth', name: 'Smooth', icon: Waves },
-]
+interface Item {
+  tool: Tool
+  name: string
+  face: React.ReactNode
+  cost?: number
+}
 
-const PAINT: Surface[] = [Surface.Fairway, Surface.Green, Surface.Rough, Surface.Bunker, Surface.Grass, Surface.Beach, Surface.Path, Surface.Pier]
+const sculpt = (op: SculptOp, name: string, Icon: LucideIcon): Item => ({ tool: { kind: 'sculpt', op }, name, face: <Icon size={24} /> })
+const paint = (surface: Surface): Item => ({
+  tool: { kind: 'paint', surface },
+  name: SURFACES[surface].name,
+  cost: SURFACES[surface].cost,
+  face: <span className="size-6 rounded-md border-2 border-pine/70" style={{ background: SURFACES[surface].color }} />,
+})
+const place = (object: ObjectType, Icon: LucideIcon): Item => ({ tool: { kind: 'place', object }, name: OBJECT_DEFS[object].name, cost: OBJECT_DEFS[object].cost, face: <Icon size={24} /> })
+const BULLDOZE: Item = { tool: { kind: 'bulldoze' }, name: 'Bulldoze', face: <Shovel size={24} /> }
 
-const OBJECTS: { type: ObjectType; icon: LucideIcon }[] = [
-  { type: 'tee', icon: RectangleHorizontal },
-  { type: 'pin', icon: Flag },
-  { type: 'pine', icon: TreePine },
-  { type: 'palm', icon: TreePalm },
-  { type: 'clubhouse', icon: Building2 },
+const ITEMS: Record<Category, Item[]> = {
+  sculpt: [sculpt('raise', 'Raise Land', ArrowUpToLine), sculpt('lower', 'Lower Land', ArrowDownToLine), sculpt('flatten', 'Flatten', UnfoldVertical), sculpt('smooth', 'Smooth', Waves), BULLDOZE],
+  paint: [Surface.Fairway, Surface.Green, Surface.Rough, Surface.Bunker, Surface.Path, Surface.Grass, Surface.Beach].map(paint),
+  golf: [place('tee', RectangleHorizontal), place('pin', Flag), place('pine', TreePine), place('palm', TreePalm), place('flowers', Flower2), place('fountain', Droplets), BULLDOZE],
+  resort: [
+    place('clubhouse', Building2), place('restaurant', Utensils), place('beachbar', Martini), place('proshop', ShoppingBag), place('pool', WavesLadder),
+    place('tennis', Volleyball), place('spa', Bath), place('cottage', BedDouble), place('hotel', Hotel), BULLDOZE,
+  ],
+  marina: [
+    { ...paint(Surface.Pier), name: 'Boardwalk Pier', face: <Fence size={24} /> },
+    { tool: { kind: 'tdock' }, name: 'T-Dock', cost: SURFACES[Surface.Pier].cost * 8, face: <span className="text-2xl leading-none font-semibold">T</span> },
+    { ...sculpt('dredge', 'Dredge', ArrowDownToLine) },
+    place('slipsmall', LifeBuoy), place('slipmedium', Sailboat), place('slipsuper', Ship), place('yachtclub', Sparkles), place('fueldock', Fuel), place('buoy', Flag), BULLDOZE,
+  ],
+}
+
+const LEGEND = [
+  { color: '#70e4de', name: 'Shoal: dinghies' },
+  { color: '#3183dd', name: 'Channel: sailboats, cruisers' },
+  { color: '#1a357c', name: 'Deep: superyachts' },
 ]
 
 const BRUSHES: BrushSize[] = [1, 3, 5]
 
 const HINTS: Record<Category, string> = {
-  sculpt: 'Hold to keep sculpting. Land below sea level fills with water.',
-  paint: 'Drag to paint. Marina piers can go on open water.',
-  build: 'A yellow outline fits and a red one does not. Drag to plant trees.',
+  sculpt: 'Hold to keep shaping. Land below sea level floods.',
+  paint: 'Drag to paint. Guests walk faster and happier on Path.',
+  golf: 'A yellow outline fits and a red one does not. Drag to plant trees.',
+  resort: 'Start with a Clubhouse. Click a building later to see how it earns.',
+  marina: 'Start a pier from the shore, then attach slips to it.',
+}
+
+const NOTES: Partial<Record<ObjectType, string>> = {
+  slipsmall: 'Touch a pier, over any water. Rents to dinghies.',
+  slipmedium: 'Touch a pier, over blue or navy water. Dredge if it is too shallow.',
+  slipsuper: 'Touch a pier, over navy water only. Needs a Yacht Club.',
+  yachtclub: 'Goes on the shore. Unlocks superyachts and earns daily memberships from every slip.',
+  fueldock: 'Touch a pier. Sells fuel to visiting boats.',
+  buoy: 'Set out 3 or more on open water, in race order. Then press Sail.',
+  hotel: 'Rooms bring overnight guests, who stay longer and spend more.',
 }
 
 function sameTool(a: Tool | null, b: Tool): boolean {
@@ -48,31 +88,20 @@ export function BuildToolbar({ engine, view }: { engine: GameEngine; view: GameV
   const [open, setOpen] = useState(true)
   const touch = useMediaQuery(TOUCH)
 
-  const items: { tool: Tool; name: string; face: React.ReactNode }[] =
-    category === 'sculpt'
-      ? SCULPT.map(({ op, name, icon: Icon }) => ({ tool: { kind: 'sculpt', op }, name, face: <Icon size={24} /> }))
-      : category === 'paint'
-        ? PAINT.map((surface) => ({
-            tool: { kind: 'paint', surface },
-            name: SURFACES[surface].name,
-            face: <span className="size-6 rounded-md border-2 border-pine/70" style={{ background: SURFACES[surface].color }} />,
-          }))
-        : [
-            ...OBJECTS.map(({ type, icon: Icon }) => ({ tool: { kind: 'place', object: type } as Tool, name: OBJECT_DEFS[type].name, face: <Icon size={24} /> })),
-            { tool: { kind: 'bulldoze' }, name: 'Bulldoze', face: <Shovel size={24} /> },
-          ]
-
   const look = touch
     ? 'Pick a tool, or drag to move the map. Pinch to zoom.'
     : 'Pick a tool. Right-drag to pan, scroll to zoom, Q and E to rotate.'
-  const hint = view.tool ? HINTS[category] + (touch ? ' Two fingers move the map.' : '') : look
+  const note = view.tool?.kind === 'place' ? NOTES[view.tool.object] : undefined
+  const hint = view.tool ? (note ?? HINTS[category]) + (touch ? ' Two fingers move the map.' : '') : look
   const Fold = open ? ChevronDown : ChevronUp
-  const brushMatters = view.tool?.kind !== 'place'
+  const single = view.tool?.kind === 'place' || view.tool?.kind === 'tdock'
+  const turns = view.tool?.kind === 'tdock' || (view.tool?.kind === 'place' && OBJECT_DEFS[view.tool.object].size[0] > 1)
+  const depthTool = (view.tool?.kind === 'place' && OBJECT_DEFS[view.tool.object].marina) || (view.tool?.kind === 'sculpt' && view.tool.op === 'dredge')
 
   return (
     <section aria-label="Build tools" className="panel max-w-full min-w-0 p-2.5 compact:p-1.5">
       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-1">
-        <div className="flex gap-1" role="group" aria-label="Tool category">
+        <div className="flex gap-1 compact:max-w-full compact:overflow-x-auto" role="group" aria-label="Tool category">
           {CATEGORIES.map(({ id, name, icon: Icon }) => (
             <button
               key={id}
@@ -85,7 +114,7 @@ export function BuildToolbar({ engine, view }: { engine: GameEngine; view: GameV
                 setOpen(true)
                 engine.setTool(null)
               }}
-              className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-medium compact:h-10 compact:gap-1 compact:px-2 ${category === id ? 'bg-club text-cream' : 'hover:bg-parchment'}`}
+              className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-medium whitespace-nowrap compact:h-10 compact:shrink-0 compact:gap-1 compact:px-2 ${category === id ? 'bg-club text-cream' : 'hover:bg-parchment'}`}
             >
               <Icon size={17} className="compact:hidden" />
               {name}
@@ -93,26 +122,52 @@ export function BuildToolbar({ engine, view }: { engine: GameEngine; view: GameV
             </button>
           ))}
         </div>
-        <div className={`flex items-center gap-1 ${brushMatters ? '' : 'opacity-40'}`} role="group" aria-label="Brush size">
-          <span className="mr-1 text-sm compact:hidden">Brush</span>
-          {BRUSHES.map((size, i) => (
-            <button
-              key={size}
-              type="button"
-              disabled={!brushMatters}
-              aria-pressed={view.brush === size}
-              title={`Shortcut: ${i + 1}`}
-              onClick={() => engine.setBrush(size)}
-              className={`rounded-lg px-2.5 py-1 text-sm font-medium compact:h-10 compact:px-2 ${view.brush === size ? 'bg-gold' : 'hover:bg-parchment'}`}
-            >
-              {size}x{size}
+        <div className="flex items-center gap-1.5">
+          {!single && (
+            <div className="flex items-center gap-1" role="group" aria-label="Brush size">
+              <span className="mr-1 text-sm compact:hidden">Brush</span>
+              {BRUSHES.map((size, i) => (
+                <button
+                  key={size}
+                  type="button"
+                  aria-pressed={view.brush === size}
+                  title={`Shortcut: ${i + 1}`}
+                  onClick={() => engine.setBrush(size)}
+                  className={`rounded-lg px-2.5 py-1 text-sm font-medium compact:h-9 compact:px-2 ${view.brush === size ? 'bg-gold' : 'hover:bg-parchment'}`}
+                >
+                  {size}x{size}
+                </button>
+              ))}
+            </div>
+          )}
+          {turns && (
+            <button type="button" title="Shortcut: R" onClick={() => engine.turnBuilding()} className="flex items-center gap-1 rounded-lg bg-parchment px-2.5 py-1 text-sm font-medium hover:brightness-95 compact:h-9">
+              <RotateCw size={15} /> Turn
             </button>
-          ))}
+          )}
+          <button
+            type="button"
+            aria-pressed={view.chart}
+            title="Color the water by depth"
+            onClick={() => engine.toggleChart()}
+            className={`flex items-center gap-1 rounded-lg px-2.5 py-1 text-sm font-medium whitespace-nowrap compact:h-9 ${view.chart ? 'bg-gold' : 'bg-parchment hover:brightness-95'}`}
+          >
+            <Layers size={15} /> Depth Chart
+          </button>
         </div>
       </div>
+      {(view.chart || depthTool) && (
+        <ul className="mt-1.5 flex flex-wrap gap-x-4 gap-y-0.5 px-1 text-sm compact:text-xs" aria-label="Depth colors">
+          {LEGEND.map(({ color, name }) => (
+            <li key={name} className="flex items-center gap-1.5">
+              <span className="size-3.5 rounded border border-pine/60" style={{ background: color }} /> {name}
+            </li>
+          ))}
+        </ul>
+      )}
       {open && (
       <div className="mt-2 flex gap-1.5 overflow-x-auto p-1 compact:mt-0.5">
-        {items.map(({ tool, name, face }) => {
+        {ITEMS[category].map(({ tool, name, face, cost }) => {
           const active = sameTool(view.tool, tool)
           return (
             <button
@@ -120,12 +175,13 @@ export function BuildToolbar({ engine, view }: { engine: GameEngine; view: GameV
               type="button"
               aria-pressed={active}
               onClick={() => engine.setTool(active ? null : tool)}
-              className={`flex w-21 shrink-0 flex-col items-center gap-1 rounded-xl border-2 px-1 py-2 text-xs font-medium compact:py-1 ${
+              className={`flex min-w-21 shrink-0 flex-col items-center gap-1 rounded-xl border-2 px-1 py-2 text-xs font-medium compact:py-1 ${
                 active ? 'border-pine bg-gold' : 'border-transparent bg-parchment/70 hover:border-pine/40'
               }`}
             >
               <span className="grid h-7 place-items-center">{face}</span>
               <span className="whitespace-nowrap">{name}</span>
+              {cost !== undefined && <span className={`tabular-nums ${cost > view.estate.cash ? 'font-semibold text-flag' : 'opacity-75'}`}>{money(cost)}</span>}
             </button>
           )
         })}

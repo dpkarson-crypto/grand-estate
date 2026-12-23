@@ -1,4 +1,4 @@
-import { GRID, PIER_HEIGHT, Surface, VERTS, WATER_LEVEL } from './types'
+import { GRID, PIER_HEIGHT, Surface, VERTS } from './types'
 import type { SculptOp, Tile, TileRect } from './types'
 
 export const MIN_HEIGHT = -3
@@ -6,6 +6,8 @@ export const MAX_HEIGHT = 9
 /** Largest height difference allowed between neighbouring vertices. */
 export const MAX_STEP = 0.75
 export const SCULPT_STEP = 0.25
+/** Dredging stops here, deep enough for any boat. */
+export const DREDGE_DEPTH = -2.4
 
 const vi = (x: number, z: number) => z * VERTS + x
 const ti = (x: number, z: number) => z * GRID + x
@@ -32,6 +34,11 @@ function noise(x: number, z: number, seed: number): number {
   return top * (1 - fz) + bottom * fz
 }
 
+/** Layered noise in the range 0 to 1. */
+export function fbm(x: number, z: number, seed: number): number {
+  return (noise(x, z, seed) * 4 + noise(x * 2.1, z * 2.1, seed + 17) * 2 + noise(x * 4.3, z * 4.3, seed + 31)) / 7
+}
+
 /**
  * Owns vertex heights and per-tile surfaces. Consumers watch the version
  * counters to learn when to refresh their copies.
@@ -46,41 +53,50 @@ export class TerrainManager {
     this.generate(seed)
   }
 
-  /** Sea to the south and west, rolling grass inland, hills in the north-east. */
+  /** An island with a wandering coast, a sheltered south-west bay, hills in the north-east and a few islets. */
   generate(seed: number): void {
+    const islets = [0, 1, 2].map((i) => {
+      const angle = (hash(i, 1, seed) + i) * ((Math.PI * 2) / 3)
+      const reach = 0.7 + hash(i, 2, seed) * 0.08
+      return { x: Math.cos(angle) * reach, z: Math.sin(angle) * reach, size: 0.03 + hash(i, 3, seed) * 0.05 }
+    })
     for (let z = 0; z < VERTS; z++) {
       for (let x = 0; x < VERTS; x++) {
-        const u = x / GRID
-        const north = 1 - z / GRID
-        const west = u - 0.17 - (noise(z / 9, 3, seed) - 0.5) * 0.17
-        const south = north - 0.17 - (noise(x / 9, 11, seed) - 0.5) * 0.17
-        // Smooth minimum rounds the corner where the two coasts meet.
-        const k = 0.14
-        const blend = Math.max(k - Math.abs(west - south), 0) / k
-        const inland = Math.min(west, south) - blend * blend * k * 0.25
+        const nx = (x / GRID) * 2 - 1
+        const nz = (z / GRID) * 2 - 1
+        // Bending the coordinates before measuring distance is what breaks up the round outline.
+        const wx = nx + (fbm(nx * 2.2 + 7, nz * 2.2, seed + 3) - 0.5) * 0.55
+        const wz = nz + (fbm(nx * 2.2, nz * 2.2 + 7, seed + 4) - 0.5) * 0.55
+        let land = 0.64 - Math.hypot(wx, wz * 1.08) + (fbm(nx * 5 + 9, nz * 5 + 4, seed + 5) - 0.5) * 0.26
+        land -= 0.55 * Math.exp(-(((nx + 0.36) / 0.15) ** 2) - ((nz - 0.42) / 0.24) ** 2)
+        for (const i of islets) land = Math.max(land, i.size - Math.hypot(nx - i.x, nz - i.z) * 0.8 + (noise(nx * 12, nz * 12, seed + 6) - 0.5) * 0.06)
+        land -= smoothstep(0.8, 0.96, Math.max(Math.abs(nx), Math.abs(nz))) * 0.9
 
         let h: number
-        if (inland < 0) {
-          h = inland * 20
+        if (land < 0) {
+          h = -0.55 * smoothstep(0, 0.045, -land) - 2.05 * smoothstep(0.035, 0.17, -land)
         } else {
-          const beach = Math.min(inland / 0.055, 1) * 0.3
-          const rolling = smoothstep(0.05, 0.25, inland) * (0.35 + 1.7 * noise(x / 10, z / 10, seed + 1))
-          const hills = smoothstep(0.62, 0.92, (u + north) / 2) * (3.2 + 1.2 * noise(x / 6, z / 6, seed + 2))
-          h = beach + rolling + hills
+          const beach = 0.015 + 0.06 * noise(nx * 6, nz * 6, seed + 7)
+          const rolling = smoothstep(beach, beach + 0.18, land) * (0.2 + 2.4 * fbm(nx * 4.5, nz * 4.5, seed + 1))
+          const northEast = smoothstep(-0.05, 0.4, (nx - nz) / 2)
+          const hills = northEast * smoothstep(0.08, 0.34, land) * (1.2 + 6.5 * fbm(nx * 5, nz * 5, seed + 2))
+          h = 0.3 * Math.min(1, land / beach) + rolling + hills
         }
-        this.heights[vi(x, z)] = clamp(h, -2.6, 6)
+        this.heights[vi(x, z)] = clamp(h, -2.6, 7.5)
       }
     }
-    const all = Array.from(this.heights.keys())
-    this.spread(all, 1)
-
+    this.spread(Array.from(this.heights.keys()), 1)
     for (let z = 0; z < GRID; z++) {
-      for (let x = 0; x < GRID; x++) {
-        this.surfaces[ti(x, z)] = this.tileHeight(x, z) < 0.3 ? Surface.Beach : Surface.Grass
-      }
+      for (let x = 0; x < GRID; x++) this.surfaces[ti(x, z)] = this.tileHeight(x, z) < 0.3 ? Surface.Beach : Surface.Grass
     }
     this.heightVersion++
     this.surfaceVersion++
+  }
+
+  /** Lift anything steeper than the slope limit. Used after pasting in an older, smaller map. */
+  settle(): void {
+    this.spread(Array.from(this.heights.keys()), 1)
+    this.heightVersion++
   }
 
   inBounds(x: number, z: number): boolean {
@@ -192,6 +208,9 @@ export class TerrainManager {
     } else if (op === 'lower') {
       for (const i of verts) this.heights[i] = Math.max(MIN_HEIGHT, this.heights[i] - SCULPT_STEP)
       this.spread(verts, -1)
+    } else if (op === 'dredge') {
+      for (const i of verts) if (this.heights[i] > DREDGE_DEPTH) this.heights[i] = Math.max(DREDGE_DEPTH, this.heights[i] - SCULPT_STEP * 2)
+      this.spread(verts, -1)
     } else if (op === 'flatten') {
       const h = clamp(targetHeight, MIN_HEIGHT, MAX_HEIGHT)
       for (const i of verts) this.heights[i] = h
@@ -217,22 +236,30 @@ export class TerrainManager {
     this.heightVersion++
   }
 
-  /** Paint a surface. Open water accepts only piers. Returns the number of tiles changed. */
+  /** Water over the shallowest part of a tile. Negative on land. */
+  depthOf(x: number, z: number): number {
+    return -Math.max(...this.corners(x, z))
+  }
+
+  /** Paint land. Water and piers are left alone. Returns the number of tiles changed. */
   paint(rect: TileRect, surface: Surface): number {
     let changed = 0
     for (let z = rect.z; z < rect.z + rect.d; z++) {
       for (let x = rect.x; x < rect.x + rect.w; x++) {
         const i = ti(x, z)
-        if (this.surfaces[i] === surface) continue
-        const underwater = Math.max(...this.corners(x, z)) <= WATER_LEVEL
-        // Beach is the natural sea bed, so painting it over water removes a pier.
-        if (underwater && surface !== Surface.Pier && surface !== Surface.Beach) continue
+        if (this.surfaces[i] === surface || this.surfaces[i] === Surface.Pier || this.depthOf(x, z) >= 0) continue
         this.surfaces[i] = surface
         changed++
       }
     }
     if (changed) this.surfaceVersion++
     return changed
+  }
+
+  /** Lay or lift pier decking. The caller checks the rules. */
+  setPier(tile: Tile, laid: boolean): void {
+    this.surfaces[ti(tile.x, tile.z)] = laid ? Surface.Pier : Surface.Beach
+    this.surfaceVersion++
   }
 
   snapshotHeights(): Float32Array {

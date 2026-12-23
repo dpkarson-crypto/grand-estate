@@ -39,6 +39,13 @@ body {
   }
 }
 
+/* Phones held sideways, where height is scarce. */
+@custom-variant short {
+  @media (max-height: 500px) {
+    @slot;
+  }
+}
+
 @utility panel {
   border-radius: 1rem;
   border: 2px solid var(--color-pine);

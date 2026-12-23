@@ -1,8 +1,11 @@
+import { sizeOf } from './CourseManager'
 import type { CourseManager } from './CourseManager'
-import type { TerrainManager } from './TerrainManager'
-import { MAX_HEIGHT, MIN_HEIGHT } from './TerrainManager'
-import { GRID, OBJECT_DEFS, SURFACES, VERTS } from './types'
-import type { Hole, ObjectType, PlacedObject } from './types'
+import { CATEGORIES, MAX_LOAN, MAX_PRICE, MIN_PRICE } from './Economy'
+import type { DayRecord, Economy, EconomyState } from './Economy'
+import type { MarinaManager } from './MarinaManager'
+import { MAX_HEIGHT, MIN_HEIGHT, TerrainManager } from './TerrainManager'
+import { GRID, OBJECT_DEFS, SURFACES, Surface, VERTS, isSlip } from './types'
+import type { Category, Hole, ObjectType, PlacedObject, Turn } from './types'
 
 /** Everything the player has built. New systems add their data here to gain undo and saving. */
 export interface WorldState {
@@ -10,15 +13,34 @@ export interface WorldState {
   surfaces: Uint8Array
   objects: PlacedObject[]
   holes: Hole[]
+  /** Slips that hold a boat the player bought. */
+  owned: number[]
+  economy: EconomyState
 }
 
-export function captureWorld(terrain: TerrainManager, course: CourseManager): WorldState {
-  return { heights: terrain.heights.slice(), surfaces: terrain.surfaces.slice(), ...course.capture() }
+/** The parts of the game that hold saved state. */
+export interface World {
+  terrain: TerrainManager
+  course: CourseManager
+  marina: MarinaManager
+  economy: Economy
 }
 
-export function restoreWorld(state: ParsedWorld, terrain: TerrainManager, course: CourseManager, keepScores = true): void {
+export function captureWorld({ terrain, course, marina, economy }: World): WorldState {
+  return {
+    heights: terrain.heights.slice(),
+    surfaces: terrain.surfaces.slice(),
+    ...course.capture(),
+    owned: [...marina.owned],
+    economy: economy.capture(),
+  }
+}
+
+/** Put a state back. Money is handled by the caller, because undo refunds and loading replaces. */
+export function restoreWorld(state: ParsedWorld, { terrain, course, marina }: World, keepScores = true): void {
   terrain.restore(state.heights, state.surfaces)
   course.restore(state.objects, state.holes, keepScores)
+  marina.restoreOwned(state.owned)
 }
 
 const sameList = <T>(a: ArrayLike<T>, b: ArrayLike<T>, same: (x: T, y: T) => boolean = Object.is) => {
@@ -27,17 +49,18 @@ const sameList = <T>(a: ArrayLike<T>, b: ArrayLike<T>, same: (x: T, y: T) => boo
   return true
 }
 
-/** Ignores best scores, which are results rather than edits. */
+/** Ignores best scores and money, which are results rather than edits. */
 export function sameWorld(a: WorldState, b: WorldState): boolean {
   return (
     sameList(a.heights, b.heights) &&
     sameList(a.surfaces, b.surfaces) &&
-    sameList(a.objects, b.objects, (x, y) => x.id === y.id && x.type === y.type && x.x === y.x && x.z === y.z) &&
+    sameList(a.owned, b.owned) &&
+    sameList(a.objects, b.objects, (x, y) => x.id === y.id && x.type === y.type && x.x === y.x && x.z === y.z && x.turn === y.turn) &&
     sameList(a.holes, b.holes, (x, y) => x.id === y.id && x.teeId === y.teeId && x.pinId === y.pinId)
   )
 }
 
-/** Undo and redo stacks of whole-world states. A state is about 25 KB. */
+/** Undo and redo stacks of whole-world states. A state is about 60 KB. */
 export class History {
   private readonly past: WorldState[] = []
   private readonly future: WorldState[] = []
@@ -82,7 +105,10 @@ export class History {
 // ---- Save format ----
 
 const FORMAT = 'grand-estate'
-const VERSION = 1
+const VERSION = 2
+/** Version 1 maps were 64 tiles wide. They are pasted into the middle of the larger map. */
+const OLD_GRID = 64
+const OLD_OFFSET = (GRID - OLD_GRID) / 2
 
 /** Heights are stored as whole thousandths of a tile to keep files small. */
 export function serializeWorld(state: WorldState): string {
@@ -91,9 +117,11 @@ export function serializeWorld(state: WorldState): string {
     version: VERSION,
     heights: Array.from(state.heights, (h) => Math.round(h * 1000)),
     surfaces: Array.from(state.surfaces),
-    objects: state.objects.map(({ id, type, x, z }) => ({ id, type, x, z })),
+    objects: state.objects.map(({ id, type, x, z, turn }) => ({ id, type, x, z, turn })),
     // Yardage and par follow from the objects, so they are worked out again on load.
     holes: state.holes.map(({ id, teeId, pinId, best }) => ({ id, teeId, pinId, best })),
+    owned: state.owned,
+    economy: state.economy,
   })
 }
 
@@ -104,7 +132,8 @@ export interface SavedHole {
   best: number | null
 }
 
-export type ParsedWorld = Omit<WorldState, 'holes'> & { holes: SavedHole[] }
+/** Economy is null for saves from before the game had money. */
+export type ParsedWorld = Omit<WorldState, 'holes' | 'economy'> & { holes: SavedHole[]; economy: EconomyState | null }
 
 /** Read a save, checking every value because the file may be damaged or edited. Throws a readable error. */
 export function parseWorld(text: string): ParsedWorld {
@@ -115,11 +144,13 @@ export function parseWorld(text: string): ParsedWorld {
     throw new Error('That file is not a Grand Estate save')
   }
   if (!isRecord(data) || data.format !== FORMAT) throw new Error('That file is not a Grand Estate save')
-  if (data.version !== VERSION) throw new Error('That save is from a different version of the game')
+  const old = data.version === 1
+  if (!old && data.version !== VERSION) throw new Error('That save is from a different version of the game')
 
   const heights = listOf(data.heights, (h) => isInt(h, MIN_HEIGHT * 1000, MAX_HEIGHT * 1000))
   const surfaces = listOf(data.surfaces, (s) => isInt(s, 0, Object.keys(SURFACES).length - 1))
-  if (heights.length !== VERTS * VERTS || surfaces.length !== GRID * GRID) throw damaged()
+  const grid = old ? OLD_GRID : GRID
+  if (heights.length !== (grid + 1) ** 2 || surfaces.length !== grid * grid) throw damaged()
 
   const ids = new Set<number>()
   const claimId = (id: unknown) => {
@@ -132,15 +163,18 @@ export function parseWorld(text: string): ParsedWorld {
   const objects = listOf(data.objects, isRecord).map((o): PlacedObject => {
     if (typeof o.type !== 'string' || !Object.hasOwn(OBJECT_DEFS, o.type)) throw damaged()
     const type = o.type as ObjectType
-    const [w, d] = OBJECT_DEFS[type].size
-    if (!isInt(o.x, 0, GRID - w) || !isInt(o.z, 0, GRID - d)) throw damaged()
+    const turn = (old ? 0 : o.turn) as Turn
+    if (!isInt(turn, 0, 3)) throw damaged()
+    const [w, d] = sizeOf(type, turn)
+    if (!isInt(o.x, 0, grid - w) || !isInt(o.z, 0, grid - d)) throw damaged()
     for (let z = o.z; z < o.z + d; z++) {
       for (let x = o.x; x < o.x + w; x++) {
         if (used.has(z * GRID + x)) throw damaged()
         used.add(z * GRID + x)
       }
     }
-    return { id: claimId(o.id), type, x: o.x, z: o.z }
+    const shift = old ? OLD_OFFSET : 0
+    return { id: claimId(o.id), type, x: o.x + shift, z: o.z + shift, turn }
   })
 
   const typeOf = new Map(objects.map((o) => [o.id, o.type]))
@@ -154,7 +188,59 @@ export function parseWorld(text: string): ParsedWorld {
     return { id: claimId(h.id), teeId, pinId, best }
   })
 
-  return { heights: Float32Array.from(heights, (h) => h / 1000), surfaces: Uint8Array.from(surfaces), objects, holes }
+  const land = { heights: Float32Array.from(heights, (h) => h / 1000), surfaces: Uint8Array.from(surfaces) }
+  if (old) return { ...enlarge(land), objects, holes, owned: [], economy: null }
+  const owned = listOf(data.owned, (id): id is number => typeof id === 'number' && isSlip(typeOf.get(id) ?? 'tee'))
+  return { ...land, objects, holes, owned, economy: parseEconomy(data.economy) }
+}
+
+/** Set an old map in open sea and let its edges slope down into the water. */
+function enlarge(small: Pick<WorldState, 'heights' | 'surfaces'>): Pick<WorldState, 'heights' | 'surfaces'> {
+  const terrain = new TerrainManager()
+  terrain.heights.fill(-2.6)
+  terrain.surfaces.fill(Surface.Beach)
+  for (let z = 0; z <= OLD_GRID; z++) {
+    for (let x = 0; x <= OLD_GRID; x++) {
+      terrain.heights[(z + OLD_OFFSET) * VERTS + x + OLD_OFFSET] = small.heights[z * (OLD_GRID + 1) + x]
+      if (x < OLD_GRID && z < OLD_GRID) terrain.surfaces[(z + OLD_OFFSET) * GRID + x + OLD_OFFSET] = small.surfaces[z * OLD_GRID + x]
+    }
+  }
+  terrain.settle()
+  return { heights: terrain.heights, surfaces: terrain.surfaces }
+}
+
+function parseEconomy(v: unknown): EconomyState {
+  if (!isRecord(v)) throw damaged()
+  const money = (n: unknown): number => {
+    if (typeof n !== 'number' || !Number.isFinite(n) || Math.abs(n) > 1e12) throw damaged()
+    return n
+  }
+  const within = (n: unknown, min: number, max: number) => Math.min(max, Math.max(min, money(n)))
+  const perCategory = (r: unknown, read: (n: unknown) => number) => {
+    if (!isRecord(r)) throw damaged()
+    return Object.fromEntries(CATEGORIES.map((c) => [c, read(r[c])])) as Record<Category, number>
+  }
+  const day = (d: unknown): DayRecord => {
+    if (!isRecord(d)) throw damaged()
+    return { income: perCategory(d.income, money), upkeep: money(d.upkeep), interest: money(d.interest), build: money(d.build), rewards: money(d.rewards) }
+  }
+  const { regatta } = v
+  return {
+    courseId: money(v.courseId),
+    cash: money(v.cash),
+    spent: money(v.spent),
+    loan: within(v.loan, 0, MAX_LOAN),
+    time: within(v.time, 0, 1e9),
+    rating: within(v.rating, 0, 100),
+    totalGuests: within(v.totalGuests, 0, 1e12),
+    prestige: within(v.prestige, 0, 1e6),
+    boatVisits: within(v.boatVisits, 0, 1e12),
+    regatta: isRecord(regatta) ? { course: String(regatta.course), best: within(regatta.best, 0, 1e6), prizeDay: money(regatta.prizeDay) } : null,
+    prices: perCategory(v.prices, (n) => within(n, MIN_PRICE, MAX_PRICE)),
+    today: day(v.today),
+    past: listOf(v.past, isRecord).slice(-30).map(day),
+    goalsDone: listOf(v.goalsDone, (g): g is string => typeof g === 'string'),
+  }
 }
 
 const damaged = () => new Error('That save is damaged and cannot be loaded')

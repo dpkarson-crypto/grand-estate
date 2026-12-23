@@ -1,10 +1,14 @@
 import { RotateCcw, RotateCw } from 'lucide-react'
-import { useEffect, useRef, useSyncExternalStore } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { GameEngine } from '../game/GameEngine'
 import { BuildToolbar } from './BuildToolbar'
 import { FilePanel } from './FilePanel'
-import { HolePanel } from './HolePanel'
+import { SailPanel } from './SailPanel'
+import { SidePanel } from './SidePanel'
+import type { Side } from './SidePanel'
+import { StatusBar } from './StatusBar'
 import { SwingPanel } from './SwingPanel'
+import { COMPACT, useMediaQuery } from './useMediaQuery'
 
 const round = 'panel grid size-11 place-items-center hover:bg-parchment'
 
@@ -18,6 +22,13 @@ const safeArea = {
 
 export function Hud({ engine }: { engine: GameEngine }) {
   const view = useSyncExternalStore(engine.subscribe, engine.getView)
+  const compact = useMediaQuery(COMPACT)
+  // Kept here so the same panel is open again after a round of golf or a sail.
+  const [side, setSide] = useState<Side>(compact ? null : 'office')
+  const building = !view.play && !view.sail
+  // Small screens show a panel or the tools, not both.
+  const covered = building && compact && (side !== null || view.selected !== null)
+  const message = view.sail?.message || (view.play ? null : view.notice?.text)
   const bottom = useRef<HTMLDivElement>(null)
 
   // Tell the camera how much of the view the bottom panel hides.
@@ -31,30 +42,32 @@ export function Hud({ engine }: { engine: GameEngine }) {
 
   return (
     <div style={safeArea} className="pointer-events-none absolute inset-0 flex flex-col justify-between gap-3 [&_.panel]:pointer-events-auto">
-      <div className="flex items-start justify-between gap-3">
-        <div className="flex flex-col items-start gap-3">
-          <header className="panel px-4 py-2 compact:hidden">
-            <h1 className="text-xl leading-tight font-semibold text-club">Grand Estate</h1>
-            <p className="text-sm leading-tight">Resort &amp; Club Tycoon</p>
-          </header>
-          {!view.play && <FilePanel engine={engine} view={view} />}
+      <div className="flex items-start justify-between gap-3 compact:flex-col compact:gap-2 short:!flex-row">
+        <div className="flex flex-col items-start gap-3 compact:w-full compact:gap-2 short:!w-auto">
+          <StatusBar engine={engine} view={view} />
+          {building && !compact && <FilePanel engine={engine} view={view} />}
         </div>
-        {!view.play && <HolePanel engine={engine} view={view} />}
+        {building && (
+          <div className="flex items-start justify-between gap-2 compact:w-full short:!w-auto short:flex-1">
+            {compact && <FilePanel engine={engine} view={view} />}
+            <SidePanel engine={engine} view={view} side={side} setSide={setSide} />
+          </div>
+        )}
       </div>
 
       <div className="flex flex-col items-center gap-3 compact:gap-2">
-        <div role="status" className="min-h-10">
-          {view.notice && !view.play && (
-            <p key={view.notice.id} className="rounded-3xl bg-pine px-5 py-2 text-center font-medium text-cream compact:text-sm">
-              {view.notice.text}
+        <div role="status" className="min-h-10 short:min-h-0">
+          {message && (
+            <p className={`rounded-3xl px-5 py-2 text-center font-medium text-cream compact:text-sm ${view.sail?.aground ? 'bg-flag text-xl' : 'bg-pine'}`}>
+              {message}
             </p>
           )}
         </div>
-        <div className="flex w-full items-end justify-center gap-3 compact:flex-col compact:gap-2.5">
-          <div ref={bottom} className="flex w-full max-w-max min-w-0 justify-center has-[[aria-label='Swing_controls']]:max-w-3xl compact:order-2 compact:self-center">
-            {view.play ? <SwingPanel engine={engine} play={view.play} /> : <BuildToolbar engine={engine} view={view} />}
+        <div className="flex w-full items-end justify-center gap-3 compact:flex-col compact:gap-2.5 short:!flex-row">
+          <div ref={bottom} className="flex w-full max-w-max min-w-0 justify-center has-[[aria-label='Swing_controls']]:max-w-3xl has-[[aria-label='Sailing_controls']]:max-w-3xl compact:order-2 compact:self-center short:!order-none">
+            {view.play ? <SwingPanel engine={engine} play={view.play} /> : view.sail ? <SailPanel engine={engine} sail={view.sail} /> : <div className={`max-w-full ${covered ? 'hidden' : ''}`}><BuildToolbar engine={engine} view={view} /></div>}
           </div>
-          <div className="flex flex-col gap-2.5 compact:flex-row">
+          <div className={`flex flex-col gap-2.5 compact:flex-row short:!flex-col ${covered ? 'hidden' : ''}`}>
             <button type="button" className={round} title="Rotate view left (Q)" aria-label="Rotate view left" onClick={() => engine.rotateCamera(1)}>
               <RotateCw size={20} />
             </button>
