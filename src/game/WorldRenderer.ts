@@ -54,6 +54,9 @@ export class WorldRenderer {
   private readonly focusGoal = this.focus.clone()
   private zoom = 25
   private zoomGoal = 25
+  /** Pixels at the bottom of the screen covered by panels. The view centres on what is left. */
+  private inset = 0
+  private insetGoal = 0
   private azimuth = (Math.PI * 3) / 4
   private azimuthGoal = this.azimuth
 
@@ -160,9 +163,23 @@ export class WorldRenderer {
     this.resizeObserver = new ResizeObserver(() => this.resize())
     this.resizeObserver.observe(container)
     this.resize()
+    // Narrow screens start further out, so the island still fits.
+    this.zoom = this.zoomGoal = 25 / this.fit
+    // Phones drop the graphics context in the background, and the shadow map with it.
+    this.canvas.addEventListener('webglcontextrestored', () => (this.gl.shadowMap.needsUpdate = true))
   }
 
   // ---- Camera ----
+
+  setBottomInset(pixels: number): void {
+    this.insetGoal = pixels
+  }
+
+  /** Smaller side of the uncovered view as a fraction of its height, at most 1. */
+  private get fit(): number {
+    const { clientWidth: w, clientHeight: h } = this.container
+    return Math.max(0.25, Math.min(w, h - this.insetGoal, h) / Math.max(1, h))
+  }
 
   rotate(quarterTurns: number): void {
     this.azimuthGoal += (quarterTurns * Math.PI) / 2
@@ -184,12 +201,12 @@ export class WorldRenderer {
   }
 
   /** Zoom while keeping the ground under the pointer in place. */
-  zoomBy(factor: number, clientX: number, clientY: number): void {
+  zoomBy(factor: number, clientX: number, clientY: number, instant = false): void {
     const before = this.zoomGoal
-    this.zoomGoal = THREE.MathUtils.clamp(before * factor, MIN_ZOOM, MAX_ZOOM)
+    this.zoomGoal = THREE.MathUtils.clamp(before * factor, MIN_ZOOM, MAX_ZOOM / this.fit)
     const rect = this.canvas.getBoundingClientRect()
     const px = clientX - rect.left - rect.width / 2
-    const py = clientY - rect.top - rect.height / 2
+    const py = clientY - rect.top - (rect.height - this.inset) / 2
     const change = ((before - this.zoomGoal) * 2) / rect.height
     const forward = (-py * change) / Math.sin(ELEVATION)
     const c = Math.cos(this.azimuthGoal)
@@ -197,11 +214,16 @@ export class WorldRenderer {
     this.focusGoal.x += px * change * s - forward * c
     this.focusGoal.z += -px * change * c - forward * s
     this.clampFocus()
+    if (instant) {
+      this.zoom = this.zoomGoal
+      this.focus.copy(this.focusGoal)
+    }
   }
 
-  lookAt(x: number, z: number, zoom?: number): void {
+  /** Centre on a point and show at least this many tiles in every direction. */
+  lookAt(x: number, z: number, radius: number): void {
     this.focusGoal.set(x, FOCUS_HEIGHT, z)
-    if (zoom) this.zoomGoal = zoom
+    this.zoomGoal = Math.min(MAX_ZOOM, radius) / this.fit
   }
 
   /** Point on the land or the sea surface under the pointer, or null when off the map. */
@@ -306,7 +328,9 @@ export class WorldRenderer {
     sun.position.set(GRID / 2 - 44, 42, GRID / 2 - 10)
     sun.target.position.set(GRID / 2, 0, GRID / 2)
     sun.castShadow = true
-    sun.shadow.mapSize.set(4096, 4096)
+    // Phones have less graphics memory, and their small screens hide the difference.
+    const size = window.matchMedia('(pointer: coarse)').matches ? 2048 : 4096
+    sun.shadow.mapSize.set(size, size)
     sun.shadow.radius = 2
     sun.shadow.normalBias = 0.05
     sun.shadow.bias = -0.0004
@@ -533,8 +557,10 @@ export class WorldRenderer {
     const aspect = this.container.clientWidth / Math.max(1, this.container.clientHeight)
     this.camera.left = -this.zoom * aspect
     this.camera.right = this.zoom * aspect
-    this.camera.top = this.zoom
-    this.camera.bottom = -this.zoom
+    this.inset += (this.insetGoal - this.inset) * ease
+    const shift = (this.zoom * this.inset) / Math.max(1, this.container.clientHeight)
+    this.camera.top = this.zoom - shift
+    this.camera.bottom = -this.zoom - shift
     this.camera.updateProjectionMatrix()
     this.camera.updateMatrixWorld()
   }

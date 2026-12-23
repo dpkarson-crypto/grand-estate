@@ -38,10 +38,21 @@ const SCULPT_REPEAT_MS = 90
 const AUTOSAVE_KEY = 'grand-estate:autosave'
 const DAMAGED_KEY = 'grand-estate:damaged-autosave'
 const AUTOSAVE_DELAY_MS = 600
+/** A second finger this soon after the first means a pinch, not an edit. */
+const PINCH_GRACE_MS = 300
 const BRUSHES: BrushSize[] = [1, 3, 5]
+
+interface Point {
+  x: number
+  y: number
+}
 
 /** Connects input, simulation and renderer, and publishes view state to the UI. */
 export class GameEngine {
+  private readonly touches = new Map<number, Point>()
+  private touchMode: 'none' | 'tool' | 'place' | 'pan' | 'aim' | 'pinch' | 'spent' = 'none'
+  private aimBeforeTouch = 0
+  private touchStartedAt = 0
   readonly terrain: TerrainManager
   readonly course: CourseManager
   readonly renderer: WorldRenderer
@@ -248,7 +259,7 @@ export class GameEngine {
   private frameShot(round: GolfRound): void {
     const { ball } = round.sim
     const reach = Math.min(round.tilesToPin, round.rangeOf(round.club))
-    this.renderer.lookAt(ball.x + Math.cos(round.aim) * reach * 0.4, ball.z + Math.sin(round.aim) * reach * 0.4, Math.min(20, Math.max(6, reach * 0.8)))
+    this.renderer.lookAt(ball.x + Math.cos(round.aim) * reach * 0.4, ball.z + Math.sin(round.aim) * reach * 0.4, Math.min(20, Math.max(5, reach * 0.8)))
   }
 
   private updateBuild(now: number): void {
@@ -311,16 +322,18 @@ export class GameEngine {
     const options = { signal: this.abort.signal }
 
     canvas.addEventListener('contextmenu', (e) => e.preventDefault(), options)
-    canvas.addEventListener('pointerdown', (e) => this.onPointerDown(e), options)
-    canvas.addEventListener('pointermove', (e) => this.onPointerMove(e), options)
+    canvas.addEventListener('pointerdown', (e) => (e.pointerType === 'touch' ? this.onTouchDown(e) : this.onPointerDown(e)), options)
+    canvas.addEventListener('pointermove', (e) => (e.pointerType === 'touch' ? this.onTouchMove(e) : this.onPointerMove(e)), options)
     canvas.addEventListener('pointerleave', () => (this.pointer = null), options)
     const release = () => {
       this.endStroke()
       this.panFrom = null
       canvas.style.cursor = ''
     }
-    canvas.addEventListener('pointerup', release, options)
-    canvas.addEventListener('pointercancel', release, options)
+    canvas.addEventListener('pointerup', (e) => (e.pointerType === 'touch' ? this.onTouchEnd(e, true) : release()), options)
+    canvas.addEventListener('pointercancel', (e) => (e.pointerType === 'touch' ? this.onTouchEnd(e, false) : release()), options)
+    // Safari zooms the whole page on a pinch unless this is stopped.
+    document.addEventListener('gesturestart', (e) => e.preventDefault(), options)
     canvas.addEventListener(
       'wheel',
       (e) => {
@@ -338,6 +351,8 @@ export class GameEngine {
       'blur',
       () => {
         this.turning.clear()
+        this.touches.clear()
+        this.touchMode = 'none'
         release()
       },
       options,
@@ -362,15 +377,93 @@ export class GameEngine {
       this.round.aimAt(hit.x, hit.z)
       return
     }
+    this.beginStroke(hit.tile)
+  }
+
+  private beginStroke(tile: Tile): void {
     if (!this.tool) return
     this.endStroke()
     this.stroke = {
-      target: this.terrain.tileHeight(hit.tile.x, hit.tile.z),
-      tile: hit.tile,
+      target: this.terrain.tileHeight(tile.x, tile.z),
+      tile,
       lastApplied: performance.now(),
       before: this.capture(),
     }
-    this.applyTool(hit.tile, true)
+    this.applyTool(tile, true)
+  }
+
+  // One finger uses the tool, aims, or moves the map when no tool is picked.
+  // Two fingers always move and zoom the map.
+
+  private onTouchDown(e: PointerEvent): void {
+    const point = { x: e.clientX, y: e.clientY }
+    this.renderer.canvas.setPointerCapture(e.pointerId)
+    this.touches.set(e.pointerId, point)
+    if (this.touches.size === 2) {
+      this.cancelTouch(e.timeStamp)
+      this.touchMode = 'pinch'
+    }
+    if (this.touches.size > 1) return
+    // Event times are when the finger landed, so slow frames do not stretch the gap.
+    this.touchStartedAt = e.timeStamp
+
+    const hit = this.renderer.pick(point.x, point.y)
+    if (this.round) {
+      this.touchMode = 'aim'
+      this.aimBeforeTouch = this.round.aim
+      if (hit) this.round.aimAt(hit.x, hit.z)
+    } else if (!this.tool) {
+      this.touchMode = 'pan'
+    } else {
+      this.pointer = point
+      // Buildings go down when the finger lifts, so the outline can be lined up first.
+      this.touchMode = this.tool.kind === 'place' && OBJECT_DEFS[this.tool.object].protected ? 'place' : 'tool'
+      if (this.touchMode === 'tool' && hit) this.beginStroke(hit.tile)
+    }
+  }
+
+  private onTouchMove(e: PointerEvent): void {
+    const last = this.touches.get(e.pointerId)
+    if (!last) return
+    const point = { x: e.clientX, y: e.clientY }
+    const before = pinchOf(this.touches)
+    this.touches.set(e.pointerId, point)
+    if (this.touchMode === 'pan') {
+      this.renderer.pan(point.x - last.x, point.y - last.y)
+    } else if (this.touchMode === 'pinch') {
+      const after = pinchOf(this.touches)
+      this.renderer.pan(after.x - before.x, after.y - before.y)
+      this.renderer.zoomBy(before.spread / after.spread, after.x, after.y, true)
+    } else if (this.touchMode === 'aim') {
+      const hit = this.renderer.pick(point.x, point.y)
+      if (hit) this.round?.aimAt(hit.x, hit.z)
+    } else if (this.touchMode !== 'spent') {
+      this.pointer = point
+    }
+  }
+
+  private onTouchEnd(e: PointerEvent, lifted: boolean): void {
+    if (!this.touches.delete(e.pointerId)) return
+    if (this.touchMode === 'place' && lifted) {
+      const hit = this.renderer.pick(e.clientX, e.clientY)
+      if (hit) this.beginStroke(hit.tile)
+    }
+    this.endStroke()
+    this.pointer = null
+    // After a pinch, the finger still down does nothing until it lifts too.
+    this.touchMode = this.touches.size ? 'spent' : 'none'
+  }
+
+  /** Drop what the first finger began once a second finger shows it was a pinch. */
+  private cancelTouch(now: number): void {
+    if (this.touchMode === 'aim' && this.round?.canAim) this.round.aim = this.aimBeforeTouch
+    if (this.stroke && now - this.touchStartedAt < PINCH_GRACE_MS) {
+      restoreWorld(this.stroke.before, this.terrain, this.course)
+      this.stroke = null
+      this.publish()
+    }
+    this.endStroke()
+    this.pointer = null
   }
 
   private onPointerMove(e: PointerEvent): void {
@@ -524,4 +617,10 @@ export class GameEngine {
     }
     for (const listener of this.listeners) listener()
   }
+}
+
+/** Midpoint of the first two fingers and the distance between them. */
+function pinchOf(touches: Map<number, Point>): Point & { spread: number } {
+  const [a, b = a] = touches.values()
+  return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, spread: Math.max(20, Math.hypot(a.x - b.x, a.y - b.y)) }
 }

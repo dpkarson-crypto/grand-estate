@@ -52,7 +52,7 @@ export class GolfRound {
     this.sim = new GolfSimulator(ground, cup, obstacles)
     this.sim.placeBall(tee.x, tee.z)
     this.setUpShot()
-    this.message = 'Click to aim, then swing'
+    this.message = 'Aim, then swing'
   }
 
   get lie(): Surface {

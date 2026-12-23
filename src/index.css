@@ -18,10 +18,25 @@ body,
 }
 
 body {
+  position: fixed;
+  inset: 0;
   overflow: hidden;
+  overscroll-behavior: none;
+  /* No double-tap zoom, text selection or long-press menus. */
+  touch-action: manipulation;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-user-select: none;
   background: #1c84ae;
   color: var(--color-pine);
   user-select: none;
+}
+
+/* Phones, held either way. */
+@custom-variant compact {
+  @media (max-width: 767px), (max-height: 500px) {
+    @slot;
+  }
 }
 
 @utility panel {

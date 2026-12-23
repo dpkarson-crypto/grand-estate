@@ -26,6 +26,15 @@ npm run dev
 | Ctrl or Cmd + Shift + Z, or Ctrl + Y | Redo | |
 | Esc | Put the tool away | Back to building |
 
+## Touch controls
+
+| Fingers | Building | Playing a hole |
+| --- | --- | --- |
+| One | Use the selected tool. With no tool, move the map | Set the aim |
+| Two | Move the map, pinch to zoom | Move the map, pinch to zoom |
+
+On an iPhone, **Share > Add to Home Screen** opens the game full screen.
+
 ## Saving
 
 The course autosaves in the browser after every edit and reopens on the next visit. **Save** downloads it as a file, and **Load** opens one. Loading a file or starting a new island can be undone. Undo history lasts until the page closes.
