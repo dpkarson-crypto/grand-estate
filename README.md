@@ -1,32 +1,42 @@
-# React + TypeScript + Vite
+# Grand Estate: Resort & Club Tycoon
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+A 2.5D isometric resort and golf course builder. React and Tailwind CSS draw the interface, and Three.js draws the world.
 
-Currently, two official plugins are available:
+## Run it
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
-
-## React Compiler
-
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the Oxlint configuration
-
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `tsrs` and editing `.oxlintrc.json`:
-
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
+```
+npm install
+npm run dev
 ```
 
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+`npm test` runs the simulation tests, `npm run lint` checks style, and `npm run build` makes a production build.
+
+## Controls
+
+| Input | Building | Playing a hole |
+| --- | --- | --- |
+| Left click | Use the selected tool, hold or drag to repeat | Set the aim |
+| Right-drag | Pan | Pan |
+| Mouse wheel | Zoom | Zoom |
+| Q / E | Rotate 90 degrees | Rotate 90 degrees |
+| 1 to 4 | Brush size (1 to 3) | Choose a club |
+| Left / Right or A / D | | Fine-tune the aim |
+| Space | | Set power, then accuracy |
+| Esc | Put the tool away | Back to building |
+
+## Code layout
+
+| File in `src/game/` | Role |
+| --- | --- |
+| `types.ts` | Shared types and tuning tables for surfaces, objects and clubs |
+| `TerrainManager.ts` | Heightmap, sculpting, slope limit and painted surfaces |
+| `CourseManager.ts` | Placed objects, placement rules and golf holes |
+| `GolfSimulator.ts` | Ball flight, bounce, roll and collisions |
+| `GolfRound.ts` | One playthrough: strokes, clubs, swing meter and penalties |
+| `WorldRenderer.ts` | Three.js scene, camera and picking. Reads state and never changes it |
+| `meshes.ts`, `shaders.ts` | Low-poly models, terrain and water materials |
+| `GameEngine.ts` | Connects input, simulation and renderer, and publishes state to React |
+
+The simulation files do not import Three.js or React, so they can be tested without a browser.
+
+One tile is 10 yards. +x is east, +z is south, and sea level is y = 0.

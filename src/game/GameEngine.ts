@@ -1,0 +1,373 @@
+import { CourseManager } from './CourseManager'
+import { GolfRound } from './GolfRound'
+import type { RoundPhase } from './GolfRound'
+import { TerrainManager } from './TerrainManager'
+import { CLUB_ORDER, OBJECT_DEFS, Surface } from './types'
+import type { BrushSize, ClubId, Hole, Result, Tile, TileRect, Tool } from './types'
+import { WorldRenderer } from './WorldRenderer'
+
+export interface PlayView {
+  holeId: number
+  number: number
+  par: number
+  strokes: number
+  yardsToPin: number
+  lie: string
+  club: ClubId
+  phase: RoundPhase
+  message: string
+  pinPower: number | null
+}
+
+/** Immutable picture of the game for React. */
+export interface GameView {
+  tool: Tool | null
+  brush: BrushSize
+  holes: Hole[]
+  hasTee: boolean
+  hasPin: boolean
+  notice: { id: number; text: string } | null
+  play: PlayView | null
+}
+
+const SCULPT_REPEAT_MS = 90
+const BRUSHES: BrushSize[] = [1, 3, 5]
+
+/** Connects input, simulation and renderer, and publishes view state to the UI. */
+export class GameEngine {
+  readonly terrain: TerrainManager
+  readonly course: CourseManager
+  readonly renderer: WorldRenderer
+  round: GolfRound | null = null
+  private tool: Tool | null = null
+  private brush: BrushSize = 3
+  private notice: GameView['notice'] = null
+  private noticeTimer = 0
+  private view!: GameView
+  private readonly listeners = new Set<() => void>()
+  private readonly abort = new AbortController()
+
+  private pointer: { x: number; y: number } | null = null
+  private hover: Tile | null = null
+  private stroke: { target: number; tile: Tile; lastApplied: number } | null = null
+  private panFrom: { x: number; y: number } | null = null
+  private readonly turning = new Set<string>()
+  private frame = 0
+  private lastTime = 0
+
+  constructor(container: HTMLElement) {
+    this.terrain = new TerrainManager()
+    this.course = new CourseManager(this.terrain)
+    let seed = 42
+    this.course.plantStarterTrees(() => (seed = (seed * 48271) % 2147483647) / 2147483647)
+    this.renderer = new WorldRenderer(container, this.terrain, this.course)
+    this.publish()
+    this.listen()
+    this.frame = requestAnimationFrame(this.tick)
+  }
+
+  // ---- React store ----
+
+  subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener)
+    return () => this.listeners.delete(listener)
+  }
+
+  getView = (): GameView => this.view
+
+  // ---- Commands ----
+
+  setTool(tool: Tool | null): void {
+    this.tool = tool
+    this.stroke = null
+    this.publish()
+  }
+
+  setBrush(brush: BrushSize): void {
+    this.brush = brush
+    this.publish()
+  }
+
+  linkHole(): void {
+    const result = this.course.linkHole()
+    this.say(result.ok ? `Hole ${this.course.holes.length} is ready to play` : result.reason)
+    if (result.ok) this.setTool(null)
+  }
+
+  unlinkHole(id: number): void {
+    this.course.unlinkHole(id)
+    this.publish()
+  }
+
+  playHole(id: number): void {
+    const index = this.course.holes.findIndex((h) => h.id === id)
+    const hole = this.course.holes[index]
+    const tee = hole && this.course.objects.get(hole.teeId)
+    const pin = hole && this.course.objects.get(hole.pinId)
+    if (!hole || !tee || !pin) return
+    this.tool = null
+    this.stroke = null
+    this.turning.clear()
+    this.round = new GolfRound(hole, index + 1, this.terrain, this.course.centerOf(tee), this.course.centerOf(pin), this.course.obstacles())
+    this.renderer.setCursor(null)
+    this.renderer.resetGolfer()
+    this.frameShot(this.round)
+    this.publish()
+  }
+
+  exitPlay(): void {
+    this.round = null
+    this.publish()
+  }
+
+  setClub(club: ClubId): void {
+    this.round?.setClub(club)
+    this.publish()
+  }
+
+  swing(): void {
+    this.round?.press()
+    this.publish()
+  }
+
+  /** Start or stop turning the aim while a button is held. */
+  holdTurn(direction: 'left' | 'right', held: boolean): void {
+    const key = direction === 'left' ? 'arrowleft' : 'arrowright'
+    if (held) this.turning.add(key)
+    else this.turning.delete(key)
+  }
+
+  rotateCamera(quarterTurns: number): void {
+    this.renderer.rotate(quarterTurns)
+  }
+
+  dispose(): void {
+    cancelAnimationFrame(this.frame)
+    clearTimeout(this.noticeTimer)
+    this.abort.abort()
+    this.listeners.clear()
+    this.renderer.dispose()
+  }
+
+  // ---- Loop ----
+
+  private tick = (now: number): void => {
+    this.frame = requestAnimationFrame(this.tick)
+    const dt = Math.min((now - this.lastTime) / 1000, 0.05)
+    this.lastTime = now
+    if (this.round) this.updateRound(this.round, dt)
+    else this.updateBuild(now)
+    this.renderer.render(this.round)
+  }
+
+  private updateRound(round: GolfRound, dt: number): void {
+    const left = this.turning.has('arrowleft') || this.turning.has('a')
+    const right = this.turning.has('arrowright') || this.turning.has('d')
+    if (left !== right) round.turn((right ? 1 : -1) * dt * 0.7)
+
+    const phase = round.phase
+    const event = round.update(dt)
+    // A disabled button never sends its release, so drop held turns once aiming ends.
+    if (!round.canAim) this.turning.clear()
+    if (event === 'strike') this.renderer.clearTrail()
+    if (event === 'splash') this.renderer.startSplash(round.sim.ball.x, round.sim.ball.z)
+    if (event === 'holed') this.course.recordScore(round.hole.id, round.strokes)
+    if (event === 'next') {
+      this.renderer.clearTrail()
+      this.frameShot(round)
+    }
+    if (event || round.phase !== phase || round.yardsToPin !== this.view.play?.yardsToPin) this.publish()
+  }
+
+  /** Show the ball and the shot ahead, zooming in as the pin gets closer. */
+  private frameShot(round: GolfRound): void {
+    const { ball } = round.sim
+    const reach = Math.min(round.tilesToPin, round.rangeOf(round.club))
+    this.renderer.lookAt(ball.x + Math.cos(round.aim) * reach * 0.4, ball.z + Math.sin(round.aim) * reach * 0.4, Math.min(20, Math.max(6, reach * 0.8)))
+  }
+
+  private updateBuild(now: number): void {
+    const hit = this.pointer && !this.panFrom ? this.renderer.pick(this.pointer.x, this.pointer.y) : null
+    this.hover = hit?.tile ?? null
+    if (this.stroke && this.hover) {
+      const moved = this.hover.x !== this.stroke.tile.x || this.hover.z !== this.stroke.tile.z
+      const repeats = this.tool?.kind === 'sculpt' && now - this.stroke.lastApplied > SCULPT_REPEAT_MS
+      if (repeats || (moved && this.tool?.kind !== 'sculpt')) {
+        this.stroke.tile = this.hover
+        this.stroke.lastApplied = now
+        this.applyTool(this.hover, false)
+      }
+    }
+    if (!this.hover) {
+      this.renderer.setCursor(null)
+      return
+    }
+    const tool = this.tool
+    if (tool?.kind === 'place') {
+      this.renderer.setCursor(this.course.footprint(tool.object, this.hover), this.course.canPlace(tool.object, this.hover).ok ? 'valid' : 'invalid')
+    } else {
+      this.renderer.setCursor(this.brushRect(this.hover), tool ? 'valid' : 'neutral')
+    }
+  }
+
+  private brushRect(tile: Tile): TileRect {
+    return this.terrain.brush(tile, this.tool ? this.brush : 1)
+  }
+
+  private applyTool(tile: Tile, first: boolean): void {
+    const tool = this.tool
+    if (!tool) return
+    let result: Result = { ok: true }
+    if (tool.kind === 'sculpt') {
+      const target = this.stroke?.target ?? 0
+      result = this.course.editTerrain(() => this.terrain.sculpt(tool.op, this.brushRect(tile), target))
+    } else if (tool.kind === 'paint') {
+      this.terrain.paint(this.brushRect(tile), tool.surface)
+    } else if (tool.kind === 'bulldoze') {
+      this.course.clear(this.brushRect(tile))
+    } else {
+      // Dragging plants rows of trees. Everything else is placed one click at a time.
+      const isTree = !OBJECT_DEFS[tool.object].protected
+      if (!first && !isTree) return
+      result = this.course.place(tool.object, tile)
+      if (!result.ok && !first) return
+      if (result.ok && tool.object === 'pin' && this.terrain.tileSurface(tile.x, tile.z) !== Surface.Green) {
+        this.say('Paint a Putting Green around the pin so putts roll true')
+      }
+    }
+    if (!result.ok) this.say(result.reason)
+    this.publish()
+  }
+
+  // ---- Input ----
+
+  private listen(): void {
+    const { canvas } = this.renderer
+    const options = { signal: this.abort.signal }
+
+    canvas.addEventListener('contextmenu', (e) => e.preventDefault(), options)
+    canvas.addEventListener('pointerdown', (e) => this.onPointerDown(e), options)
+    canvas.addEventListener('pointermove', (e) => this.onPointerMove(e), options)
+    canvas.addEventListener('pointerleave', () => (this.pointer = null), options)
+    const release = () => {
+      this.stroke = null
+      this.panFrom = null
+      canvas.style.cursor = ''
+    }
+    canvas.addEventListener('pointerup', release, options)
+    canvas.addEventListener('pointercancel', release, options)
+    canvas.addEventListener(
+      'wheel',
+      (e) => {
+        e.preventDefault()
+        const pixels = e.deltaMode === WheelEvent.DOM_DELTA_LINE ? e.deltaY * 33 : e.deltaY
+        this.renderer.zoomBy(Math.exp(Math.max(-200, Math.min(200, pixels)) * 0.0013), e.clientX, e.clientY)
+      },
+      { ...options, passive: false },
+    )
+    window.addEventListener('keydown', (e) => this.onKeyDown(e), options)
+    window.addEventListener('keyup', (e) => this.turning.delete(e.key.toLowerCase()), options)
+    window.addEventListener(
+      'blur',
+      () => {
+        this.turning.clear()
+        release()
+      },
+      options,
+    )
+  }
+
+  private onPointerDown(e: PointerEvent): void {
+    const { canvas } = this.renderer
+    canvas.setPointerCapture(e.pointerId)
+    this.pointer = { x: e.clientX, y: e.clientY }
+    if (e.button === 2 || e.button === 1) {
+      e.preventDefault()
+      this.panFrom = this.pointer
+      this.stroke = null
+      canvas.style.cursor = 'grabbing'
+      return
+    }
+    if (e.button !== 0) return
+    const hit = this.renderer.pick(e.clientX, e.clientY)
+    if (!hit) return
+    if (this.round) {
+      this.round.aimAt(hit.x, hit.z)
+      return
+    }
+    if (!this.tool) return
+    this.stroke = { target: this.terrain.tileHeight(hit.tile.x, hit.tile.z), tile: hit.tile, lastApplied: performance.now() }
+    this.applyTool(hit.tile, true)
+  }
+
+  private onPointerMove(e: PointerEvent): void {
+    this.pointer = { x: e.clientX, y: e.clientY }
+    if (this.panFrom) {
+      this.renderer.pan(e.clientX - this.panFrom.x, e.clientY - this.panFrom.y)
+      this.panFrom = this.pointer
+    } else if (this.round && e.buttons & 1) {
+      const hit = this.renderer.pick(e.clientX, e.clientY)
+      if (hit) this.round.aimAt(hit.x, hit.z)
+    }
+  }
+
+  private onKeyDown(e: KeyboardEvent): void {
+    if (e.ctrlKey || e.metaKey || e.altKey) return
+    const key = e.key.toLowerCase()
+    if (!e.repeat && (key === 'q' || key === 'e')) this.rotateCamera(key === 'q' ? 1 : -1)
+
+    if (this.round) {
+      if (key === ' ') {
+        // Drop focus so the space bar does not also press a focused button.
+        e.preventDefault()
+        ;(document.activeElement as HTMLElement | null)?.blur()
+        if (!e.repeat) this.swing()
+      } else if (['arrowleft', 'arrowright', 'a', 'd'].includes(key)) {
+        e.preventDefault()
+        this.turning.add(key)
+      } else if (key === 'escape') this.exitPlay()
+      else if (CLUB_ORDER[Number(key) - 1]) this.setClub(CLUB_ORDER[Number(key) - 1])
+      return
+    }
+    if (key === 'escape') this.setTool(null)
+    else if (BRUSHES[Number(key) - 1]) this.setBrush(BRUSHES[Number(key) - 1])
+  }
+
+  // ---- View state ----
+
+  private say(text: string): void {
+    if (this.notice?.text !== text) this.notice = { id: (this.notice?.id ?? 0) + 1, text }
+    clearTimeout(this.noticeTimer)
+    this.noticeTimer = window.setTimeout(() => {
+      this.notice = null
+      this.publish()
+    }, 2800)
+    this.publish()
+  }
+
+  private publish(): void {
+    const { tee, pin } = this.course.unlinked()
+    const r = this.round
+    this.view = {
+      tool: this.tool,
+      brush: this.brush,
+      holes: this.course.holes.map((h) => ({ ...h })),
+      hasTee: tee !== null,
+      hasPin: pin !== null,
+      notice: this.notice,
+      play: r && {
+        holeId: r.hole.id,
+        number: r.number,
+        par: r.hole.par,
+        strokes: r.strokes,
+        yardsToPin: r.yardsToPin,
+        lie: r.lieName,
+        club: r.club,
+        phase: r.phase,
+        message: r.message,
+        pinPower: r.pinPower,
+      },
+    }
+    for (const listener of this.listeners) listener()
+  }
+}
