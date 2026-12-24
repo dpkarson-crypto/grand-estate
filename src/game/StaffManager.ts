@@ -8,13 +8,13 @@ import type { MarinaManager } from './MarinaManager'
 import { OBJECT_DEFS, ROLES, isCourt } from './types'
 import type { ObjectType, PlacedObject, Result, Role, TileRect } from './types'
 
-export const ROLE_INFO: Record<Role, { name: string; duty: string; needs: ObjectType | null }> = {
+export const ROLE_INFO: Record<Role, { name: string; duty: string; needs: ObjectType[] | null }> = {
   groundskeeper: { name: 'Groundskeeper', duty: 'Mows golf holes, sweeps clay and tends courts', needs: null },
   housekeeper: { name: 'Housekeeper', duty: 'Cleans rooms after check-out, then the other buildings', needs: null },
   dockhand: { name: 'Dockhand', duty: 'Turns boats around faster and lifts marina prestige', needs: null },
   grower: { name: 'Estate Hand', duty: 'Tends the Kitchen Garden and the Vineyard', needs: null },
-  pro: { name: 'Tennis and Padel Pro', duty: 'Runs paid clinics on your courts', needs: 'racketclub' },
-  guide: { name: 'Hunting Guide', duty: 'Leads guests on hunts, fills feeders and mends blinds', needs: 'lodge' },
+  pro: { name: 'Tennis and Padel Pro', duty: 'Runs paid clinics on your courts', needs: ['racketclub', 'racketacademy'] },
+  guide: { name: 'Hunting Guide', duty: 'Leads guests on hunts, fills feeders and mends blinds', needs: ['lodge', 'sportingestate', 'forestpatrol'] },
 }
 
 const UNIFORM: Record<Role, { shirt: string; hat: string }> = {
@@ -83,7 +83,7 @@ export class StaffManager {
   canHire(role: Role): Result {
     const { needs, name } = ROLE_INFO[role]
     if (!this.find('shed')) return { ok: false, reason: 'Build a Staff Maintenance Shed first' }
-    if (needs && !this.find(needs)) return { ok: false, reason: `A ${name} needs a ${OBJECT_DEFS[needs].name}` }
+    if (needs && !needs.some((t) => this.find(t))) return { ok: false, reason: `A ${name} needs a ${OBJECT_DEFS[needs[0]].name}` }
     if (this.count(role) >= MAX_PER_ROLE) return { ok: false, reason: 'That team is full' }
     return { ok: true }
   }
@@ -140,9 +140,9 @@ export class StaffManager {
     const share = (seconds / DAY_SECONDS) * this.agents.wear
     for (const o of this.course.objects.values()) {
       const { care } = OBJECT_DEFS[o.type]
-      if (care && !this.economy.unfinished(o.id)) this.economy.changeCondition(o.id, -DAILY_WEAR[care] * share)
+      if (care && !this.economy.unfinished(o.id)) this.economy.changeCondition(o.id, -DAILY_WEAR[care] * share * (1 - this.agents.careFor(o.type)))
     }
-    for (const h of this.course.holes) this.economy.changeCondition(h.id, -DAILY_WEAR.groundskeeper * share)
+    for (const h of this.course.holes) this.economy.changeCondition(h.id, -DAILY_WEAR.groundskeeper * share * (1 - this.economy.boost.care.golf))
   }
 
   // ---- Work ----

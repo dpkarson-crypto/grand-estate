@@ -6,7 +6,8 @@ import type { GolfRound } from './GolfRound'
 import { MAX_HEIGHT, MIN_HEIGHT } from './TerrainManager'
 import type { TerrainManager } from './TerrainManager'
 import type { Guest, Person, Rally } from './AgentManager'
-import { COURT_HALF, newPerson, rallyBall } from './AgentManager'
+import { catalogEntry } from './catalog'
+import { newPerson, rallyBall } from './AgentManager'
 import { Daylight } from './Daylight'
 import { Post } from './Post'
 import { Sky, air, rainMesh } from './air'
@@ -22,7 +23,9 @@ import { Flora } from './Flora'
 import { Backdrop } from './Backdrop'
 import { TERRAINS } from './Landforms'
 import { makeRoom } from './instances'
-import { BoatYard, MODELS, pierGeometry, pinModel } from './meshes'
+import { courtHalf } from './levels'
+import { BoatYard, modelGeometry, pierGeometry, pinModel } from './meshes'
+import type { ModelType } from './meshes'
 import type { BoatModel } from './meshes'
 import type { MiniScene } from './MiniGames'
 import { buntingGeometry } from './bunting'
@@ -59,7 +62,6 @@ const DEEP = new THREE.Color('#1c84ae')
 export type CursorTone = 'neutral' | 'valid' | 'invalid'
 const CURSOR_COLORS: Record<CursorTone, string> = { neutral: '#ffffff', valid: '#fff27a', invalid: '#ff4d4d' }
 
-type ModelType = keyof typeof MODELS
 
 /** What to draw this frame besides the land and buildings. */
 export interface Frame {
@@ -145,7 +147,8 @@ export class WorldRenderer {
   private seenCourse = -1
 
   private readonly cursor: THREE.LineSegments<THREE.BufferGeometry, THREE.LineBasicMaterial>
-  private readonly instanced: Record<ModelType, THREE.InstancedMesh>
+  /** One mesh for each type and level in use, built the first time it is needed. Keys are `type/level`. */
+  private readonly instanced = new Map<string, THREE.InstancedMesh>()
   /** Object ids in instance order, for picking. */
   private readonly instanceIds = new Map<THREE.Object3D, number[]>()
   private readonly piers: THREE.InstancedMesh
@@ -259,13 +262,6 @@ export class WorldRenderer {
     this.cursor.visible = false
     this.scene.add(this.cursor)
 
-    this.instanced = Object.fromEntries(
-      Object.entries(MODELS).map(([type, build]) => {
-        const mesh = this.addInstanced(build(), 16)
-        mesh.geometry.setAttribute('aCut', new THREE.InstancedBufferAttribute(new Float32Array(16), 1))
-        return [type, mesh]
-      }),
-    ) as Record<ModelType, THREE.InstancedMesh>
     this.piers = this.addInstanced(pierGeometry(), 16)
     this.scene.add(this.rain, this.scaffolds)
     this.scene.add(this.pinGroup, this.linkGroup, this.boatGroup, this.regatta, this.gates, this.foam.mesh)
@@ -479,7 +475,7 @@ export class WorldRenderer {
   /** The building or slip drawn under the pointer, or null. */
   pickObject(clientX: number, clientY: number): number | null {
     const here = this.pick(clientX, clientY)
-    const meshes = (Object.keys(MODELS) as ModelType[]).filter(inspectable).map((t) => this.instanced[t])
+    const meshes = [...this.instanced].filter(([key, mesh]) => mesh.count && inspectable(key.split('/')[0] as ModelType)).map(([, mesh]) => mesh)
     // pick() has just aimed the raycaster.
     const hit = this.raycaster.intersectObjects(meshes, false)[0]
     if (hit?.instanceId !== undefined) return this.instanceIds.get(hit.object)?.[hit.instanceId] ?? null
@@ -729,14 +725,14 @@ export class WorldRenderer {
     for (const [mesh, ids] of this.instanceIds) {
       const cut = (mesh as THREE.InstancedMesh).geometry.getAttribute('aCut') as THREE.InstancedBufferAttribute | undefined
       if (!cut) continue
-      ids.forEach((id, i) => cut.setX(i, sites.has(id) ? 0.08 + sites.get(id)! * (modelHeight((mesh as THREE.InstancedMesh).geometry) + 0.1) : 0))
+      ids.forEach((id, i) => cut.setX(i, sites.has(id) && !this.renovated(id) ? 0.08 + sites.get(id)! * (modelHeight((mesh as THREE.InstancedMesh).geometry) + 0.1) : 0))
       cut.needsUpdate = true
     }
     for (const id of sites.keys()) {
       const o = this.course.objects.get(id)
       if (!o || o.type === 'pin' || isTree(o.type)) continue
       const [w, d] = OBJECT_DEFS[o.type].size
-      const mesh = new THREE.Mesh(scaffoldGeometry(w, d, Math.max(0.4, modelHeight(this.instanced[o.type].geometry) - 0.25)), this.scaffoldMaterial)
+      const mesh = new THREE.Mesh(scaffoldGeometry(w, d, Math.max(0.4, modelHeight(this.modelOf(o.type, o.level ?? 1).geometry) - 0.25)), this.scaffoldMaterial)
       mesh.position.copy(this.positionOf(o))
       mesh.rotation.y = (-o.turn * Math.PI) / 2
       mesh.castShadow = mesh.receiveShadow = true
@@ -771,6 +767,23 @@ export class WorldRenderer {
   }
 
   // ---- Internals ----
+
+  /** Going up a level, so the old building still stands behind the scaffolding. */
+  private renovated(id: number): boolean {
+    const o = this.course.objects.get(id)
+    return o !== undefined && this.course.levelOf(o) < (o.level ?? 1)
+  }
+
+  private modelOf(type: ModelType, level: number): THREE.InstancedMesh {
+    const key = `${type}/${level}`
+    let mesh = this.instanced.get(key)
+    if (!mesh) {
+      mesh = this.addInstanced(modelGeometry(type, level), 4)
+      mesh.geometry.setAttribute('aCut', new THREE.InstancedBufferAttribute(new Float32Array(4), 1))
+      this.instanced.set(key, mesh)
+    }
+    return mesh
+  }
 
   private addInstanced(geometry: THREE.BufferGeometry, capacity: number): THREE.InstancedMesh {
     const mesh = new THREE.InstancedMesh(geometry, modelMaterial(true), capacity)
@@ -885,7 +898,7 @@ export class WorldRenderer {
       const def = OBJECT_DEFS[o.type]
       if (!def.building) continue
       const c = this.positionOf(o)
-      if (COURT_HALF[o.type]) pool(c.x, c.y + 0.12, c.z, 3)
+      if (courtHalf(o.type)) pool(c.x, c.y + 0.12, c.z, 3)
       else {
         const front = toWorld(o, 0, def.size[1] / 2 - 0.4)
         pool(front.x, c.y + 0.1, front.z, def.size[0] * 0.55)
@@ -897,16 +910,20 @@ export class WorldRenderer {
   }
 
   private syncObjects(): void {
-    const ids = new Map<ModelType, number[]>((Object.keys(MODELS) as ModelType[]).map((t) => [t, []]))
+    const ids = new Map<THREE.InstancedMesh, number[]>([...this.instanced.values()].map((mesh) => [mesh, []]))
     const m = new THREE.Matrix4()
     const q = new THREE.Quaternion()
     const up = new THREE.Vector3(0, 1, 0)
     const one = new THREE.Vector3(1, 1, 1)
     this.pinGroup.clear()
     this.flags.length = 0
-    const counts = new Map<string, number>()
-    for (const o of this.course.objects.values()) counts.set(o.type, (counts.get(o.type) ?? 0) + 1)
-    for (const type of ids.keys()) makeRoom(this.instanced[type], counts.get(type) ?? 0)
+    const counts = new Map<THREE.InstancedMesh, number>()
+    for (const o of this.course.objects.values()) {
+      if (isTree(o.type) || o.type === 'pin') continue
+      const mesh = this.modelOf(o.type, this.course.levelOf(o))
+      counts.set(mesh, (counts.get(mesh) ?? 0) + 1)
+    }
+    for (const [mesh, n] of counts) makeRoom(mesh, n)
     for (const o of this.course.objects.values()) {
       if (isTree(o.type)) continue
       const p = this.positionOf(o)
@@ -918,21 +935,24 @@ export class WorldRenderer {
         continue
       }
       q.setFromAxisAngle(up, (-o.turn * Math.PI) / 2)
-      const list = ids.get(o.type)!
-      this.instanced[o.type].setMatrixAt(list.length, m.compose(p, q, one))
+      const mesh = this.modelOf(o.type, this.course.levelOf(o))
+      let list = ids.get(mesh)
+      if (!list) ids.set(mesh, (list = []))
+      mesh.setMatrixAt(list.length, m.compose(p, q, one))
       list.push(o.id)
     }
-    for (const [type, list] of ids) {
-      const mesh = this.instanced[type]
+    for (const [mesh, list] of ids) {
+      mesh.visible = list.length > 0
       mesh.count = list.length
       mesh.instanceMatrix.needsUpdate = true
       // Picking caches this, and it is stale once anything moves.
       mesh.boundingSphere = null
       this.instanceIds.set(mesh, list)
     }
-    this.panes.count = ids.get('padel')!.length
+    const padel = this.instanced.get('padel/1')
+    this.panes.count = padel?.count ?? 0
     for (let i = 0; i < this.panes.count; i++) {
-      this.instanced.padel.getMatrixAt(i, m)
+      padel!.getMatrixAt(i, m)
       this.panes.setMatrixAt(i, m)
     }
     this.panes.instanceMatrix.needsUpdate = true
@@ -987,10 +1007,10 @@ export class WorldRenderer {
     for (const r of rallies) {
       const court = this.course.objects.get(r.id)
       if (!court || r.players.length < 1) continue
-      const half = COURT_HALF[court.type]!
+      const half = courtHalf(court.type)!
       const ball = rallyBall(r.id, r.time)
       const p = toWorld(court, ball.along * half[0], ball.across * half[1])
-      const beach = court.type === 'volleyball'
+      const beach = court.type === 'volleyball' || court.type === 'beachtennis'
       this.rallyBalls.setMatrixAt(n++, m.makeScale(1, 1, 1).multiplyScalar(beach ? 0.08 : 0.045).setPosition(p.x, this.positionOf(court).y + 0.1 + ball.height * (beach ? 1.8 : 1), p.z))
     }
     for (const b of balls) this.rallyBalls.setMatrixAt(n++, m.makeScale(b.radius, b.radius, b.radius).setPosition(b.x, b.y, b.z))
@@ -1351,12 +1371,12 @@ function modelHeight(g: THREE.BufferGeometry): number {
 }
 
 /** Things worth clicking on. Trees and flowers are not. */
-const inspectable = (t: PlacedObject['type']) => OBJECT_DEFS[t].building !== undefined || OBJECT_DEFS[t].marina !== undefined || ['tee', 'pin', 'shed', 'gate', 'feeder', 'garden', 'vineyard', 'laundry', 'storehouse'].includes(t)
+const inspectable = (t: PlacedObject['type']) => catalogEntry(t) !== undefined || OBJECT_DEFS[t].building !== undefined || OBJECT_DEFS[t].marina !== undefined || ['tee', 'pin', 'shed', 'gate', 'feeder', 'garden', 'vineyard', 'laundry', 'storehouse'].includes(t)
 
 /** Courts and decks sit a little above the ground they stand on. */
 function courtLift(course: CourseManager, x: number, z: number): number {
   const o = course.objectAt({ x: Math.floor(x), z: Math.floor(z) })
-  return o && OBJECT_DEFS[o.type].building && o.type !== 'volleyball' ? (o.type === 'treestand' ? 1.52 : o.type === 'duckblind' ? 0.16 : 0.06) : 0
+  return o && OBJECT_DEFS[o.type].building && o.type !== 'volleyball' ? (o.type === 'treestand' || o.type === 'boxblind' ? 1.52 : o.type === 'duckblind' ? 0.16 : 0.06) : 0
 }
 
 function easeShot(from: Shot, to: Shot, ease: number): Shot {

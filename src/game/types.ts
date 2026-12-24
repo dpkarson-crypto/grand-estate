@@ -1,4 +1,6 @@
 /** Shared data types and object rules. No Three.js or React imports belong here. */
+import { CATALOG_TYPES, catalogEntry } from './catalog'
+import type { CatalogType } from './catalog'
 import { COST, STANDING, SURFACE_COST, TRADE } from './GameBalanceConfig'
 
 /** Tiles per side of the map. Vertices per side is GRID + 1. */
@@ -76,13 +78,16 @@ export type TreeType = 'pine' | 'palm' | 'oak' | 'cactus'
 export const TREE_TYPES: TreeType[] = ['pine', 'palm', 'oak', 'cactus']
 export const isTree = (t: ObjectType | undefined): t is TreeType => (TREE_TYPES as (string | undefined)[]).includes(t)
 
-export type ObjectType =
+/** The first buildings, and everything that is not a building. The rest are in the catalogue. */
+export type CoreType =
   | 'tee' | 'pin' | TreeType | 'flowers' | 'fountain'
   | 'clubhouse' | 'proshop' | 'restaurant' | 'beachbar' | 'hotel' | 'cottage' | 'villa' | 'pool' | 'spa' | 'gate' | 'shed'
   | 'yachtclub' | 'slipsmall' | 'slipmedium' | 'slipsuper' | 'fueldock' | 'buoy'
   | 'tennis' | 'tennisgrass' | 'tennisclay' | 'padel' | 'racketclub' | 'cabana' | 'volleyball' | 'watershack' | 'slalom' | 'ramp'
   | 'lodge' | 'treestand' | 'duckblind' | 'clays' | 'feeder'
   | 'garden' | 'vineyard' | 'winery' | 'laundry' | 'storehouse'
+
+export type ObjectType = CoreType | CatalogType
 
 /** Quarter turns clockwise, seen from above. */
 export type Turn = 0 | 1 | 2 | 3
@@ -150,7 +155,7 @@ const large = { levels: true, protected: true, scenery: 0 }
 const court = { category: 'racket' as const, openAir: true, gives: { fun: 60, energy: -14 }, likes: { base: 0.15, member: 1.5, vacationer: 0.9 } }
 const hunt = { category: 'hunting' as const, openAir: true, gives: { fun: 75, energy: -8 }, likes: { base: 0, outdoorsman: 2.2 } }
 
-export const OBJECT_DEFS: Record<ObjectType, ObjectDef> = {
+const CORE_DEFS: Record<CoreType, ObjectDef> = {
   tee: { ...small, name: 'Tee Box', cost: COST.tee, levels: true, protected: true },
   pin: { ...small, name: 'Pin & Flag', cost: COST.pin, protected: true },
   pine: { ...small, name: 'Pine Tree', cost: COST.pine, height: 1.7, scenery: 1 },
@@ -198,6 +203,8 @@ export const OBJECT_DEFS: Record<ObjectType, ObjectDef> = {
   buoy: { ...small, name: 'Regatta Buoy', cost: COST.buoy, protected: true, marina: { kind: 'buoy', minDepth: 0.4, onPier: false } },
 }
 
+export const OBJECT_DEFS = { ...CORE_DEFS, ...Object.fromEntries(CATALOG_TYPES.map((t) => [t, catalogEntry(t)!.def])) } as Record<ObjectType, ObjectDef>
+
 export type CourtType = 'tennis' | 'tennisgrass' | 'tennisclay' | 'padel'
 export const isCourt = (type: ObjectType): type is CourtType => type === 'tennis' || type === 'tennisgrass' || type === 'tennisclay' || type === 'padel'
 export const isLodging = (type: ObjectType) => OBJECT_DEFS[type].building?.lodging === true
@@ -212,6 +219,8 @@ export interface PlacedObject {
   x: number
   z: number
   turn: Turn
+  /** Built up this far. Missing means the first level. */
+  level?: number
 }
 
 export interface Hole {

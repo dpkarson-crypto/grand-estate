@@ -12,6 +12,7 @@ import { GOOD_LIST, newSupplies } from './Supplies'
 import type { Cover, Grade, SupplyState } from './Supplies'
 import { DEFAULT_LAND, TERRAINS } from './Landforms'
 import type { Land } from './Landforms'
+import { topLevel } from './levels'
 import { fbm, smoothstep } from './noise'
 import { MAX_HEIGHT, MIN_HEIGHT, TerrainManager } from './TerrainManager'
 import { GRID, OBJECT_DEFS, ROLES, SURFACES, Surface, VERTS, isSlip } from './types'
@@ -70,7 +71,7 @@ export function sameWorld(a: WorldState, b: WorldState): boolean {
     sameList(a.heights, b.heights) &&
     sameList(a.surfaces, b.surfaces) &&
     sameList(a.owned, b.owned) &&
-    sameList(a.objects, b.objects, (x, y) => x.id === y.id && x.type === y.type && x.x === y.x && x.z === y.z && x.turn === y.turn) &&
+    sameList(a.objects, b.objects, (x, y) => x.id === y.id && x.type === y.type && x.x === y.x && x.z === y.z && x.turn === y.turn && x.level === y.level) &&
     sameList(a.holes, b.holes, (x, y) => x.id === y.id && x.teeId === y.teeId && x.pinId === y.pinId)
   )
 }
@@ -154,10 +155,10 @@ function runs(values: ArrayLike<number>): number[] {
   return out
 }
 
-/** Heights are stored as whole thousandths of a tile, and objects in groups by type and turn as id, x, z. */
+/** Heights are stored as whole thousandths of a tile, and objects in groups by type, turn and level as id, x, z. */
 export function serializeWorld(state: Omit<WorldState, 'holes'> & { holes: SavedHole[] }, name?: string): string {
   const objects: Record<string, number[]> = {}
-  for (const { id, type, x, z, turn } of state.objects) (objects[`${type}/${turn}`] ??= []).push(id, x, z)
+  for (const { id, type, x, z, turn, level } of state.objects) (objects[level ? `${type}/${turn}/${level}` : `${type}/${turn}`] ??= []).push(id, x, z)
   return JSON.stringify({
     format: FORMAT,
     version: VERSION,
@@ -223,7 +224,9 @@ export function parseWorld(text: string): ParsedWorld {
         used.add(z * GRID + x)
       }
     }
-    return { id: claimId(o.id), type, x: o.x + shift, z: o.z + shift, turn }
+    const level = o.level ?? 1
+    if (!isInt(level, 1, topLevel(type))) throw damaged()
+    return { id: claimId(o.id), type, x: o.x + shift, z: o.z + shift, turn, ...(level > 1 ? { level } : {}) }
   })
 
   const typeOf = new Map(objects.map((o) => [o.id, o.type]))
@@ -266,12 +269,12 @@ function unrun(v: unknown): number[] {
 
 function ungroup(v: unknown): Record<string, unknown>[] {
   if (!isRecord(v)) throw damaged()
-  const out: { id: number; type: string; x: number; z: number; turn: number }[] = []
+  const out: { id: number; type: string; x: number; z: number; turn: number; level?: number }[] = []
   for (const [key, list] of Object.entries(v)) {
-    const [type, turn] = key.split('/')
+    const [type, turn, level] = key.split('/')
     const values = listOf(list, (n) => isInt(n, 0, 1e9))
     if (values.length % 3) throw damaged()
-    for (let i = 0; i < values.length; i += 3) out.push({ id: values[i], type, x: values[i + 1], z: values[i + 2], turn: Number(turn) })
+    for (let i = 0; i < values.length; i += 3) out.push({ id: values[i], type, x: values[i + 1], z: values[i + 2], turn: Number(turn), ...(level === undefined ? {} : { level: Number(level) }) })
   }
   // Ids only ever grow, so this is the order they were placed in.
   return out.sort((a, b) => a.id - b.id)
@@ -390,7 +393,7 @@ function parseSupplies(v: unknown): SupplyState {
 
 function parseWorks(v: unknown): Record<number, Work> {
   if (!isRecord(v)) return {}
-  return Object.fromEntries(Object.entries(v).slice(0, 5000).flatMap(([id, w]) => (isRecord(w) ? [[id, { start: number(w.start, 0, 1e9, 0), done: number(w.done, 0, 1e9, 0) }]] : [])))
+  return Object.fromEntries(Object.entries(v).slice(0, 5000).flatMap(([id, w]) => (isRecord(w) ? [[id, { start: number(w.start, 0, 1e9, 0), done: number(w.done, 0, 1e9, 0), ...(isInt(w.from, 1, 5) ? { from: w.from } : {}) }]] : [])))
 }
 
 function parseNews(v: unknown): News[] {

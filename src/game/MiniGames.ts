@@ -1,10 +1,11 @@
-import { COURT_HALF, newPerson } from './AgentManager'
+import { newPerson } from './AgentManager'
 import type { Person } from './AgentManager'
 import { toWorld } from './CourseManager'
 import type { CourseManager } from './CourseManager'
 import type { EconomyManager } from './EconomyManager'
 import type { FinalResult } from './EventManager'
 import { MEDAL_SHARE, PRIZES } from './GameBalanceConfig'
+import { courtHalf } from './levels'
 import { RacketSimulator, SHOT_KINDS } from './RacketSimulator'
 import type { MatchPhase, ShotKind, Side } from './RacketSimulator'
 import type { Medal } from './SailingSimulator'
@@ -160,7 +161,7 @@ export class MatchGame implements MiniGame {
     this.sim = new RacketSimulator(court.type, skill)
     const c = world.course.centerOf(court)
     this.ground = world.terrain.heightAt(c.x, c.z) + 0.08
-    const half = COURT_HALF[court.type]!
+    const half = courtHalf(court.type)!
     this.scale = [half[0] / this.sim.court.half[0], half[1] / this.sim.court.half[1]]
     const ahead = toWorld(court, 1, 0)
     this.bearing = Math.atan2(ahead.z - c.z, ahead.x - c.x)

@@ -1,9 +1,10 @@
 import type { Obstacle } from './GolfSimulator'
 import { checkMarinaPlacement, checkMarinaTerrain } from './MarinaManager'
 import { treeAt } from './Landforms'
+import { termsAt } from './levels'
 import type { TerrainManager } from './TerrainManager'
 import { GRID, OBJECT_DEFS, Surface, WATER_LEVEL, YARDS_PER_TILE, isTree } from './types'
-import type { Hole, ObjectType, PlacedObject, Result, Tile, TileRect, Turn } from './types'
+import type { BuildingDef, Hole, ObjectType, PlacedObject, Result, Tile, TileRect, Turn } from './types'
 import type { SavedHole } from './WorldState'
 
 export function parForYards(yards: number): 3 | 4 | 5 {
@@ -16,6 +17,8 @@ export class CourseManager {
   readonly objects = new Map<number, PlacedObject>()
   holes: Hole[] = []
   version = 1
+  /** The level each building under renovation still trades at, by id. Its new level is paid for but not finished. */
+  private renovating = new Map<number, number>()
   private occupied = new Map<number, number>()
   private nextId = 1
   private terrain: TerrainManager
@@ -91,6 +94,34 @@ export class CourseManager {
       if (trees < 4) return { ok: false, reason: `The ${name} goes in the woods. Plant at least 4 trees nearby` }
     }
     return { ok: true }
+  }
+
+  // ---- Levels ----
+
+  /** The level a building works at today. */
+  levelOf(o: PlacedObject): number {
+    return Math.min(o.level ?? 1, this.renovating.get(o.id) ?? Infinity)
+  }
+
+  /** How a building trades today. */
+  termsOf(o: PlacedObject): BuildingDef | undefined {
+    return termsAt(o.type, this.levelOf(o))
+  }
+
+  /** Take a building up to a level. The object is replaced, because undo keeps the old one. */
+  setLevel(id: number, level: number): void {
+    const o = this.objects.get(id)
+    if (!o) return
+    this.objects.set(id, { ...o, level })
+    this.version++
+  }
+
+  /** Say which buildings are being renovated, and the level each still has. */
+  setRenovating(next: ReadonlyMap<number, number>): void {
+    const same = next.size === this.renovating.size && [...next].every(([id, level]) => this.renovating.get(id) === level)
+    if (same) return
+    this.renovating = new Map(next)
+    this.version++
   }
 
   waterWithin(rect: TileRect, reach: number): boolean {

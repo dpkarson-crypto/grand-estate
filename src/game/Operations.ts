@@ -1,13 +1,16 @@
 import type { AgentManager } from './AgentManager'
+import { catalogEntry } from './catalog'
 import type { CourseManager } from './CourseManager'
 import type { EconomyManager } from './EconomyManager'
 import { DAY_SECONDS, DELIVERY_HOUR, GOODS, MAKES, PARTIES, PARTY_PENALTY, RANKS, RUSH, EXPRESS, OPENING_VISITS, USES, SHABBY, WORKS } from './GameBalanceConfig'
 import type { Good, PartyKind } from './GameBalanceConfig'
+import { LEVEL_NAMES, effectAt, levelStars, standingAt, topLevel, upgradeCost } from './levels'
 import type { MarinaManager } from './MarinaManager'
+import { boostOf } from './Services'
 import { closeDay, deliver, produce, serve, stockUp, troubleOf } from './Supplies'
 import type { Maker } from './Supplies'
-import { OBJECT_DEFS } from './types'
-import type { ObjectType, PlacedObject } from './types'
+import { OBJECT_DEFS, isSlip } from './types'
+import type { ObjectType, PlacedObject, Result } from './types'
 import { weatherAt } from './Weather'
 import type { Climate, Weather } from './Weather'
 
@@ -15,6 +18,8 @@ import type { Climate, Weather } from './Weather'
 export interface Work {
   start: number
   done: number
+  /** Set when a building is going up a level: the level it still has. */
+  from?: number
 }
 
 export interface News {
@@ -44,15 +49,15 @@ const SETTLING_IN = 2
 const DAMAGE_CHANCE = 0.22
 
 /** Hours on site, or 0 for things that are ready at once. */
-export function hoursToBuild(type: ObjectType): number {
-  const { cost, levels, marina } = OBJECT_DEFS[type]
-  if (!levels || marina || type === 'tee' || cost < WORKS.cheapest) return 0
+export function hoursToBuild(type: ObjectType, cost = OBJECT_DEFS[type].cost): number {
+  const { levels, building } = OBJECT_DEFS[type]
+  if ((!levels && !building) || isSlip(type) || type === 'tee' || cost < WORKS.cheapest) return 0
   return Math.min(WORKS.longest, Math.round(WORKS.start + cost / WORKS.dollarsPerHour))
 }
 
 export const rankOf = (stars: number) => RANKS.findLastIndex((r) => stars >= r.stars)
 /** Stars needed before a type can be built, or 0. */
-export const starsFor = (type: ObjectType) => RANKS.find((r) => r.opens.includes(type))?.stars ?? 0
+export const starsFor = (type: ObjectType) => catalogEntry(type)?.stars ?? RANKS.find((r) => r.opens.includes(type))?.stars ?? 0
 
 /** The back of the house: weather, supplies, building sites, private parties and the unexpected. */
 export class Operations {
@@ -100,13 +105,15 @@ export class Operations {
     const ready = [...this.course.objects.values()].filter((o) => !this.economy.unfinished(o.id))
     this.types = ready.map((o) => o.type)
     this.makers = ready.filter((o) => MAKES[o.type])
+    this.economy.boost = boostOf(ready.map((o) => ({ type: o.type, level: this.course.levelOf(o) })))
+    this.economy.standing = ready.reduce((sum, o) => sum + standingAt(o.type, this.course.levelOf(o)), 0)
   }
 
-  private makerOf = (o: PlacedObject): Maker => ({ type: o.type, health: this.economy.conditionOf(o.id) / 100 })
+  makerOf = (o: PlacedObject): Maker => ({ type: o.type, health: this.economy.conditionOf(o.id) / 100, scale: effectAt(this.course.levelOf(o)) })
 
   /** Why a maker is not at full output, or null. */
   trouble(o: PlacedObject): string | null {
-    return troubleOf(this.economy.state.supplies, this.makerOf(o), this.open, this.economy.today)
+    return troubleOf(this.economy.state.supplies, this.makerOf(o), this.open, this.economy.today, this.economy.boost.store)
   }
 
   step(dt: number): void {
@@ -114,11 +121,11 @@ export class Operations {
     this.weather = weatherAt(state.time, this.climate)
     this.refresh()
     const { today, hour } = this.economy
-    produce(state.supplies, this.makers.map(this.makerOf), this.types, today, dt / DAY_SECONDS, this.weather.rain)
+    produce(state.supplies, this.makers.map(this.makerOf), this.types, today, dt / DAY_SECONDS, this.weather.rain, this.economy.boost.store)
     if (hour >= DELIVERY_HOUR && state.supplies.delivered < today) this.receiveTruck()
     this.finishWorks()
     // Storms do their damage by the hour.
-    if (this.weather.storm > 0.6 && this.random() < (DAMAGE_CHANCE * dt * 24) / DAY_SECONDS) this.damage()
+    if (this.weather.storm > 0.6 && this.random() < (DAMAGE_CHANCE * (1 - this.economy.boost.calm) * dt * 24) / DAY_SECONDS) this.damage()
     const { party } = state
     if (party && today >= party.day && hour >= PARTY_HOUR) this.settleParty(party)
     state.bestStars = Math.max(state.bestStars, this.economy.stars)
@@ -134,7 +141,7 @@ export class Operations {
     if (party && !party.accepted && today >= party.day) state.party = null
     if (today < SETTLING_IN) return
     if (!state.party && this.random() < OFFER_CHANCE) this.offerParty()
-    if (this.random() < INCIDENT_CHANCE) this.incident()
+    if (this.random() < INCIDENT_CHANCE * (1 - this.economy.boost.calm / 2)) this.incident()
   }
 
   // ---- Deliveries ----
@@ -146,7 +153,7 @@ export class Operations {
       this.report('The storm closed the road. There is no delivery today', 'bad')
       return
     }
-    const { cost } = deliver(state.supplies, this.open, today, state.cash, this.partyNeeds())
+    const { cost } = deliver(state.supplies, this.open, today, state.cash, this.partyNeeds(), 1 - this.economy.boost.supply, this.economy.boost.store)
     if (cost) this.economy.spend('supplies', cost)
   }
 
@@ -154,7 +161,7 @@ export class Operations {
   express(): number {
     const { state, today } = this.economy
     const morning = state.supplies.delivered
-    const { cost } = deliver(state.supplies, this.open, today, state.cash, this.partyNeeds(true), EXPRESS)
+    const { cost } = deliver(state.supplies, this.open, today, state.cash, this.partyNeeds(true), EXPRESS * (1 - this.economy.boost.supply), this.economy.boost.store)
     state.supplies.delivered = morning
     if (cost) this.economy.spend('supplies', cost)
     return cost
@@ -169,16 +176,48 @@ export class Operations {
   // ---- Building sites ----
 
   startWork(o: PlacedObject): void {
-    const hours = hoursToBuild(o.type)
+    const hours = hoursToBuild(o.type) * (1 - this.economy.boost.works)
     if (hours) this.economy.state.works[o.id] = { start: this.economy.state.time, done: this.economy.state.time + hours / 24 }
+  }
+
+  /** Work under way on a building. An upgrade that was undone does not count. */
+  workOn(o: PlacedObject): Work | undefined {
+    const work = this.economy.state.works[o.id]
+    return work?.from !== undefined && (o.level ?? 1) <= work.from ? undefined : work
+  }
+
+  /** Whether a building can go up a level now. */
+  canUpgrade(o: PlacedObject): Result {
+    const next = (o.level ?? 1) + 1
+    const { name } = OBJECT_DEFS[o.type]
+    if (next > topLevel(o.type)) return { ok: false, reason: `The ${name} is as grand as it gets` }
+    if (this.workOn(o)) return { ok: false, reason: 'The builders are still at work here' }
+    const stars = levelStars(next)
+    if (this.economy.state.bestStars < stars) return { ok: false, reason: `${LEVEL_NAMES[next]} level needs ${stars} stars of Club Prestige` }
+    return { ok: true }
+  }
+
+  /** Send the builders in. The place stays open at its old level until they finish. */
+  startUpgrade(o: PlacedObject): void {
+    const from = o.level ?? 1
+    const { state } = this.economy
+    const hours = hoursToBuild(o.type, upgradeCost(o.type, from + 1)) * (1 - this.economy.boost.works)
+    this.course.setLevel(o.id, from + 1)
+    if (hours) state.works[o.id] = { start: state.time, done: state.time + hours / 24, from }
+    this.syncLevels()
+  }
+
+  /** Tell the map which places still have their old level. Call after the works or the map are replaced. */
+  syncLevels(): void {
+    this.course.setRenovating(new Map(Object.entries(this.economy.state.works).flatMap(([id, w]) => (w.from === undefined ? [] : [[Number(id), w.from]]))))
   }
 
   /** What it costs to have a crew finish now. */
   rushCost(o: PlacedObject): number {
-    const work = this.economy.state.works[o.id]
+    const work = this.workOn(o)
     if (!work) return 0
     const left = Math.max(0, work.done - this.economy.state.time) / (work.done - work.start)
-    return Math.round((OBJECT_DEFS[o.type].cost * RUSH * left) / 50) * 50
+    return Math.round(((work.from ? upgradeCost(o.type, work.from + 1) : OBJECT_DEFS[o.type].cost) * RUSH * left) / 50) * 50
   }
 
   /** Done at once, for a price paid elsewhere. */
@@ -190,16 +229,25 @@ export class Operations {
 
   private finishWorks(): void {
     const { works, time } = this.economy.state
+    const before = Object.keys(works).length
     for (const [id, work] of Object.entries(works)) {
       if (work.done > time) continue
       delete works[Number(id)]
       const o = this.course.objects.get(Number(id))
       if (!o) continue
+      if (work.from !== undefined) {
+        // An upgrade that was undone has nothing to finish.
+        if ((o.level ?? 1) <= work.from) continue
+        this.report(`The ${OBJECT_DEFS[o.type].name} is now ${LEVEL_NAMES[o.level!]}, level ${o.level}`, 'good')
+        this.onOpen(o)
+        continue
+      }
       // It opens with its cupboards filled, so the first guests are not turned away.
       for (const [good, amount] of Object.entries(USES[o.type] ?? {}) as [Good, number][]) stockUp(this.economy.state.supplies, good, amount * OPENING_VISITS)
       this.report(`The ${OBJECT_DEFS[o.type].name} is finished`, 'good')
       this.onOpen(o)
     }
+    if (Object.keys(works).length !== before) this.syncLevels()
   }
 
   // ---- Private parties ----

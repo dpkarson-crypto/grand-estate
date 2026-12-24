@@ -7,6 +7,7 @@ import type { Budget } from '../game/Club'
 import { ROLE_INFO } from '../game/StaffManager'
 import type { EstateView, GameEngine } from '../game/GameEngine'
 import { CATEGORY_NAMES } from '../game/types'
+import { DEPTS, DEPT_NAMES, PARTS, PART_NAMES } from '../game/catalog'
 import { money } from './format'
 import { NewsTab, SuppliesTab } from './Supplies'
 
@@ -64,6 +65,22 @@ function Goals({ estate }: { estate: EstateView }) {
         {estate.rank.next && <Row name={`${estate.rank.next.name} at`}>{estate.rank.next.stars} stars</Row>}
         <Row name="Reputation points">{Math.floor(estate.prestige)}</Row>
       </dl>
+      <div>
+        <h3 className="text-sm font-semibold">Departments</h3>
+        <p className="text-xs">A department with housing, activities, food, shops and services draws more guests and charges more.</p>
+        <ul className="mt-1 flex flex-col gap-0.5 text-sm">
+          {DEPTS.map((d) => {
+            const open = estate.depts[d]
+            const missing = PARTS.filter((p) => !open.includes(p))
+            return (
+              <li key={d} className="flex justify-between gap-3">
+                <span>{DEPT_NAMES[d]}</span>
+                <span className="text-right font-medium">{missing.length === 0 ? 'Complete' : missing.length === PARTS.length ? 'Not started' : `Needs ${missing.map((p) => PART_NAMES[p].toLowerCase()).join(', ')}`}</span>
+              </li>
+            )
+          })}
+        </ul>
+      </div>
     </>
   )
 }

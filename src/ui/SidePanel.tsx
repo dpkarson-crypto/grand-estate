@@ -56,7 +56,7 @@ export function SidePanel({ engine, view, side, setSide, onOpen }: Props) {
         </button>
       </div>
       {shown && (
-        <section aria-label={selected?.name ?? (side === 'office' ? 'Staff & Finances' : 'Golf holes')} className="panel flex max-h-[58vh] w-70 short:!w-60 flex-col gap-2.5 overflow-y-auto p-3 compact:absolute compact:top-full compact:right-0 compact:z-10 compact:mt-2 compact:max-h-[60vh]">
+        <section aria-label={selected?.name ?? (side === 'office' ? 'Staff & Finances' : 'Golf holes')} className="panel flex max-h-[min(58vh,calc(100dvh-25rem))] w-70 short:!w-60 flex-col gap-2.5 overflow-y-auto p-3 compact:absolute compact:top-full compact:right-0 compact:z-10 compact:mt-2 compact:max-h-[60vh]">
           {(selected || compact) && (
             <div className="-mb-1 flex items-center justify-between">
               <h2 className="font-semibold">{selected?.name ?? (side === 'office' ? 'Staff & Finances' : 'Golf holes')}</h2>

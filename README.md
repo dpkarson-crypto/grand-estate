@@ -51,11 +51,30 @@ With no tool in hand, click a building or slip to see how it earns.
 - A hole's quality sets its green fee. The Holes panel says what would improve it
 - Demolishing pays back half. Undo gives a full refund and keeps money earned since
 
+## Departments and levels
+
+The estate has seven departments: golf, resort, marina, racket, beach, hunting and farm. The catalogue holds 160 building types on top of the original set, and every department has five sides.
+
+| Side | Hunting, as an example |
+| --- | --- |
+| Housing | Grand Sporting Lodge, hunt cabins, safari tents, treehouse suite, bunkhouse |
+| Activities | Skeet, trap, rifle and archery ranges, box blind, falconry, stables, buggies |
+| Food | Camp grill, game house |
+| Shops | Outfitter, gunsmith, taxidermist |
+| Services | Forest Patrol, training camp, kennels, ranger tower, gamekeeper, wildlife rescue |
+
+- Services help the rest of their department: more guests, higher fees, slower wear, richer habitat, lower wages or bills. Point at one in the build panel to read its effect
+- A second copy of a service helps half as much
+- A department with all five sides open earns a bonus: 12% more guests and 6% higher fees
+- 78 building types can be built up, by three levels or five: Classic, Superior, Deluxe, Grand and Royal. Click one and press **Build up**. It stays open while the builders work
+- Deluxe needs 2.4 stars, Grand 3.2 and Royal 4
+- **Office > Goals** lists what each department still lacks
+
 ## Supplies, weather and news
 
 - Every visit uses goods: food, wine, linen, sports gear, turf care or fuel. A truck comes at 6 am and brings what **Supplies** asks for. If something runs out, guests are turned away
 - Prices move from day to day. Each good comes in three grades, and finer goods please guests more. Food spoils overnight, and less so with a Storehouse
-- The Farm tab has a Kitchen Garden, Vineyard, Winery, Laundry and Storehouse. Grapes become wine, and what the estate cannot use can be sold
+- The Farm tab has gardens, vineyards, a dairy, a brewery, a laundry, stores and more. Grapes become wine, and what the estate cannot use can be sold
 - Rain and storms keep guests off courses, courts and beaches, and fill dining rooms and the spa. Storms can close the road and damage buildings. **News** has a four-day forecast
 - **News** also lists offers of private parties. Accept one, and have the goods in store on the day, or pay part of the fee back
 
@@ -83,7 +102,7 @@ Start a pier at the shore, attach slips to it, and keep a deep enough channel op
 
 ## Rackets, water sports and hunting
 
-Click a court, the Water Sports Shack, a stand, a blind or the clays station to play it yourself. Each pays a prize once a day. The panel on screen lists the controls.
+Click a court, Centre Court, the Water Sports Shack, a stand, a blind, or a clays, skeet or trap range to play it yourself. Each pays a prize once a day. The panel on screen lists the controls.
 
 ## Tournaments and trophies
 

@@ -1,4 +1,4 @@
-import { Hammer, Play, Sailboat, Shovel } from 'lucide-react'
+import { ChevronsUp, Hammer, Play, Sailboat, Shovel } from 'lucide-react'
 import type { GameEngine, SelectedView } from '../game/GameEngine'
 import { TIERS } from '../game/EconomyManager'
 import { money } from './format'
@@ -22,16 +22,37 @@ const TIER_NOTES = {
 
 /** Facts and actions for the building or slip the player clicked. */
 export function Inspector({ engine, selected, onOpen }: { engine: GameEngine; selected: SelectedView; onOpen: (name: WindowName) => void }) {
-  const { slip, tier, condition, profit, hole, site, trouble } = selected
+  const { slip, tier, condition, profit, hole, site, trouble, upgrade } = selected
   const place = hole?.id ?? selected.id
   const primary = 'flex items-center justify-center gap-1.5 rounded-lg py-1.5 font-medium compact:h-11'
   return (
     <>
       {site && (
         <div>
-          <p className="flex justify-between text-sm"><span>Under construction</span><span className="font-semibold tabular-nums">{site.hours} {site.hours === 1 ? 'hour' : 'hours'} left</span></p>
+          <p className="flex justify-between text-sm"><span>{site.upgrading ? 'Builders at work. It stays open' : 'Under construction'}</span><span className="font-semibold tabular-nums">{site.hours} {site.hours === 1 ? 'hour' : 'hours'} left</span></p>
           <div className="mt-0.5 h-2 overflow-hidden rounded bg-parchment" aria-hidden="true"><div className="h-full bg-gold" style={{ width: `${site.progress * 100}%` }} /></div>
           <button type="button" onClick={() => engine.rushWork(selected.id)} className={`${primary} mt-2 w-full bg-gold hover:brightness-105`}><Hammer size={17} /> Finish now for {money(site.rush)}</button>
+        </div>
+      )}
+      {upgrade && (
+        <div className="flex items-center justify-between text-sm">
+          <span>Level {upgrade.level} of {upgrade.top}, <span className="font-semibold">{upgrade.name}</span></span>
+          <span className="flex gap-1" aria-hidden="true">
+            {Array.from({ length: upgrade.top }, (_, i) => <span key={i} className={`size-2.5 rounded-full border border-pine/60 ${i < upgrade.level ? 'bg-gold' : ''}`} />)}
+          </span>
+        </div>
+      )}
+      {upgrade?.next && !site && (
+        <div>
+          <button
+            type="button"
+            disabled={upgrade.next.block !== null}
+            onClick={() => engine.upgrade(selected.id)}
+            className={`${primary} w-full bg-gold enabled:hover:brightness-105 disabled:opacity-50`}
+          >
+            <ChevronsUp size={18} /> Build up to {upgrade.next.name}, {money(upgrade.next.cost)}
+          </button>
+          <p className="mt-1 text-sm">{upgrade.next.block ?? upgrade.next.gains.join('. ')}</p>
         </div>
       )}
       {trouble && <p className="text-sm font-medium text-flag">{trouble}</p>}
@@ -47,7 +68,7 @@ export function Inspector({ engine, selected, onOpen }: { engine: GameEngine; se
       )}
       <dl className="flex flex-col gap-0.5 text-sm">
         {selected.facts.map(([name, value]) => (
-          <div key={name} className="flex justify-between gap-3">
+          <div key={name || value} className="flex justify-between gap-3">
             <dt>{name}</dt>
             <dd className="text-right font-medium tabular-nums">{value}</dd>
           </div>

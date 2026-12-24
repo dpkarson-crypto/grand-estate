@@ -93,7 +93,7 @@ export function tennisGeometry(court: string, surround: string): THREE.BufferGeo
   return mergeGeometries(parts)
 }
 
-function net(parts: Parts, half: number, height: number): void {
+export function net(parts: Parts, half: number, height: number): void {
   // Strands rather than a solid sheet, so the far court shows through.
   for (let i = 0; i <= 14; i++) parts.push(part(box(0.008, height, 0.008), '#dfe6e8', { at: [0, 0.08 + height / 2, -half + (i / 14) * half * 2] }))
   for (const f of [0.35, 0.7]) parts.push(part(box(0.008, 0.008, half * 2), '#dfe6e8', { at: [0, 0.08 + height * f, 0] }))

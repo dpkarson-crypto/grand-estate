@@ -54,8 +54,9 @@ export function marketPrice(good: Good, day: number): number {
   return price * (1 + drift) * season[Math.floor(day / SEASON_DAYS) % 4]
 }
 
-export function storageOf(types: readonly ObjectType[]): number {
-  return STORAGE + types.filter((t) => t === 'storehouse').length * STOREHOUSE_ROOM
+/** Room for each good. `extra` comes from other stores. */
+export function storageOf(types: readonly ObjectType[], extra = 0): number {
+  return STORAGE + types.filter((t) => t === 'storehouse').length * STOREHOUSE_ROOM + extra
 }
 
 /** Best guess at what a day will use: recent days, or a fresh estimate for a place that has just opened. */
@@ -71,8 +72,8 @@ export interface Delivery {
 }
 
 /** Bring each line up to the cover asked for. Deliveries stop where the money does. `rate` is a surcharge for a rushed order. */
-export function deliver(s: SupplyState, types: readonly ObjectType[], day: number, cash: number, extra: Partial<Record<Good, number>> = {}, rate = 1): Delivery {
-  const room = storageOf(types)
+export function deliver(s: SupplyState, types: readonly ObjectType[], day: number, cash: number, extra: Partial<Record<Good, number>> = {}, rate = 1, more = 0): Delivery {
+  const room = storageOf(types, more)
   const out: Delivery = { cost: 0, items: [] }
   for (const good of GOOD_LIST) {
     const line = s.lines[good]
@@ -121,13 +122,15 @@ export interface Maker {
   type: ObjectType
   /** 0 to 1, from its condition. */
   health: number
+  /** Output against a building at its first level. */
+  scale?: number
 }
 
 /** Why a maker is not at full output, or null. */
-export function troubleOf(s: SupplyState, maker: Maker, types: readonly ObjectType[], day: number): string | null {
+export function troubleOf(s: SupplyState, maker: Maker, types: readonly ObjectType[], day: number, more = 0): string | null {
   const recipe = MAKES[maker.type]
   if (!recipe) return null
-  if (s.lines[recipe.good].stock >= storageOf(types)) return 'Storage is full. Build a Storehouse or sell the extra'
+  if (s.lines[recipe.good].stock >= storageOf(types, more)) return 'Storage is full. Build a Storehouse or sell the extra'
   if (recipe.from && s.lines[recipe.from].stock < 1) return `Out of ${GOODS[recipe.from].name.toLowerCase()}`
   if (maker.health < 0.6) return recipe.outdoors ? 'Overgrown. An Estate Hand would put it right' : 'In poor condition'
   const season = Math.floor(day / SEASON_DAYS) % 4
@@ -140,12 +143,12 @@ export function outputOf(maker: Maker, day: number, wet = 0): number {
   const recipe = MAKES[maker.type]
   if (!recipe) return 0
   const season = Math.floor(day / SEASON_DAYS) % 4
-  return recipe.rate * maker.health * (recipe.outdoors ? HARVEST[season] * (1 + wet * 0.2) : 1)
+  return recipe.rate * maker.health * (maker.scale ?? 1) * (recipe.outdoors ? HARVEST[season] * (1 + wet * 0.2) : 1)
 }
 
 /** Grow and make things for part of a day. */
-export function produce(s: SupplyState, makers: readonly Maker[], types: readonly ObjectType[], day: number, part: number, wet: number): void {
-  const room = storageOf(types)
+export function produce(s: SupplyState, makers: readonly Maker[], types: readonly ObjectType[], day: number, part: number, wet: number, more = 0): void {
+  const room = storageOf(types, more)
   for (const maker of makers) {
     const recipe = MAKES[maker.type]
     if (!recipe) continue

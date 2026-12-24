@@ -145,7 +145,7 @@ export class EventManager {
       have(count((o) => o.type === 'slalom' || o.type === 'ramp'), 5, 'slalom gates or ramps')
       have(count((o) => o.type === 'slalom'), 2, 'slalom gates to time a run')
     } else {
-      out.push({ text: 'A Timber Hunting Lodge', met: count((o) => o.type === 'lodge') > 0 })
+      out.push({ text: 'A hunting lodge', met: count((o) => o.type === 'lodge' || o.type === 'sportingestate') > 0 })
       have(count((o) => o.type === 'clays' || o.type === 'duckblind' || o.type === 'treestand'), 2, 'clays stations, stands or blinds')
       have(count((o) => o.type === 'clays'), 1, 'clays station for the final')
     }

@@ -1,5 +1,5 @@
 import {
-  DAY_SECONDS, LOAN_RATE, LOAN_STEP, MAX_PRICE, MIN_PRICE, OPENING_HOUR, PERFECT, PRESTIGE_SCALE, PRIZE_PER_STAR, START_CASH, TIER_LEVEL, TILE_UPKEEP, TROPHY_STANDING, WAGES, WORK_UPKEEP, WORN_OUT,
+  DAY_SECONDS, LOAN_RATE, LOAN_STEP, MAX_PRICE, MIN_PRICE, OPENING_HOUR, PERFECT, PRESTIGE_SCALE, PRIZE_PER_STAR, START_CASH, TIER_LEVEL, TILE_UPKEEP, TROPHY_STANDING, WAGES, WORN_OUT,
 } from './GameBalanceConfig'
 import { clubDay, duesPerDay, marketingPerDay, newClub } from './Club'
 import type { ClubState } from './Club'
@@ -8,6 +8,8 @@ import type { EventState } from './EventManager'
 import type { News, Party, Work } from './Operations'
 import { newSupplies } from './Supplies'
 import type { SupplyState } from './Supplies'
+import { paidFor, upkeepAt } from './levels'
+import { noBoost } from './Services'
 import { OBJECT_DEFS, SURFACES, Surface } from './types'
 import type { Category, PlacedObject, Role } from './types'
 
@@ -133,9 +135,9 @@ export function newEconomy(): EconomyState {
 
 const UPKEEP_OF = new Map(Object.entries(TILE_UPKEEP).map(([name, cost]) => [Surface[name as keyof typeof TILE_UPKEEP] as number, cost]))
 
-export function upkeepPerDay(objects: Iterable<PlacedObject>, surfaces: Uint8Array, unfinished: (id: number) => boolean = () => false): { buildings: number; grounds: number } {
+export function upkeepPerDay(objects: Iterable<PlacedObject>, surfaces: Uint8Array, unfinished: (id: number) => boolean = () => false, levelOf: (o: PlacedObject) => number = (o) => o.level ?? 1): { buildings: number; grounds: number } {
   let buildings = 0
-  for (const o of objects) if (!unfinished(o.id)) buildings += OBJECT_DEFS[o.type].building?.upkeep ?? WORK_UPKEEP[o.type] ?? 0
+  for (const o of objects) if (!unfinished(o.id)) buildings += upkeepAt(o.type, levelOf(o))
   let grounds = 0
   for (const s of surfaces) grounds += UPKEEP_OF.get(s) ?? 0
   return { buildings, grounds }
@@ -144,7 +146,7 @@ export function upkeepPerDay(objects: Iterable<PlacedObject>, surfaces: Uint8Arr
 /** Half the price back for anything substantial. Clearing plants costs a little. */
 export function demolitionRefund(o: PlacedObject): number {
   const def = OBJECT_DEFS[o.type]
-  return def.cost >= 500 ? def.cost / 2 : -10
+  return def.cost >= 500 ? paidFor(o.type, o.level ?? 1) / 2 : -10
 }
 
 export const surfaceCost = (s: Surface) => SURFACES[s].cost
@@ -162,6 +164,8 @@ export class EconomyManager {
   state: EconomyState = newEconomy()
   /** Prestige points from what is built. Worked out from the map, so it is not saved. */
   standing = 0
+  /** What service buildings and complete departments bring. Also worked out from the map. */
+  boost = noBoost()
   /** Price multiplier for food, shopping, beach hire and rooms, raised on tournament days. */
   surge = 1
   /** Extra taken because of the surge since it was last read. */
@@ -227,9 +231,10 @@ export class EconomyManager {
     this.state.today[on] += amount
   }
 
-  /** Still a building site. */
+  /** Still a building site. A place being built up a level stays open meanwhile. */
   unfinished(id: number): boolean {
-    return this.state.works[id] !== undefined
+    const work = this.state.works[id]
+    return work !== undefined && work.from === undefined
   }
 
   reward(amount: number): void {
@@ -267,7 +272,7 @@ export class EconomyManager {
   }
 
   get wagesPerDay(): number {
-    return Object.entries(this.state.staff).reduce((sum, [role, n]) => sum + WAGES[role as Role] * n, 0)
+    return Object.entries(this.state.staff).reduce((sum, [role, n]) => sum + WAGES[role as Role] * n, 0) * (1 - this.boost.wages)
   }
 
   /** Pay a mini-game prize, at most once a day for each event. A better club pays bigger prizes. Returns what was paid. */

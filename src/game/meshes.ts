@@ -1,11 +1,13 @@
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import type { CatalogType } from './catalog'
+import { CATALOG_MODELS, RAISED } from './catalogModels'
 import type { BoatKind } from './MarinaManager'
 import { CREAM, GLASS, WHITE, WOOD, ball, base, box, cone, cylinder, hipRoof, lounger, modelMaterial, part, post, table, umbrella, windows, shrub, pool } from './modelParts'
 import type { Parts } from './modelParts'
 import * as farm from './farmMeshes'
 import * as sport from './sportMeshes'
-import type { ObjectType, TreeType } from './types'
+import type { CoreType, ObjectType, TreeType } from './types'
 
 /** Low-poly model builders. Each static model is one geometry with baked vertex colours. */
 export function pierGeometry(): THREE.BufferGeometry {
@@ -290,8 +292,8 @@ const buoyGeometry = () =>
     part(box(0.22, 0.14, 0.02), '#ffe14d', { at: [0.11, 1.02, 0] }),
   ])
 
-/** Every placeable model except the pin, which is animated. */
-export const MODELS: Record<Exclude<ObjectType, 'pin' | TreeType>, () => THREE.BufferGeometry> = {
+/** Models of the first buildings, except the pin, which is animated. The catalogue has its own. */
+const MODELS: Record<Exclude<CoreType, 'pin' | TreeType>, () => THREE.BufferGeometry> = {
   tee: teeGeometry,
   flowers: flowersGeometry,
   fountain: fountainGeometry,
@@ -332,6 +334,19 @@ export const MODELS: Record<Exclude<ObjectType, 'pin' | TreeType>, () => THREE.B
   winery: farm.wineryGeometry,
   laundry: farm.laundryGeometry,
   storehouse: farm.storehouseGeometry,
+}
+
+export type ModelType = Exclude<ObjectType, 'pin' | TreeType>
+
+/** Build the model of a type at a level. */
+export function modelGeometry(type: ModelType, level: number): THREE.BufferGeometry {
+  const build = Object.hasOwn(CATALOG_MODELS, type) ? CATALOG_MODELS[type as CatalogType] : level > 1 ? RAISED[type] : undefined
+  if (!build) return MODELS[type as keyof typeof MODELS]()
+  const parts: Parts = []
+  build(parts, level)
+  const model = mergeGeometries(parts)
+  for (const p of parts) p.dispose()
+  return model
 }
 
 // ---- Boats. The bow points along +x and the waterline is y = 0. ----

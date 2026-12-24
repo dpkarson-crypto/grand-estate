@@ -1,10 +1,20 @@
+import { CATALOG_TYPES, catalogEntry } from './catalog'
+import type { CatalogType, Entry } from './catalog'
 import type { BoatKind } from './MarinaManager'
-import type { Archetype, Need, ObjectType, Role, SlipType } from './types'
+import type { Archetype, CoreType, Need, ObjectType, Role, SlipType } from './types'
 
 /**
  * Every number that sets the pace of the game: prices, wages, wear, needs and prizes.
- * Money is in dollars. Imports here are types only, so any file can use this one.
+ * Money is in dollars. The catalogue is the only thing imported here besides types, so any file can use this one.
  */
+
+/** One fact from every catalogue entry that has it. */
+function listed<T>(read: (e: Entry) => T | undefined): Partial<Record<CatalogType, T>> {
+  return Object.fromEntries(CATALOG_TYPES.flatMap((t) => {
+    const value = read(catalogEntry(t)!)
+    return value === undefined ? [] : [[t, value]]
+  })) as Partial<Record<CatalogType, T>>
+}
 
 // ---- Opening position and the bank ----
 
@@ -47,6 +57,7 @@ export const JOINING_FEE = 400
 /** What each thing adds to a membership. Every golf hole counts 1. */
 export const PERKS: Partial<Record<ObjectType, number>> = {
   clubhouse: 1, restaurant: 0.8, proshop: 0.4, pool: 1, spa: 1.2, yachtclub: 1.5, racketclub: 1, tennis: 0.4, tennisgrass: 0.8, tennisclay: 0.6, padel: 0.6, watershack: 0.5, lodge: 0.8, clays: 0.5,
+  ...listed((e) => (e.def.building ? e.perk : undefined)),
 }
 export const MEMBERS_PER_PERK = 5
 
@@ -69,11 +80,11 @@ export const SURFACE_COST = { Grass: 10, Fairway: 40, Green: 120, Rough: 15, Bun
 export const EARTH_COST = 10
 export const DREDGE_COST = 20
 /** Daily running cost of places guests do not pay to visit. */
-export const WORK_UPKEEP: Partial<Record<ObjectType, number>> = { garden: 60, vineyard: 60, laundry: 90, storehouse: 30 }
+export const WORK_UPKEEP: Partial<Record<ObjectType, number>> = { garden: 60, vineyard: 60, laundry: 90, storehouse: 30, ...listed((e) => e.upkeep) }
 /** Daily grounds-keeping cost per tile. */
 export const TILE_UPKEEP = { Fairway: 2, Green: 6, Bunker: 2, Path: 0.5, Pier: 1, CartPath: 0.8 }
 
-export const COST: Record<ObjectType, number> = {
+export const COST: Record<CoreType, number> = {
   tee: 2_500,
   pin: 1_500,
   pine: 60,
@@ -348,6 +359,7 @@ export const USES: Partial<Record<ObjectType, Partial<Record<Good, number>>>> = 
   tee: { turf: 0.7 },
   watershack: { fuel: 0.35 },
   fueldock: { fuel: 2.2 },
+  ...listed((e) => e.uses),
 }
 export const STARTING_STOCK: Record<Good, number> = { food: 40, wine: 15, grapes: 0, linen: 25, gear: 10, turf: 40, fuel: 6 }
 /** A new building comes with supplies for this many visits. */
@@ -366,6 +378,7 @@ export const MAKES: Partial<Record<ObjectType, { good: Good; rate: number; from?
   vineyard: { good: 'grapes', rate: 55, outdoors: true },
   winery: { good: 'wine', rate: 60, from: 'grapes' },
   laundry: { good: 'linen', rate: 90 },
+  ...listed((e) => e.makes),
 }
 /** Growth in spring, summer, autumn and winter. */
 export const HARVEST = [1, 1.2, 1.35, 0.35]

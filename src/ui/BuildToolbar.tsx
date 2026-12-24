@@ -1,5 +1,5 @@
 import {
-  Anchor, Carrot, Grape, Lock, Shirt, Wine, ArrowDownToLine, ArrowUpToLine, Bath, BedDouble, Bird, Building2, CircleDot, Crosshair, DoorOpen, ChevronDown, ChevronUp, Droplets, Fence, Flag, Flower2, Fuel, Hammer, Hotel, House, Layers, LifeBuoy,
+  Anchor, Carrot, Check, Grape, Lock, Shirt, Wine, ArrowDownToLine, ArrowUpToLine, Bath, BedDouble, Bird, Building2, CircleDot, Crosshair, DoorOpen, ChevronDown, ChevronUp, Droplets, Fence, Flag, Flower2, Fuel, Hammer, Hotel, House, Layers, LifeBuoy,
   Martini, Mountain, Paintbrush, RectangleHorizontal, RotateCw, Sailboat, Ship, ShoppingBag, Shovel, Sparkles, Spline, Sprout, SquareDashed, Tent,
   TreeDeciduous, TreePalm, TreePine, Trees, TriangleRight, Trophy, Umbrella, UnfoldVertical, Utensils, Volleyball, Warehouse, Waves, WavesLadder, Wheat,
 } from 'lucide-react'
@@ -8,12 +8,22 @@ import { useState } from 'react'
 import type { ComponentType } from 'react'
 import type { GameEngine, GameView } from '../game/GameEngine'
 import { starsFor } from '../game/Operations'
+import { CATALOG_TYPES, DEPT_NAMES, PARTS, catalogEntry } from '../game/catalog'
+import type { Dept, Part } from '../game/catalog'
+import { placeOf, topLevel } from '../game/levels'
+import { COMPLETE, effectText } from '../game/Services'
 import { OBJECT_DEFS, SURFACES, Surface } from '../game/types'
-import type { BrushSize, ObjectType, SculptOp, Tool } from '../game/types'
+import type { BrushSize, GroundRule, ObjectType, SculptOp, Tool } from '../game/types'
+import { ICONS } from './buildingIcons'
 import { money } from './format'
 import { TOUCH, useMediaQuery } from './useMediaQuery'
 
-type Category = 'sculpt' | 'paint' | 'golf' | 'resort' | 'marina' | 'racket' | 'woods' | 'farm'
+type Category = 'sculpt' | 'paint' | Dept
+type Side = 'all' | 'grounds' | Part
+
+const SIDES: { id: Side; name: string }[] = [
+  { id: 'all', name: 'All' }, { id: 'stay', name: 'Housing' }, { id: 'play', name: 'Activities' }, { id: 'dine', name: 'Food' }, { id: 'shop', name: 'Shops' }, { id: 'service', name: 'Services' }, { id: 'grounds', name: 'Grounds' },
+]
 
 const CATEGORIES: { id: Category; name: string; short: string; icon: LucideIcon }[] = [
   { id: 'sculpt', name: 'Land', short: 'Land', icon: Mountain },
@@ -21,8 +31,9 @@ const CATEGORIES: { id: Category; name: string; short: string; icon: LucideIcon 
   { id: 'golf', name: 'Golf & Nature', short: 'Golf', icon: Flag },
   { id: 'resort', name: 'Resort & Villas', short: 'Resort', icon: Hammer },
   { id: 'marina', name: 'Marina & Docks', short: 'Marina', icon: Anchor },
-  { id: 'racket', name: 'Racket & Beach', short: 'Racket', icon: Volleyball },
-  { id: 'woods', name: 'Hunting & Woods', short: 'Woods', icon: Trees },
+  { id: 'racket', name: 'Racket Club', short: 'Racket', icon: Volleyball },
+  { id: 'beach', name: 'Beach & Water', short: 'Beach', icon: Umbrella },
+  { id: 'hunting', name: 'Hunting & Woods', short: 'Hunting', icon: Trees },
   { id: 'farm', name: 'Farm & Stores', short: 'Farm', icon: Carrot },
 ]
 
@@ -51,7 +62,7 @@ function CactusIcon({ size = 24 }: { size?: number }) {
 }
 const BULLDOZE: Item = { tool: { kind: 'bulldoze' }, name: 'Bulldoze', face: <Shovel size={24} /> }
 
-const ITEMS: Record<Category, Item[]> = {
+const CORE_ITEMS: Record<Category, Item[]> = {
   sculpt: [sculpt('raise', 'Raise Land', ArrowUpToLine), sculpt('lower', 'Lower Land', ArrowDownToLine), sculpt('flatten', 'Flatten', UnfoldVertical), sculpt('smooth', 'Smooth', Waves), BULLDOZE],
   paint: [Surface.Fairway, Surface.Green, Surface.Rough, Surface.Bunker, Surface.Path, Surface.CartPath, Surface.Grass, Surface.Dirt, Surface.Beach].map(paint),
   golf: [place('tee', RectangleHorizontal), place('pin', Flag), place('pine', TreePine), place('palm', TreePalm), place('oak', TreeDeciduous), place('cactus', CactusIcon), place('flowers', Flower2), place('fountain', Droplets), BULLDOZE],
@@ -66,13 +77,45 @@ const ITEMS: Record<Category, Item[]> = {
     place('slipsmall', LifeBuoy), place('slipmedium', Sailboat), place('slipsuper', Ship), place('yachtclub', Sparkles), place('fueldock', Fuel), place('buoy', Flag), BULLDOZE,
   ],
   racket: [
-    place('tennisgrass', Sprout), place('tennisclay', CircleDot), place('tennis', Volleyball), place('padel', SquareDashed), place('racketclub', Trophy), place('cabana', Umbrella), place('volleyball', Volleyball),
-    place('watershack', Waves), place('slalom', Spline), place('ramp', TriangleRight), { ...sculpt('flatten', 'Flatten Land', UnfoldVertical) }, BULLDOZE,
+    place('tennisgrass', Sprout), place('tennisclay', CircleDot), place('tennis', Volleyball), place('padel', SquareDashed), place('racketclub', Trophy), { ...sculpt('flatten', 'Flatten Land', UnfoldVertical) }, BULLDOZE,
   ],
-  woods: [
+  beach: [
+    place('cabana', Umbrella), place('volleyball', Volleyball), place('watershack', Waves), place('slalom', Spline), place('ramp', TriangleRight), { ...paint(Surface.Beach) }, BULLDOZE,
+  ],
+  hunting: [
     place('lodge', Tent), place('treestand', Trees), place('duckblind', Bird), place('clays', Crosshair), place('feeder', Wheat), place('pine', TreePine), place('oak', TreeDeciduous), BULLDOZE,
   ],
   farm: [place('garden', Carrot), place('vineyard', Grape), place('winery', Wine), place('laundry', Shirt), place('storehouse', Warehouse), BULLDOZE],
+}
+
+/** The first buildings, then the rest of the catalogue from cheap to dear, with Bulldoze last. */
+const ITEMS = Object.fromEntries(
+  Object.entries(CORE_ITEMS).map(([id, items]) => {
+    const more = CATALOG_TYPES.filter((t) => catalogEntry(t)!.dept === id).sort((a, b) => OBJECT_DEFS[a].cost - OBJECT_DEFS[b].cost).map((t) => place(t, ICONS[t]))
+    return [id, more.length ? [...items.filter((i) => i !== BULLDOZE), ...more, BULLDOZE] : items]
+  }),
+) as Record<Category, Item[]>
+
+function sideOf({ tool }: Item): Side {
+  return (tool.kind === 'place' && placeOf(tool.object)?.part) || 'grounds'
+}
+
+const GROUND: Record<GroundRule, string> = {
+  waterfront: 'Within 4 tiles of the water.',
+  shore: 'On low ground within 2 tiles of the water.',
+  sand: 'Low Beach Sand only.',
+  flat: 'Level ground only.',
+  woods: 'Needs 4 trees within 4 tiles.',
+}
+
+/** What a building is for, where it goes and what it does. */
+function noteOn(type: ObjectType): string | undefined {
+  const entry = catalogEntry(type)
+  const top = topLevel(type)
+  const levels = top > 1 ? ` Can be built up to level ${top}.` : ''
+  if (!entry) return NOTES[type] && NOTES[type] + levels
+  const where = entry.def.marina ? ' Goes on the water, touching a pier.' : entry.def.ground ? ` ${GROUND[entry.def.ground]}` : ''
+  return `${entry.note}${entry.effects.length ? ` ${entry.effects.map((e) => effectText(e)).join(', ')}.` : ''}${where}${levels}`
 }
 
 const LEGEND = [
@@ -90,8 +133,9 @@ const HINTS: Record<Category, string> = {
   resort: 'Start with a Clubhouse. Click a building later to see how it earns and set its price.',
   marina: 'Start a pier from the shore, then attach slips to it.',
   racket: 'Courts need level ground. Use Flatten Land first.',
+  beach: 'Most of this goes on or near the sand. Paint Beach Sand on low ground if there is none.',
   farm: 'Make your own supplies, or buy them in. See Supplies in Staff & Finances.',
-  woods: 'Animals live where trees are thick, water is close and feeders are full.',
+  hunting: 'Animals live where trees are thick, water is close and feeders are full.',
 }
 
 const NOTES: Partial<Record<ObjectType, string>> = {
@@ -135,14 +179,22 @@ function sameTool(a: Tool | null, b: Tool): boolean {
 
 export function BuildToolbar({ engine, view }: { engine: GameEngine; view: GameView }) {
   const [category, setCategory] = useState<Category>('sculpt')
+  const [side, setSide] = useState<Side>('all')
   const [open, setOpen] = useState(true)
   const touch = useMediaQuery(TOUCH)
 
   const look = touch
     ? 'Pick a tool, or drag to move the map. Pinch to zoom.'
     : 'Drag to move the map, scroll to zoom, Q and E to turn. With a tool in hand, right-drag.'
-  const note = view.tool?.kind === 'place' ? NOTES[view.tool.object] : undefined
-  const hint = view.tool ? (note ?? HINTS[category]) + (touch ? ' Two fingers move the map.' : '') : look
+  const note = view.tool?.kind === 'place' ? noteOn(view.tool.object) : undefined
+  const dept = category === 'sculpt' || category === 'paint' ? null : category
+  const parts = dept ? view.estate.depts[dept] : []
+  const progress = dept && !view.tool
+    ? parts.length === PARTS.length
+      ? `${DEPT_NAMES[dept]} is complete: ${COMPLETE.draw * 100}% more guests and ${COMPLETE.fee * 100}% higher prices.`
+      : `${DEPT_NAMES[dept]} has ${parts.length} of 5 sides open. With housing, activities, food, shops and services it earns a bonus.`
+    : null
+  const hint = view.tool ? (note ?? HINTS[category]) + (touch ? ' Two fingers move the map.' : '') : (progress ?? look)
   const Fold = open ? ChevronDown : ChevronUp
   const single = view.tool?.kind === 'place' || view.tool?.kind === 'tdock'
   const turns = view.tool?.kind === 'tdock' || (view.tool?.kind === 'place' && OBJECT_DEFS[view.tool.object].size[0] > 1)
@@ -151,7 +203,7 @@ export function BuildToolbar({ engine, view }: { engine: GameEngine; view: GameV
   return (
     <section aria-label="Build tools" className="panel max-w-full min-w-0 p-2.5 compact:p-1.5">
       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-1 short:flex-nowrap short:gap-x-2">
-        <div className="flex gap-1 compact:max-w-full compact:overflow-x-auto short:min-w-0" role="group" aria-label="Tool category">
+        <div className="flex max-w-full gap-1 overflow-x-auto short:min-w-0" role="group" aria-label="Tool category">
           {CATEGORIES.map(({ id, name, short, icon: Icon }) => (
             <button
               key={id}
@@ -162,14 +214,15 @@ export function BuildToolbar({ engine, view }: { engine: GameEngine; view: GameV
                 // Pressing the open tab folds the tools away and keeps the current one.
                 if (id === category) return setOpen(!open)
                 setCategory(id)
+                setSide('all')
                 setOpen(true)
                 engine.setTool(null)
               }}
-              className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-medium whitespace-nowrap compact:h-10 compact:shrink-0 compact:gap-1 compact:px-2 ${category === id ? 'bg-club text-cream' : 'hover:bg-parchment'}`}
+              className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-medium whitespace-nowrap shrink-0 snug:px-2 compact:h-10 compact:gap-1 compact:px-2 ${category === id ? 'bg-club text-cream' : 'hover:bg-parchment'}`}
             >
               <Icon size={17} className="compact:hidden" />
-              <span className="compact:hidden">{name}</span>
-              <span className="hidden compact:inline">{short}</span>
+              <span className="compact:hidden snug:hidden">{name}</span>
+              <span className="hidden compact:inline snug:inline">{short}</span>
               {category === id && <Fold size={15} aria-hidden="true" />}
             </button>
           ))}
@@ -218,9 +271,29 @@ export function BuildToolbar({ engine, view }: { engine: GameEngine; view: GameV
           ))}
         </ul>
       )}
+      {open && dept && (
+        <div className="mt-1.5 flex gap-1 overflow-x-auto px-1 compact:mt-1" role="group" aria-label={`Kinds of ${DEPT_NAMES[dept]} building`}>
+          {SIDES.map(({ id, name }) => {
+            const count = id === 'all' ? ITEMS[category].length : ITEMS[category].filter((i) => sideOf(i) === id).length
+            const done = parts.includes(id as Part)
+            return count > 0 && (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={side === id}
+                onClick={() => setSide(id)}
+                className={`flex shrink-0 items-center gap-1 rounded-full px-2.5 py-0.5 text-sm font-medium compact:h-8 compact:text-xs ${side === id ? 'bg-pine text-cream' : 'bg-parchment hover:brightness-95'}`}
+              >
+                {name} <span className="tabular-nums opacity-70">{count}</span>
+                {done && <Check size={13} aria-label="Open" />}
+              </button>
+            )
+          })}
+        </div>
+      )}
       {open && (
-      <div className="mt-2 flex gap-1.5 overflow-x-auto p-1 compact:mt-0.5">
-        {ITEMS[category].map(({ tool, name, face, cost }) => {
+      <div key={`${category}/${side}`} className="mt-2 flex gap-1.5 overflow-x-auto p-1 compact:mt-0.5">
+        {ITEMS[category].filter((i) => !dept || side === 'all' || sideOf(i) === side).map(({ tool, name, face, cost }) => {
           const active = sameTool(view.tool, tool)
           const stars = tool.kind === 'place' ? starsFor(tool.object) : 0
           const locked = view.estate.bestStars < stars

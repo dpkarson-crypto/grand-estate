@@ -304,7 +304,7 @@ export class MarinaManager {
     const fees = (this.membershipPerDay * dt) / DAY_SECONDS
     if (fees) this.economy.earn('marina', fees)
 
-    const eager = (0.6 + Math.min(1.4, this.economy.prestigePoints / 110) + (this.hasClub ? 0.4 : 0)) * lift(this.economy.state.club, 'sport')
+    const eager = (0.6 + Math.min(1.4, this.economy.prestigePoints / 110) + (this.hasClub ? 0.4 : 0)) * lift(this.economy.state.club, 'sport') * (1 + this.economy.boost.boats)
     for (const slip of this.slips) {
       // The grandest yachts only call at a club with a name.
       if (slip.type === 'slipsuper' && this.economy.stars < SUPERYACHT_STARS) continue
@@ -346,7 +346,7 @@ export class MarinaManager {
   }
 
   private move(boat: Boat, dt: number): void {
-    boat.timer -= boat.state === 'docked' ? dt * (1 + DOCKHAND_SPEED * this.hands) : dt
+    boat.timer -= boat.state === 'docked' ? dt * (1 + DOCKHAND_SPEED * this.hands + this.economy.boost.boats * 0.5) : dt
     const slip = this.course.objects.get(boat.slipId)
     if (!slip && boat.state !== 'leaving') {
       // The slip was demolished, so head back out the way it came.
@@ -373,7 +373,7 @@ export class MarinaManager {
       const rect = this.course.rectOf(slip)
       if (left < Math.max(rect.w, rect.d) / 2 + 0.8) {
         // Ease into the berth and line up with it.
-        const ease = 1 - Math.exp(-dt * 1.8 * (1 + DOCKHAND_SPEED * this.hands))
+        const ease = 1 - Math.exp(-dt * 1.8 * (1 + DOCKHAND_SPEED * this.hands + this.economy.boost.boats * 0.5))
         boat.x += (c.x - boat.x) * ease
         boat.z += (c.z - boat.z) * ease
         boat.heading += turnTo(boat.heading, this.slipHeading(slip)) * ease
@@ -426,7 +426,7 @@ export class MarinaManager {
   }
 
   private charge(slip: PlacedObject, base: number): void {
-    const amount = this.economy.priceOf('marina', base, slip.id)
+    const amount = this.economy.priceOf('marina', base * (1 + this.economy.boost.fee.marina), slip.id)
     this.economy.earn('marina', amount)
     this.onSale({ ...this.course.centerOf(slip), amount }, slip.id)
   }

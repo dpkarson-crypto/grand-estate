@@ -9,11 +9,15 @@ import type { DayRecord, EconomyState, GoalFacts, Tier } from './EconomyManager'
 import { calendar, creditLimit, duesPerDay, enterpriseValue, marketingPerDay, memberTarget, perksOf } from './Club'
 import type { Budget, ClubState } from './Club'
 import { AgentManager } from './AgentManager'
+import { catalogEntry } from './catalog'
+import type { Dept, Part } from './catalog'
+import { LEVEL_NAMES, isHunt, paidFor, termsAt, topLevel, upgradeCost, upkeepAt } from './levels'
+import { effectText } from './Services'
 import { StaffManager } from './StaffManager'
 import { EventManager, placeName } from './EventManager'
 import type { ClubEvent, EventKind, FinalResult } from './EventManager'
 import type { Audience, EventTier, Good } from './GameBalanceConfig'
-import { DREDGE_COST, EARTH_COST, EVENT_TIERS, GOODS, MAKES, MAX_PRICE, MEDAL_SHARE, MIN_PRICE, PARTIES, PRIZES, PAVILION_FEE, PRIZE_PER_STAR, RANKS, REGATTA_MAX_TILES, REGATTA_PER_TILE, REGATTA_PRESTIGE, SLIP_TERMS, USES, WORK_UPKEEP, greenFee } from './GameBalanceConfig'
+import { DREDGE_COST, EARTH_COST, EVENT_TIERS, GOODS, MAKES, MAX_PRICE, MEDAL_SHARE, MIN_PRICE, PARTIES, PRIZES, PAVILION_FEE, PRIZE_PER_STAR, RANKS, REGATTA_MAX_TILES, REGATTA_PER_TILE, REGATTA_PRESTIGE, SLIP_TERMS, USES, WORK_UPKEEP } from './GameBalanceConfig'
 import { BOATS, MarinaManager, connectedPiers, fitTurn, tDockTiles } from './MarinaManager'
 import type { SlipStatus } from './MarinaManager'
 import { SailingSimulator, Wind, bestBoom, pointOfSail, raceLength } from './SailingSimulator'
@@ -109,6 +113,8 @@ export interface EstateView {
   news: { day: number; time: string; text: string; tone: News['tone'] }[]
   rank: { name: string; next: { name: string; stars: number } | null }
   bestStars: number
+  /** The sides each department has open, out of five. */
+  depts: Record<Dept, Part[]>
   /** Up to 60 finished days, oldest first. */
   history: { profit: number; income: number; arrivals: number; supplies: number }[]
 }
@@ -178,7 +184,9 @@ export interface SelectedView {
   play: { label: string; block: string | null } | null
   slip: { status: SlipStatus; boat: string; cost: number; note: string | null } | null
   /** Set while it is being built. */
-  site: { progress: number; hours: number; rush: number } | null
+  site: { progress: number; hours: number; rush: number; upgrading: boolean } | null
+  /** For buildings with levels. */
+  upgrade: { level: number; top: number; name: string; next: { name: string; cost: number; gains: string[]; block: string | null } | null } | null
   /** Why it is not working as it should, or null. */
   trouble: string | null
 }
@@ -652,18 +660,35 @@ export class GameEngine {
     const block = this.playBlock(place)
     if (block) return this.say(block)
     let game: MiniGame | null = null
-    if (isCourt(place.type)) game = new MatchGame(this.miniWorld, { ...place, type: place.type }, 0.32 + this.economy.stars * 0.07, null)
+    const stage = this.stageOf(place)
+    if (isCourt(stage.type)) game = new MatchGame(this.miniWorld, { ...stage, type: stage.type }, 0.32 + this.economy.stars * 0.07, null)
     else if (place.type === 'watershack') game = new SkiGame(this.miniWorld, place, skiLaunch(this.world, place)!, null)
-    else if (isHuntPlace(place.type)) game = new HuntGame(this.miniWorld, this.preserve, this.wind, { ...place, type: place.type }, null)
+    else if (isHuntPlace(stage.type)) game = new HuntGame(this.miniWorld, this.preserve, this.wind, { ...stage, type: stage.type }, null)
     if (game) this.begin(game)
+  }
+
+  /** A larger place that holds a court or a stand is played as that core building, standing in its middle. */
+  private stageOf(o: PlacedObject): PlacedObject {
+    const type = catalogEntry(o.type)?.plays
+    if (!type) return o
+    const c = this.course.centerOf(o)
+    const [w, d] = sizeOf(type, o.turn)
+    return { ...o, type, x: c.x - w / 2, z: c.z - d / 2 }
   }
 
   /** Why the game at a building cannot start, or null when it can. */
   private playBlock(place: PlacedObject): string | null {
     if (this.economy.unfinished(place.id)) return 'The builders are still at work here'
     if (place.type === 'watershack' && !skiLaunch(this.world, place)) return 'There is no open water near this Shack'
-    if (place.type === 'treestand' && this.preserve.habitat.rating < 8) return 'There is no game here yet. Plant more trees and add a feeder'
+    if (this.stageOf(place).type === 'treestand' && this.preserve.habitat.rating < 8) return 'There is no game here yet. Plant more trees and add a feeder'
     return null
+  }
+
+  /** What the game panel shows, under the name of the place it is played at. */
+  private miniView(): MiniView | null {
+    const view = this.mini?.view()
+    const place = this.mini && this.course.objects.get(this.mini.placeId)
+    return view ? { ...view, name: place && catalogEntry(place.type) ? OBJECT_DEFS[place.type].name : view.name } : null
   }
 
   private get miniWorld(): MiniWorld {
@@ -895,6 +920,7 @@ export class GameEngine {
   private putWorld(world: ParsedWorld): void {
     restoreWorld(world, this.world, false)
     this.economy.restore(world.economy ?? newEconomy())
+    this.operations.syncLevels()
     this.resetLife()
     this.operations.climate = TERRAINS[world.land.kind].sky
   }
@@ -1056,7 +1082,10 @@ export class GameEngine {
 
   private sites(): Map<number, number> {
     const { works, time } = this.economy.state
-    return new Map(Object.entries(works).filter(([id]) => this.course.objects.has(Number(id))).map(([id, w]) => [Number(id), Math.max(0, Math.min(1, (time - w.start) / (w.done - w.start)))]))
+    return new Map(Object.entries(works).filter(([id]) => {
+      const o = this.course.objects.get(Number(id))
+      return o !== undefined && this.operations.workOn(o) !== undefined
+    }).map(([id, w]) => [Number(id), Math.max(0, Math.min(1, (time - w.start) / (w.done - w.start)))]))
   }
 
   /** The estate keeps running in every mode. */
@@ -1104,11 +1133,13 @@ export class GameEngine {
   private dailyUpkeep(): { buildings: number; grounds: number } {
     const key = `${this.course.version}/${this.terrain.surfaceVersion}/${Object.keys(this.economy.state.works).length}`
     if (key !== this.upkeep.key) {
-      this.upkeep = { key, ...upkeepPerDay(this.course.objects.values(), this.terrain.surfaces, (id) => this.economy.unfinished(id)) }
+      this.upkeep = { key, ...upkeepPerDay(this.course.objects.values(), this.terrain.surfaces, (id) => this.economy.unfinished(id), (o) => this.course.levelOf(o)) }
+      // Reading what is open also brings the service effects up to date.
+      const { open } = this.operations
       this.upkeep.grounds *= TERRAINS[this.terrain.land.kind].turf
-      this.perks = perksOf(this.operations.open, this.course.holes.length)
+      this.perks = perksOf(open, this.course.holes.length)
       this.valueEstate()
-      this.economy.standing = this.operations.open.reduce((sum, t) => sum + (OBJECT_DEFS[t].standing ?? 0), 0)
+      this.upkeep.buildings *= 1 - this.economy.boost.upkeep
     }
     return this.upkeep
   }
@@ -1193,9 +1224,9 @@ export class GameEngine {
       const def = OBJECT_DEFS[o.type]
       if ((!def.building && !isSlip(o.type)) || this.economy.unfinished(o.id)) continue
       const s = this.agents.statsOf(o.id)
-      const cost = def.building?.upkeep ?? 0
+      const cost = this.course.termsOf(o)?.upkeep ?? 0
       const profit = s.lastIncome - cost
-      rows.push({ id: o.id, name: def.name, income: s.lastIncome, cost, visits: s.lastVisits, payback: profit > 0 ? def.cost / profit : null })
+      rows.push({ id: o.id, name: def.name, income: s.lastIncome, cost, visits: s.lastVisits, payback: profit > 0 ? paidFor(o.type, this.course.levelOf(o)) / profit : null })
     }
     return rows.sort((a, b) => b.income - b.cost - (a.income - a.cost))
   }
@@ -1822,6 +1853,7 @@ export class GameEngine {
     const otherCourse = state.economy.courseId !== this.economy.state.courseId
     restoreWorld(state, this.world)
     this.economy.rewind(state.economy)
+    this.operations.syncLevels()
     if (otherCourse) this.resetLife()
     this.operations.climate = TERRAINS[state.land.kind].sky
     this.scheduleSave()
@@ -1910,7 +1942,7 @@ export class GameEngine {
       estate: this.estateView(),
       selected: this.selectedView(),
       sail: this.sailView(),
-      mini: this.mini?.view() ?? null,
+      mini: this.miniView(),
       trophies: this.trophyViews(),
       verdict: this.verdict,
       card: this.card,
@@ -1998,13 +2030,14 @@ export class GameEngine {
         return { weekday: calendar(this.economy.today + n).weekday, sky, name: SKY_NAMES[sky] }
       }),
       supplies: this.supplyViews(),
-      storage: storageOf(this.operations.open),
+      storage: storageOf(this.operations.open, this.economy.boost.store),
       truckDue: s.supplies.delivered < this.economy.today,
       party: s.party && {
         name: PARTIES[s.party.kind].name, day: s.party.day + 1, fee: s.party.fee, accepted: s.party.accepted,
         goods: Object.entries(PARTIES[s.party.kind].goods).map(([g, need]) => ({ name: GOODS[g as Good].name, have: Math.floor(s.supplies.lines[g as Good].stock), need })),
       },
       news: s.news.map((n) => ({ day: Math.floor(n.time) + 1, time: clockTime((n.time % 1) * 24), text: n.text, tone: n.tone })),
+      depts: this.economy.boost.parts,
       rank: { name: RANKS[rankOf(s.bestStars)].name, next: RANKS[rankOf(s.bestStars) + 1] ?? null },
       bestStars: s.bestStars,
       history: s.past.map((d) => ({ profit: profitOf(d), income: incomeOf(d), arrivals: d.arrivals, supplies: d.supplies })),
@@ -2012,7 +2045,7 @@ export class GameEngine {
   }
 
   private holeFee(id: number): number {
-    return this.economy.priceOf('golf', greenFee(this.agents.playingQuality(id)), id)
+    return this.economy.priceOf('golf', this.agents.golfFee(id), id)
   }
 
   private selectedView(): SelectedView | null {
@@ -2026,10 +2059,10 @@ export class GameEngine {
     // Prices, wear and takings belong to the hole, not to its tee.
     const place = hole?.id ?? o.id
     const s = this.agents.statsOf(place)
-    const work = this.economy.state.works[o.id]
-    const site = work ? { progress: Math.min(1, (this.economy.state.time - work.start) / (work.done - work.start)), hours: Math.max(1, Math.ceil((work.done - this.economy.state.time) * 24)), rush: this.operations.rushCost(o) } : null
-    const base = { site, trouble: site ? null : this.operations.trouble(o), id: o.id, name: hole ? `Hole ${index + 1}, Par ${hole.par}` : def.name, facts, refund: this.refundOf(o), hole: hole ? { id: hole.id, number: index + 1 } : null, play: site ? null : this.playOffer(o), clubhouse: o.type === 'clubhouse' }
-    if (site) return { ...base, condition: null, tier: null, profit: null, slip: null }
+    const work = this.operations.workOn(o)
+    const site = work ? { progress: Math.min(1, (this.economy.state.time - work.start) / (work.done - work.start)), hours: Math.max(1, Math.ceil((work.done - this.economy.state.time) * 24)), rush: this.operations.rushCost(o), upgrading: work.from !== undefined } : null
+    const base = { site, trouble: site && !site.upgrading ? null : this.operations.trouble(o), id: o.id, name: hole ? `Hole ${index + 1}, Par ${hole.par}` : def.name, facts, refund: this.refundOf(o), hole: hole ? { id: hole.id, number: index + 1 } : null, play: site && !site.upgrading ? null : this.playOffer(o), clubhouse: o.type === 'clubhouse', upgrade: this.upgradeView(o) }
+    if (site && !site.upgrading) return { ...base, condition: null, tier: null, profit: null, slip: null }
     const tier = this.economy.state.tiers[place] ?? 'fair'
     const condition = hole || def.care ? Math.round(this.economy.conditionOf(place)) : null
     if (hole) {
@@ -2037,16 +2070,17 @@ export class GameEngine {
       return { ...base, condition, tier, profit: s.lastIncome, slip: null }
     }
     if (def.building) {
-      const b = def.building
+      const b = this.course.termsOf(o)!
       const rooms = isLodging(o.type)
       const club = isCourt(o.type) && [...this.course.objects.values()].some((c) => c.type === 'racketclub') ? PAVILION_FEE : 1
+      if (catalogEntry(o.type)) facts.push(...this.effectFacts(o))
       facts.push(
         [rooms ? 'Rooms taken' : 'Guests', `${s.inUse} of ${b.capacity}`],
-        [rooms ? 'Per night' : 'Per visit', usd(this.economy.priceOf(b.category, b.price * club, o.id))],
+        [rooms ? 'Per night' : 'Per visit', usd(this.economy.priceOf(b.category, this.agents.feeOf(o) * club, o.id))],
         ['Income today', usd(s.income)],
         ['Running cost', `${usd(b.upkeep)} a day`],
       )
-      if (b.category === 'hunting') facts.push(['Habitat Rating', `${this.preserve.habitat.rating} of 100`])
+      if (isHunt(o.type) || o.type === 'lodge') facts.push(['Habitat Rating', `${this.preserve.habitat.rating} of 100`])
       if (o.type === 'yachtclub') facts.push(['Memberships', `${usd(this.marina.membershipPerDay)} a day`])
       return { ...base, condition, tier, profit: s.lastIncome - b.upkeep, slip: null }
     }
@@ -2057,23 +2091,66 @@ export class GameEngine {
       const slip = { status: this.marina.status(o.id), boat: BOATS[terms.own].name, cost: terms.ownCost, note: this.marina.waitingFor(o) }
       return { ...base, condition, tier, profit: s.lastIncome, slip }
     }
+    facts.push(...this.effectFacts(o))
     if (o.type === 'fueldock') facts.push(['Fuels', 'Visiting boats as they leave'])
     if (o.type === 'feeder') facts.push(['Habitat Rating', `${this.preserve.habitat.rating} of 100`], ['Animals about', String(this.preserve.animals.length)])
     const recipe = MAKES[o.type]
     if (recipe) {
       const { unit, price } = GOODS[recipe.good]
-      const output = outputOf({ type: o.type, health: this.economy.conditionOf(o.id) / 100 }, this.economy.today, this.operations.weather.rain)
+      const output = outputOf(this.operations.makerOf(o), this.economy.today, this.operations.weather.rain)
       facts.push(['Makes', `${Math.round(output)} ${unit} a day`], ['Worth', `${usd(output * price)} a day`], ['In store', `${Math.round(this.economy.state.supplies.lines[recipe.good].stock)} ${unit}`])
     }
-    if (o.type === 'storehouse') facts.push(['Room for each good', String(storageOf(this.operations.open))], ['Food lost each night', 'Two thirds less'])
-    if (WORK_UPKEEP[o.type]) facts.push(['Running cost', `${usd(WORK_UPKEEP[o.type]!)} a day`])
+    if (o.type === 'storehouse') facts.push(['Room for each good', String(storageOf(this.operations.open, this.economy.boost.store))], ['Food lost each night', 'Two thirds less'])
+    if (WORK_UPKEEP[o.type]) facts.push(['Running cost', `${usd(upkeepAt(o.type, this.course.levelOf(o)) * (1 - this.economy.boost.upkeep))} a day`])
     if (o.type === 'gate') facts.push(['Guests arrive', 'Here, on foot'])
     if (o.type === 'shed') facts.push(['Team', `${this.staff.members.length} on duty`], ['Wages', `${usd(this.economy.wagesPerDay)} a day`])
     return { ...base, condition, tier: null, profit: null, slip: null }
   }
 
+  /** What a service building does, one fact to a line. */
+  private effectFacts(o: PlacedObject): [string, string][] {
+    const effects = catalogEntry(o.type)?.effects ?? []
+    return effects.map((e, i) => [i ? '' : 'Effect', effectText(e, this.course.levelOf(o))])
+  }
+
+  /** The next level of a building, or null at the top or for things that have none. */
+  private upgradeView(o: PlacedObject): SelectedView['upgrade'] {
+    const top = topLevel(o.type)
+    if (top < 2) return null
+    const level = o.level ?? 1
+    const base = { level, top, name: LEVEL_NAMES[level] }
+    if (level >= top || !this.course.objects.has(o.id)) return { ...base, next: null }
+    const to = level + 1
+    const check = this.operations.canUpgrade(o)
+    const now = termsAt(o.type, level)
+    const then = termsAt(o.type, to)
+    const gains: string[] = []
+    if (now && then) {
+      if (then.capacity > now.capacity) gains.push(`${now.capacity} to ${then.capacity} ${now.lodging ? 'rooms' : 'guests'}`)
+      gains.push(`$${now.price} to $${then.price} ${now.lodging ? 'a night' : 'a visit'}`)
+    } else gains.push('Stronger effect')
+    return { ...base, next: { name: LEVEL_NAMES[to], cost: upgradeCost(o.type, to), gains, block: check.ok ? null : check.reason } }
+  }
+
+  /** Build a place up to its next level. */
+  upgrade(id: number): void {
+    const o = this.course.objects.get(id)
+    if (!o) return
+    const check = this.operations.canUpgrade(o)
+    if (!check.ok) return this.say(check.reason)
+    const cost = upgradeCost(o.type, (o.level ?? 1) + 1)
+    if (!this.afford(cost)) return
+    const before = this.capture()
+    this.economy.build(cost)
+    this.operations.startUpgrade(o)
+    this.recordEdit(before)
+    this.sound.play('knock')
+    this.publish()
+  }
+
   private playOffer(o: PlacedObject): SelectedView['play'] {
-    const label = isCourt(o.type) ? 'Play Match' : o.type === 'watershack' ? 'Play Jet Ski Slalom' : o.type === 'clays' ? 'Shoot Clays' : isHuntPlace(o.type) ? 'Start Hunt' : null
+    const { type } = this.stageOf(o)
+    const label = isCourt(type) ? 'Play Match' : type === 'watershack' ? 'Play Jet Ski Slalom' : type === 'clays' ? 'Shoot Clays' : isHuntPlace(type) ? 'Start Hunt' : null
     return label && { label, block: this.playBlock(o) }
   }
 

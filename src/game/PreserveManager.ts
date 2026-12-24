@@ -1,6 +1,7 @@
 import type { CourseManager } from './CourseManager'
 import type { EconomyManager } from './EconomyManager'
 import type { TerrainManager } from './TerrainManager'
+import { placeOf } from './levels'
 import { GRID, OBJECT_DEFS, Surface, isTree } from './types'
 import type { PlacedObject, Tile } from './types'
 
@@ -82,7 +83,7 @@ export class PreserveManager {
     const feeders = Math.min(25, stocked * 7)
     const { woods, high, water } = this.land
     // Feeders draw animals to woods, but cannot stand in for them.
-    return { rating: Math.round(woods + high + water + feeders * Math.min(1, woods / 12)), woods, high, water, feeders }
+    return { rating: Math.min(100, Math.round(woods + high + water + (feeders + this.economy.boost.habitat) * Math.min(1, woods / 12))), woods, high, water, feeders }
   }
 
   private survey(): void {
@@ -102,7 +103,7 @@ export class PreserveManager {
       if (isTree(o.type)) spread(o, 2, trees)
       else if (o.type === 'feeder') this.feederList.push(o)
       // Animals keep off the lawns around busy buildings, but do not mind the hunters' own.
-      else if (OBJECT_DEFS[o.type].building && OBJECT_DEFS[o.type].building!.category !== 'hunting') spread(o, 3, closed)
+      else if (OBJECT_DEFS[o.type].building && placeOf(o.type)?.dept !== 'hunting') spread(o, 3, closed)
       else if (o.type === 'tee' || o.type === 'pin') spread(o, 2, closed)
     }
     this.woodland = []

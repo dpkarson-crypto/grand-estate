@@ -10,9 +10,10 @@ import { Heap } from './Heap'
 import { rateHole } from './HoleRating'
 import type { HoleRating } from './HoleRating'
 import { TERRAINS } from './Landforms'
+import { courtHalf, isHunt, isRide, placeOf, spotsOf } from './levels'
 import type { TerrainManager } from './TerrainManager'
 import { GRID, OBJECT_DEFS, Surface, TREE_TYPES, isCourt, isLodging } from './types'
-import type { Archetype, Category, Hole, Need, ObjectType, PlacedObject, Tile, TileRect } from './types'
+import type { Archetype, BuildingDef, Category, Hole, Need, ObjectType, PlacedObject, Tile, TileRect } from './types'
 import { indoors, outdoors, turnout, weatherAt } from './Weather'
 import type { Weather } from './Weather'
 
@@ -269,11 +270,6 @@ export function rallyBall(seed: number, time: number): { along: number; across: 
   return { along: a.along + (b.along - a.along) * f, across: a.across + (b.across - a.across) * f, height }
 }
 
-/** Playing area as a share of the footprint, in tiles from the centre: along the court, then across. */
-export const COURT_HALF: Partial<Record<ObjectType, [number, number]>> = {
-  tennis: [1.5, 0.75], tennisgrass: [1.5, 0.75], tennisclay: [1.5, 0.75], padel: [1.25, 0.72], volleyball: [1.25, 0.8],
-}
-
 export interface Rally {
   id: number
   time: number
@@ -333,6 +329,9 @@ export interface Gathering {
 }
 
 const GOLFERS_PER_HOLE = 8
+/** Above this many stars, the club draws people with more to spend: this share more for each star. */
+const RICH_STARS = 3
+const RICHER = 0.6
 const SCENERY_RADIUS = 3
 const LOOK: Record<Archetype, { shirts: string[]; hat: string }> = {
   member: { shirts: ['#ffffff', '#2f6fd0', '#e4572e', '#35a07a'], hat: '#ffffff' },
@@ -347,6 +346,8 @@ const GOLF_LIKING: Record<Archetype, number> = { member: 2, yachter: 0.7, vacati
 /** Chance of wanting a room for the night. */
 const STAYS_OVER: Record<Archetype, number> = { member: 0.12, yachter: 0.6, vacationer: 0.8, outdoorsman: 0.95, spectator: 0.12, athlete: 0.4 }
 const SURCHARGE_TOLERANCE: Record<Archetype, number> = { member: 0.12, yachter: 0.45, vacationer: -0.05, outdoorsman: 0.15, spectator: 0, athlete: 0 }
+
+const HOLDS: Partial<Record<Pose, Prop>> = { swing: 'club', putt: 'club', aim: 'gun', racket: 'racket' }
 
 /** Chairs and loungers in model space, with the way each faces. */
 const SEATS: Partial<Record<ObjectType, { pose: Pose; at: [number, number, number][] }>> = {
@@ -422,6 +423,28 @@ export class AgentManager {
     return this.ratings.get(holeId) ?? { quality: 0, tip: '' }
   }
 
+  /** How a building trades at its present level. Only for places that take guests. */
+  private termsOf(o: PlacedObject): BuildingDef {
+    return this.course.termsOf(o)!
+  }
+
+  /** The standard price at a building, with what its department's services add. */
+  feeOf(o: PlacedObject): number {
+    const place = placeOf(o.type)
+    return this.termsOf(o).price * (1 + (place ? this.economy.boost.fee[place.dept] : 0))
+  }
+
+  /** The standard green fee for a hole today. */
+  golfFee(holeId: number): number {
+    return greenFee(this.playingQuality(holeId)) * (1 + this.economy.boost.fee.golf)
+  }
+
+  /** Share of wear that a department's own crews prevent. */
+  careFor(type: ObjectType): number {
+    const place = placeOf(type)
+    return place ? this.economy.boost.care[place.dept] : 0
+  }
+
   /** Hole quality after wear. This is what golfers pay for. */
   playingQuality(holeId: number): number {
     return this.ratingOf(holeId).quality * (0.45 + 0.55 * (this.economy.conditionOf(holeId) / 100))
@@ -438,7 +461,7 @@ export class AgentManager {
     let taken = 0
     for (const o of this.running()) {
       if (!isLodging(o.type)) continue
-      total += OBJECT_DEFS[o.type].building!.capacity
+      total += this.termsOf(o).capacity
       taken += this.statsOf(o.id).inUse
     }
     return { total, taken }
@@ -453,16 +476,19 @@ export class AgentManager {
     let vacationer = 1
     let outdoorsman = 0
     let lodge = false
+    const { draw } = this.economy.boost
     for (const o of this.running()) {
-      const def = OBJECT_DEFS[o.type].building
+      const def = this.course.termsOf(o)
       if (!def) continue
-      if (def.category === 'hunting') {
-        if (o.type === 'lodge') lodge = true
-        else outdoorsman += o.type === 'clays' ? 2.5 : 1.5
-      } else if (def.category === 'racket' || o.type === 'clubhouse') member += def.draw
-      else vacationer += def.draw
+      const place = placeOf(o.type)
+      const pull = def.draw * (1 + (place ? draw[place.dept] : 0))
+      if (place?.dept === 'hunting') {
+        if (def.lodging) lodge = true
+        outdoorsman += pull || (o.type === 'lodge' ? 0 : o.type === 'clays' ? 2.5 : 1.5)
+      } else if (place?.dept === 'racket' || (place?.dept === 'golf' && o.type !== 'restaurant' && o.type !== 'proshop')) member += pull
+      else vacationer += pull
     }
-    for (const h of this.course.holes) member += 3 + this.playingQuality(h.id) * 0.09
+    for (const h of this.course.holes) member += (3 + this.playingQuality(h.id) * 0.09) * (1 + draw.golf)
     const pull = (0.35 + (this.economy.state.rating / 100) * 1.3) * (0.85 + (this.economy.stars - 1) * 0.12)
     const crowd = this.gathering
     const { club } = this.economy.state
@@ -475,8 +501,8 @@ export class AgentManager {
     return {
       member: member * by('golf'),
       vacationer: vacationer * by('holiday'),
-      outdoorsman: lodge ? (3 + outdoorsman) * (0.5 + this.habitat / 100) * by('sport') : 0,
-      spectator: crowd?.spectators ?? 0,
+      outdoorsman: lodge ? (3 + outdoorsman) * (1 + draw.hunting) * (0.5 + this.habitat / 100) * by('sport') : 0,
+      spectator: (crowd?.spectators ?? 0) * (1 + this.economy.boost.crowd),
       athlete: crowd?.athletes ?? 0,
     }
   }
@@ -499,8 +525,8 @@ export class AgentManager {
     for (const g of this.guests) {
       const room = this.course.objects.get(g.roomId)
       if (!room || --g.nights <= 0) continue
-      const def = OBJECT_DEFS[room.type].building!
-      this.take(g, room.id, def.category, this.economy.priceOf(def.category, def.price, room.id))
+      const { category } = this.termsOf(room)
+      this.take(g, room.id, category, this.economy.priceOf(category, this.feeOf(room), room.id))
       if (this.serve(room.type).missing) g.mood -= 6
     }
     for (const s of this.stats.values()) {
@@ -635,8 +661,8 @@ export class AgentManager {
       energy: 75 + r() * 25,
       hunger: 45 + r() * 45,
       fun: 35 + r() * 30,
-      mood: 58,
-      wallet: least + r() * (most - least),
+      mood: 58 + this.economy.boost.welcome,
+      wallet: (least + r() * (most - least)) * (1 + Math.max(0, this.economy.stars - RICH_STARS) * RICHER),
       activity: 'idle',
       timer: r(),
       plans: 4 + Math.floor(r() * 3),
@@ -680,13 +706,14 @@ export class AgentManager {
       g.mood -= 2
       return this.want(g.kind === 'yachter' ? 'a waterfront villa' : 'somewhere to stay the night')
     }
-    const free = all.filter((o) => this.statsOf(o.id).inUse < OBJECT_DEFS[o.type].building!.capacity)
+    const free = all.filter((o) => this.statsOf(o.id).inUse < this.termsOf(o).capacity)
     if (!free.length) return this.want('more rooms')
-    const score = new Map(free.map((o) => [o, likes(o) * (0.6 + this.random() * 0.8)]))
+    const score = new Map(free.map((o) => [o, likes(o) * (0.9 + this.course.levelOf(o) * 0.1) * (0.6 + this.random() * 0.8)]))
     const room = free.reduce((a, b) => (score.get(b)! > score.get(a)! ? b : a))
-    const def = OBJECT_DEFS[room.type].building!
-    g.wallet += def.price * 1.6
-    if (!this.pay(g, room.id, def.category, def.price)) return
+    const def = this.termsOf(room)
+    const fee = this.feeOf(room)
+    g.wallet += fee * 1.6
+    if (!this.pay(g, room.id, def.category, fee)) return
     if (this.economy.conditionOf(room.id) < SHABBY) {
       g.mood -= 6
       this.think(g, 'bad', 'This room needs cleaning')
@@ -846,7 +873,7 @@ export class AgentManager {
     }
     this.setOff(g, found.id)
     const place = this.course.objects.get(found.id)
-    if (place && (isCourt(place.type) || place.type === 'volleyball')) this.findPartner(g, place)
+    if (place && courtHalf(place.type)) this.findPartner(g, place)
   }
 
   private golfAppeal(g: Guest, h: Hole): number {
@@ -858,7 +885,7 @@ export class AgentManager {
   }
 
   private appeal(g: Guest, o: PlacedObject): number {
-    const def = OBJECT_DEFS[o.type].building!
+    const def = this.termsOf(o)
     const like = def.likes[g.kind] ?? def.likes.base
     if (like < 0.1 || this.closed.has(o.id)) return 0
     const food = def.category === 'food'
@@ -868,14 +895,14 @@ export class AgentManager {
       return 0
     }
     // Night-time swimming and jet skiing are off the menu.
-    if (def.openAir && !isCourt(o.type) && o.type !== 'beachbar' && (this.economy.hour > 20 || this.economy.hour < 7)) return 0
+    if (def.openAir && !isCourt(o.type) && def.category !== 'food' && o.type !== 'firepit' && (this.economy.hour > 20 || this.economy.hour < 7)) return 0
     if (food && g.hunger > 82) return 0
     let need = 0
     for (const [n, points] of Object.entries(def.gives) as [Need, number][]) if (points > 0) need += (points / 100) * (1 - g[n] / 100) ** 1.4 * 2
     const novelty = g.visited.has(o.id) ? 0.4 : 1
     const shabby = this.economy.conditionOf(o.id) < SHABBY ? 0.65 : 1
     const sky = def.openAir ? outdoors(this.sky()) : indoors(this.sky())
-    return this.weigh(g, o, sky * (need * (0.4 + like * 0.6) + like * 0.32 * novelty) * shabby)
+    return this.weigh(g, o, sky * (need * (0.4 + like * 0.6) + like * 0.32 * novelty) * shabby * (0.94 + this.course.levelOf(o) * 0.06))
   }
 
   /** Nearer is better, with some whim. */
@@ -900,7 +927,7 @@ export class AgentManager {
     } else if (g.kind === 'vacationer' && g.fun < 35) {
       this.want('a pool, a beach or a spa')
       g.mood -= 1.5
-    } else if (g.kind === 'outdoorsman' && ![...this.running()].some((o) => o.type === 'treestand' || o.type === 'duckblind')) {
+    } else if (g.kind === 'outdoorsman' && ![...this.running()].some((o) => isHunt(o.type))) {
       this.want('a hunting stand or blind')
       g.mood -= 2
     }
@@ -937,17 +964,17 @@ export class AgentManager {
       return this.free(g)
     }
     if (hole) return this.teeOff(g, hole, place)
-    if (isCourt(place.type) || place.type === 'volleyball') return this.joinCourt(g, place)
+    if (courtHalf(place.type)) return this.joinCourt(g, place)
 
-    const def = OBJECT_DEFS[place.type].building!
+    const def = this.termsOf(place)
     g.guided = false
-    if (place.type === 'treestand' || place.type === 'duckblind') g.guided = this.callGuide(g)
-    if (this.soldOut(g, place) || !this.pay(g, place.id, def.category, def.price * (g.guided ? GUIDED_FEE : 1))) return this.free(g)
+    if (isHunt(place.type)) g.guided = this.callGuide(g)
+    if (this.soldOut(g, place) || !this.pay(g, place.id, def.category, this.feeOf(place) * (g.guided ? GUIDED_FEE : 1))) return this.free(g)
     this.provide(g, place)
-    this.wearOut(place.id, def.category === 'hunting' ? VISIT_WEAR.hunting : VISIT_WEAR.other)
+    this.wearOut(place.id, (isHunt(place.type) || place.type === 'clays' ? VISIT_WEAR.hunting : VISIT_WEAR.other) * (1 - this.careFor(place.type)))
     g.activity = 'use'
     g.timer = def.stay * (0.8 + this.random() * 0.4)
-    if (place.type === 'watershack') return this.startRide(g, place)
+    if (isRide(place.type)) return this.startRide(g, place)
     this.settle(g, place)
   }
 
@@ -970,14 +997,26 @@ export class AgentManager {
 
   /** Take a seat, a lounger or a shooting position, or go indoors. */
   private settle(g: Guest, place: PlacedObject): void {
-    if (OBJECT_DEFS[place.type].building!.category === 'hunting') {
+    if (place.type === 'treestand' || place.type === 'duckblind' || place.type === 'clays') {
       const p = toWorld(place, place.type === 'clays' ? (this.random() - 0.5) * 1.2 : 0, place.type === 'clays' ? 0.7 : 0)
       Object.assign(g, { shownX: p.x, shownZ: p.z, heading: (place.turn * Math.PI) / 2 - Math.PI / 2, pose: 'aim', prop: 'gun' })
       return
     }
+    const spots = spotsOf(place.type)
     const seats = SEATS[place.type]
     const taken = new Set(this.guests.filter((o) => o !== g && o.targetId === place.id && o.activity === 'use').map((o) => o.seat))
-    g.seat = seats ? seats.at.findIndex((_, i) => !taken.has(i)) : -1
+    g.seat = (spots ?? seats?.at)?.findIndex((_, i) => !taken.has(i)) ?? -1
+    if (spots) {
+      const spot = spots[g.seat]
+      // Anyone past the last seat outside goes in.
+      if (!spot) {
+        g.visible = false
+        return
+      }
+      const p = toWorld(place, spot.x, spot.z)
+      Object.assign(g, { shownX: p.x, shownZ: p.z, heading: spot.face + (place.turn * Math.PI) / 2, pose: spot.pose, prop: HOLDS[spot.pose] ?? null })
+      return
+    }
     if (seats && g.seat >= 0) {
       const [x, z, facing] = seats.at[g.seat]
       const p = toWorld(place, x, z)
@@ -998,13 +1037,13 @@ export class AgentManager {
 
   /** Meet the needs a place meets, and form an opinion of it. */
   private enjoy(g: Guest, place: PlacedObject): void {
-    const def = OBJECT_DEFS[place.type].building!
+    const def = this.termsOf(place)
     for (const [need, points] of Object.entries(def.gives) as [Need, number][]) this.feel(g, need, points)
     g.mood += 2.5 + Math.min(5, def.price / 20)
     const condition = this.economy.conditionOf(place.id)
     if (condition < SHABBY) this.grumble(g, place.type)
-    if (place.type === 'treestand' || place.type === 'duckblind') {
-      const lucky = this.random() < 0.3 + this.habitat / 160
+    if (isHunt(place.type)) {
+      const lucky = this.random() < 0.3 + this.habitat / 160 + this.economy.boost.luck
       g.mood += (lucky ? 7 : -5) + (g.guided ? 6 : 0)
       this.think(g, lucky ? 'good' : 'bad', lucky ? (g.guided ? 'Superb guide!' : 'Great hunt!') : 'Not a thing out there')
       if (!lucky) this.want('better wildlife habitat')
@@ -1030,9 +1069,9 @@ export class AgentManager {
   // ---- Golf ----
 
   private teeOff(g: Guest, hole: Hole, tee: PlacedObject): void {
-    if (!this.pay(g, hole.id, 'golf', greenFee(this.playingQuality(hole.id)))) return this.free(g)
+    if (!this.pay(g, hole.id, 'golf', this.golfFee(hole.id))) return this.free(g)
     // Without seed and sand, divots stay unrepaired. Rain does some of the work.
-    this.wearOut(hole.id, VISIT_WEAR.hole * (this.serve('tee').missing ? 2.5 : 1) * (1 - this.sky().rain * 0.4))
+    this.wearOut(hole.id, VISIT_WEAR.hole * (this.serve('tee').missing ? 2.5 : 1) * (1 - this.sky().rain * 0.4) * (1 - this.economy.boost.care.golf))
     const c = this.course.centerOf(tee)
     const pin = this.course.objects.get(hole.pinId)
     if (pin) g.heading = Math.atan2(pin.z - tee.z, pin.x - tee.x)
@@ -1065,7 +1104,7 @@ export class AgentManager {
 
   private joinCourt(g: Guest, court: PlacedObject): void {
     const waiting = this.guests.filter((o) => o.activity === 'wait' && o.targetId === court.id).length
-    const half = COURT_HALF[court.type]!
+    const half = courtHalf(court.type)!
     const p = toWorld(court, -half[0] * 0.5 + waiting * 0.35, half[1] + 0.28)
     Object.assign(g, { shownX: p.x, shownZ: p.z, heading: (court.turn * Math.PI) / 2 - Math.PI / 2, pose: 'stand', prop: court.type === 'volleyball' ? null : 'racket', activity: 'wait', timer: 22 })
   }
@@ -1092,10 +1131,11 @@ export class AgentManager {
       const rally = this.rallies.get(id)
       if (!rally && queue.length < 2 && !coached) continue
       const joining = rally && rally.players.length % 2 === 0 ? queue.slice(0, queue.length - (queue.length % 2)) : queue.slice(0, coached ? 4 : queue.length - (queue.length % 2))
-      const def = OBJECT_DEFS[court.type].building!
+      const def = this.termsOf(court)
       const club = isCourt(court.type) && this.has('racketclub') ? PAVILION_FEE : 1
+      const fee = this.feeOf(court) * club + (coached ? CLINIC_FEE : 0)
       for (const g of joining) {
-        if (!this.pay(g, id, def.category, def.price * club + (coached ? CLINIC_FEE : 0))) {
+        if (!this.pay(g, id, def.category, fee)) {
           this.free(g)
           continue
         }
@@ -1105,7 +1145,7 @@ export class AgentManager {
         this.rallies.set(id, match)
         match.players.push(g.id)
         g.activity = 'rally'
-        this.wearOut(id, court.type === 'tennisgrass' ? VISIT_WEAR.grassCourt : court.type === 'tennisclay' ? VISIT_WEAR.clayCourt : VISIT_WEAR.court)
+        this.wearOut(id, (court.type === 'tennisgrass' || court.type === 'centrecourt' ? VISIT_WEAR.grassCourt : court.type === 'tennisclay' ? VISIT_WEAR.clayCourt : VISIT_WEAR.court) * (1 - this.careFor(court.type)))
       }
     }
 
@@ -1131,7 +1171,7 @@ export class AgentManager {
 
   /** Run each player to where their next shot will land. */
   private pose(rally: Rally, court: PlacedObject, players: (Guest | undefined)[], dt: number): void {
-    const half = COURT_HALF[court.type]!
+    const half = courtHalf(court.type)!
     const shot = Math.floor(rally.time / SHOT_SECONDS)
     players.forEach((g, i) => {
       if (!g) return
