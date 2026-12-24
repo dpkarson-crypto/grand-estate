@@ -344,7 +344,7 @@ describe('traffic', () => {
     return world
   }
 
-  it('keeps vehicles apart and moving when it is busy', () => {
+  it('keeps vehicles apart, and never in a queue, when it is busy', () => {
     const { traffic, run, arrive } = busy()
     let [t, near, seen, longest] = [0, 0, 0, 0]
     const still = new Map<number, number>()
@@ -363,7 +363,7 @@ describe('traffic', () => {
     expect(traffic.vehicles.filter((v) => v.stage === 'parked').length).toBeGreaterThan(5)
     expect(seen).toBeGreaterThan(5000)
     expect(near / seen).toBeLessThan(0.004)
-    expect(longest).toBeLessThan(20)
+    expect(longest).toBeLessThan(6)
   })
 
   it('runs shuttles only while they are switched on', () => {

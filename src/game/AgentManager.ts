@@ -249,7 +249,7 @@ const VALET_PATIENCE = 30
 /** Room to leave behind the bike in front, from middle to middle. */
 const BIKE_GAP = 0.8
 /** Seconds before a rider squeezes past others who are in each other's way. */
-const SQUEEZE = 2.5
+const SQUEEZE = 1.2
 
 export function newPerson(id: number, x: number, z: number, shirt: string, hat: string): Person {
   return { id, x, z, shownX: x, shownZ: z, heading: Math.PI / 2, visible: true, moving: false, pose: 'stand', prop: null, shirt, hat, route: null, leg: 0, goal: '', tripTime: 0 }

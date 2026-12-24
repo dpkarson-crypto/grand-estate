@@ -58,8 +58,10 @@ export interface Vehicle {
   waited: number
   /** The road tile of the kerb it has to itself, or -1. */
   kerb: number
-  /** Seconds spent waiting for a kerb. */
-  turned: number
+  /** Seconds spent standing in traffic. */
+  still: number
+  /** Slipping out of sight, to finish its trip there. */
+  fading: boolean
   /** How far short of the kerb it waits. */
   back: number
   /** Seconds spent waiting to enter a junction. */
@@ -91,13 +93,17 @@ const SHUTTLE_STOPS = 3
 const SHUTTLE_ROAD = 24
 const WAITS = 2.6
 const VALET_FEE = 35
-/** How far back to wait at least while the kerb is taken, and for how long at most. */
+/** How far back to stop at least while the kerb is taken. */
 const KERB_BACK = 2.5
-const KERB_PATIENCE = 12
 /** Longest wait to enter a junction. */
 const BOX_PATIENCE = 12
-/** Cars on their way to one kerb at a time. Beyond that, guests are set down elsewhere or walk in. */
-const KERB_QUEUE = 3
+/** Cars for one door set off at least this many seconds apart, and no more than this many at once, so that they never queue. */
+const APART = 7
+const KERB_CARS = 2
+/** Seconds a vehicle may stand behind another before it finishes its trip some other way. */
+const STANDS = 1.5
+/** Longest a car stops for people on a crossing. */
+const YIELDS = 4
 /** Seconds a car takes to let its guests out. */
 const SETS_DOWN = 1.8
 /** The valet sets off once a whole party is this near to the stand. */
@@ -128,6 +134,8 @@ export class Traffic {
   private valet = -1
   private valetTile = -1
   private clock = 0
+  /** When a car last set off for each door. */
+  private sentTo = new Map<number, number>()
   private seen = ''
   private nextId = 1
   private readonly terrain: TerrainManager
@@ -152,6 +160,7 @@ export class Traffic {
 
   reset(): void {
     this.vehicles = []
+    this.sentTo.clear()
     this.agents.enRoute = 0
     this.agents.finder.taken = new Set()
     this.seen = ''
@@ -202,7 +211,7 @@ export class Traffic {
   private backFrom(v: Vehicle): number {
     const end = v.along[v.along.length - 1]
     const half = VEHICLE_LENGTH[v.kind] / 2
-    for (let d = KERB_BACK; d < 12 && d < end; d += 0.3) if (![-half, 0, half].some((k) => this.inBox(this.pointAt(v, end - d + k)))) return d
+    for (let d = KERB_BACK; d < 7 && d < end; d += 0.3) if (![-half, 0, half].some((k) => this.inBox(this.pointAt(v, end - d + k)))) return d
     return 5
   }
 
@@ -234,8 +243,9 @@ export class Traffic {
     let near = Infinity
     for (const t of tilesIn({ x: rect.x - KERB, z: rect.z - KERB, w: rect.w + KERB * 2, d: rect.d + KERB * 2 })) {
       if (!inMap(t.x, t.z) || !this.road[t.z * GRID + t.x]) continue
-      // Better not to stop on a crossing.
-      const far = Math.hypot(t.x + 0.5 - door.x, t.z + 0.5 - door.z) + (crossing[t.z * GRID + t.x] ? 2.5 : 0)
+      // Do not stop on a crossing, nor with an end over one.
+      const over = [0, 1, -1, GRID, -GRID].findIndex((k) => crossing[t.z * GRID + t.x + k])
+      const far = Math.hypot(t.x + 0.5 - door.x, t.z + 0.5 - door.z) + (over === 0 ? 6 : over > 0 ? 2 : 0)
       if (far < near) [tile, near] = [t.z * GRID + t.x, far]
     }
     return tile
@@ -487,7 +497,7 @@ export class Traffic {
 
   private vehicle(kind: VehicleKind, tile: number, color: string): Vehicle {
     const { x, z } = middle(tile)
-    return { id: this.nextId++, kind, color, x, z, heading: 0, speed: 0, shown: 0, line: [{ x, z }], along: [0], gone: 0, tiles: [tile], timer: 0, held: 0, party: [], stage: 'new', lot: -1, bay: -1, owners: [], called: false, stood: 0, yard: [Infinity, Infinity], raised: 0, waited: 0, kerb: -1, turned: 0, back: 5, boxed: 0, queued: -Infinity, riders: [], stop: 0 }
+    return { id: this.nextId++, kind, color, x, z, heading: 0, speed: 0, shown: 0, line: [{ x, z }], along: [0], gone: 0, tiles: [tile], timer: 0, held: 0, party: [], stage: 'new', lot: -1, bay: -1, owners: [], called: false, stood: 0, yard: [Infinity, Infinity], raised: 0, waited: 0, kerb: -1, still: 0, fading: false, back: 5, boxed: 0, queued: -Infinity, riders: [], stop: 0 }
   }
 
   // ---- Arrivals ----
@@ -504,7 +514,7 @@ export class Traffic {
       return true
     }
     if (cars.length >= MAX_CARS) return false
-    const drops = this.stops.filter((s) => s.drop > 0 && s.tile !== this.entry && this.queueAt(s.tile) < KERB_QUEUE)
+    const drops = this.stops.filter((s) => s.drop > 0 && s.tile !== this.entry && this.queueAt(s.tile) < KERB_CARS && this.clock - (this.sentTo.get(s.tile) ?? -Infinity) >= APART)
     if (!drops.length) return false
     let roll = this.random() * drops.reduce((sum, s) => sum + s.drop, 0)
     const drop = drops.find((s) => (roll -= s.drop) < 0) ?? drops[0]
@@ -517,6 +527,7 @@ export class Traffic {
     v.stage = 'new'
     v.party.push(kind)
     v.timer = 1.5
+    this.sentTo.set(drop.tile, this.clock)
     this.agents.enRoute++
     this.vehicles.push(v)
     return true
@@ -574,7 +585,21 @@ export class Traffic {
         if (!this.arrived(v)) done.add(v)
         continue
       }
+      if (v.fading) {
+        v.shown = Math.max(0, v.shown - dt * 3)
+        // It comes back into view once there is room for it.
+        if (!v.shown && (!this.calls(v) || this.clear(v, v.line[v.line.length - 1])) && !this.finish(v)) done.add(v)
+        continue
+      }
       this.move(v, dt)
+      // Nobody queues.
+      const over = v.speed < 0.1 && this.under(v, streetsOf(this.terrain).crossing).length > 0
+      v.still = v.speed < 0.1 && (over || !v.waited) ? v.still + dt : 0
+      if (v.still < (over ? STANDS / 2 : STANDS)) continue
+      v.still = 0
+      // Close to the door is good enough.
+      if (this.calls(v) && !this.blocks(v) && v.along[v.along.length - 1] - v.gone < 6) this.stopHere(v)
+      else v.fading = true
     }
     if (done.size) this.vehicles = this.vehicles.filter((v) => !done.has(v))
   }
@@ -582,7 +607,7 @@ export class Traffic {
   /** Whether nothing is on the road near a spot. */
   private clear(v: Vehicle, { x, z }: Spot): boolean {
     return !this.vehicles.some((o) => {
-      if (o === v || o.stage === 'parked' || o.stage === 'new') return false
+      if (o === v || o.stage === 'parked' || o.stage === 'new' || (o.fading && !o.shown)) return false
       // Only one at a time in the lanes of a car park.
       const inYard = o.gone > o.yard[0] && o.gone < o.yard[1]
       return Math.hypot(o.x - x, o.z - z) < (inYard && v.stage === 'parked' ? 4 : 1.7)
@@ -595,7 +620,7 @@ export class Traffic {
     if (!stand || this.valetTile < 0 || !owners.every((g) => g.activity === 'leave' && g.valetId === stand.id)) return false
     for (const g of owners) g.car ??= 'coming'
     const { x, z } = centre(this.course.rectOf(stand))
-    v.called = owners.every((g) => Math.hypot(g.x - x, g.z - z) < VALET_CALL) && this.queueAt(this.valetTile) < KERB_QUEUE
+    v.called = owners.every((g) => Math.hypot(g.x - x, g.z - z) < VALET_CALL) && this.queueAt(this.valetTile) < KERB_CARS
     return v.called
   }
 
@@ -660,16 +685,11 @@ export class Traffic {
   private roomFor(v: Vehicle, left: number, dt: number): number {
     const brake = (room: number) => Math.sqrt(2 * ACCELERATION * Math.max(0, room))
     let top = Infinity
-    // One at a time at the kerb. The next waits a little way back.
+    // One at a time at the kerb. The next sets down a little way back.
     if (this.calls(v) && left < v.back + 0.8 && !this.takeKerb(v)) {
-      if (v.turned < KERB_PATIENCE) {
-        top = brake(left - v.back)
-        if (v.speed < 0.3) {
-          v.turned += dt
-          v.queued = this.clock
-        }
-      }
-    } else v.turned = 0
+      top = brake(left - v.back)
+      if (v.speed < 0.3 && !this.blocks(v)) this.stopHere(v)
+    }
     const { other, room, box } = this.onTheWay(v)
     // Do not enter a junction without room to leave it.
     if (box < Infinity && v.boxed < BOX_PATIENCE) {
@@ -744,6 +764,27 @@ export class Traffic {
     }).length
   }
 
+  /** Whether any of it is over a crossing or junction. */
+  private blocks(v: Vehicle): boolean {
+    const half = VEHICLE_LENGTH[v.kind] / 2
+    return [-half, 0, half].some((k) => this.inBox({ x: v.x + Math.cos(v.heading) * k, z: v.z + Math.sin(v.heading) * k }))
+  }
+
+  /** Let people out or in where it stands. */
+  private stopHere(v: Vehicle): void {
+    v.speed = 0
+    this.follow(v, [{ x: v.x, z: v.z }])
+  }
+
+  /** The end of a trip out of sight: in its bay, or gone. */
+  private finish(v: Vehicle): boolean {
+    v.fading = false
+    if (v.stage === 'out' || v.stage === 'back') return false
+    v.gone = v.along[v.along.length - 1]
+    Object.assign(v, this.pointAt(v, v.gone), { shown: 0.01 })
+    return this.arrived(v)
+  }
+
   /** Claim the kerb a vehicle is heading for, unless another has one close by. */
   private takeKerb(v: Vehicle): boolean {
     const to = v.tiles[v.tiles.length - 1]
@@ -788,7 +829,7 @@ export class Traffic {
     }
     // People on a crossing go first, but not for ever.
     const gap = back ? Infinity : this.toCrossing(v)
-    if (gap < Infinity && v.waited < 9) {
+    if (gap < Infinity && v.waited < YIELDS) {
       top = Math.min(top, Math.sqrt(2 * ACCELERATION * Math.max(0, gap - 0.35)))
       if (v.speed < 0.3) v.waited += dt
     } else if (gap === Infinity) v.waited = Math.max(0, v.waited - dt)
@@ -811,7 +852,7 @@ export class Traffic {
     v.raised += Math.max(-dt * 0.12, Math.min(dt * 0.12, (inside ? 0.05 : 0) - v.raised))
     v.shown = v.stage === 'out' && left < 1.2 ? Math.max(0, left / 1.2) : v.stage === 'bay' && lot?.indoors ? Math.min(1, v.shown + dt * 2.5, left) : Math.min(1, v.shown + dt * 2.5)
     for (const { guest } of v.riders) [guest.x, guest.z] = [v.x, v.z]
-    if (v.kind === 'shuttle' && v.speed > 1 && left > 4) this.hail(v)
+    if (v.kind === 'shuttle' && v.speed > 1 && left > 4 && !this.blocks(v)) this.hail(v)
   }
 
   /** At the end of a drive. Returns false when the vehicle is finished with. */
