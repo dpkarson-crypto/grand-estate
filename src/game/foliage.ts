@@ -87,45 +87,84 @@ function dice(seed: number): () => number {
   }
 }
 
-export function pineGeometry(): THREE.BufferGeometry {
+/** Each tree comes in full, and in a light version for the distance. */
+export function pineGeometry(light = false): THREE.BufferGeometry {
   const roll = dice(11)
   const parts = [trunk([v(0, -0.1, 0), v(0.01, 0.5, 0), v(0, 1.2, 0.01), v(0, 1.95, 0)], [0.075, 0.055, 0.034, 0.006], '#5e4734')]
-  const whorls = 19
+  const whorls = light ? 8 : 19
   for (let i = 0; i < whorls; i++) {
     const t = i / (whorls - 1)
     const y = 0.32 + t * 1.55
     const reach = 0.6 * (1 - t) ** 0.8 + 0.1
-    const count = Math.round(8 - t * 3.5)
+    const count = light ? 5 : Math.round(8 - t * 3.5)
     for (let k = 0; k < count; k++) {
       const a = ((k + roll() * 0.6) / count) * Math.PI * 2 + i * 1.1
       const r = reach * (0.78 + roll() * 0.4)
       const dir = v(Math.cos(a), 0, Math.sin(a))
       const lift = 0.1 + t * 0.35
-      const points = [0, 0.5, 1].map((s) => dir.clone().multiplyScalar(r * s).setY(y + r * (lift * s - (0.55 - t * 0.35) * s * s)))
+      const points = (light ? [0, 1] : [0, 0.5, 1]).map((s) => dir.clone().multiplyScalar(r * s).setY(y + r * (lift * s - (0.55 - t * 0.35) * s * s)))
       const side = v(-dir.z, (roll() - 0.5) * 0.7, dir.x).normalize()
       const shade = (0.62 + t * 0.4) * (0.88 + roll() * 0.24)
-      parts.push(card('pine', points, side, r * 0.95 + 0.06, new THREE.Color(shade * 1.3, shade * 1.12, shade * 0.85), v(0, y - 0.25, 0), 0.35))
+      parts.push(card('pine', points, side, r * (light ? 1.35 : 0.95) + 0.06, new THREE.Color(shade * 1.3, shade * 1.12, shade * 0.85), v(0, y - 0.25, 0), 0.35))
     }
   }
   return mergeGeometries(parts)
 }
 
-export function palmGeometry(): THREE.BufferGeometry {
+export function palmGeometry(light = false): THREE.BufferGeometry {
   const roll = dice(29)
   const spine = [0, 0.2, 0.4, 0.6, 0.8, 1].map((t) => v(0.24 * t * t, -0.08 + 1.55 * t, 0.03 * Math.sin(t * 3)))
   const top = spine.at(-1)!
   const parts = [trunk(spine, [0.085, 0.056, 0.05, 0.047, 0.045, 0.05], '#8a7a66', 8)]
-  for (let i = 0; i < 19; i++) {
+  const fronds = light ? 9 : 19
+  for (let i = 0; i < fronds; i++) {
     const a = i * 2.39996 + roll() * 0.3
-    const age = i / 18
+    const age = i / (fronds - 1)
     const r = 0.66 + roll() * 0.16
     const dir = v(Math.cos(a), 0, Math.sin(a))
     // Young fronds stand up in the middle, and old ones hang.
     const rise = 0.95 - age * 0.95
-    const points = [0, 0.25, 0.5, 0.75, 1].map((s) => top.clone().addScaledVector(dir, r * s * (0.75 + age * 0.25 - s * 0.1)).add(v(0, r * (rise * s - (0.75 + age * 0.3) * s * s), 0)))
+    const points = (light ? [0, 0.5, 1] : [0, 0.25, 0.5, 0.75, 1]).map((s) => top.clone().addScaledVector(dir, r * s * (0.75 + age * 0.25 - s * 0.1)).add(v(0, r * (rise * s - (0.75 + age * 0.3) * s * s), 0)))
     const side = v(-dir.z, (roll() - 0.5) * 0.3, dir.x).normalize()
     const shade = 1.08 - age * 0.34 + (roll() - 0.5) * 0.12
-    parts.push(card('palm', points, side, 0.34, new THREE.Color(shade, shade, shade * 0.9), top.clone().add(v(0, -0.35, 0)), 1))
+    parts.push(card('palm', points, side, light ? 0.5 : 0.34, new THREE.Color(shade, shade, shade * 0.9), top.clone().add(v(0, -0.35, 0)), 1))
+  }
+  return mergeGeometries(parts)
+}
+
+/** A broad oak with a rounded crown. */
+export function oakGeometry(light = false): THREE.BufferGeometry {
+  const roll = dice(83)
+  const parts = [trunk([v(0, -0.1, 0), v(0.02, 0.3, 0.01), v(0, 0.75, 0), v(0.02, 1.15, 0)], [0.12, 0.08, 0.06, 0.02], '#5a4a3a')]
+  const middle = v(0, 0.95, 0)
+  if (!light) for (let i = 0; i < 5; i++) {
+    const a = i * 1.26 + roll()
+    parts.push(trunk([v(0, 0.45 + i * 0.05, 0), v(Math.cos(a) * 0.2, 0.75, Math.sin(a) * 0.2), v(Math.cos(a) * 0.42, 1.0, Math.sin(a) * 0.42)], [0.045, 0.03, 0.01], '#5a4a3a', 5))
+  }
+  const sprays = light ? 20 : 84
+  for (let i = 0; i < sprays; i++) {
+    const up = 1 - (1.65 * (i + 0.5)) / sprays
+    const a = i * 2.39996
+    const flat = Math.sqrt(Math.max(0, 1 - up * up))
+    // Uneven boughs keep the outline from looking like a ball.
+    const lump = 0.84 + 0.2 * Math.sin(a * 2 + up * 5) + roll() * 0.12
+    const dir = v(Math.cos(a) * flat, up * 0.78, Math.sin(a) * flat)
+    const root = middle.clone().addScaledVector(dir, 0.3 * lump)
+    const tip = middle.clone().addScaledVector(dir, 0.68 * lump).add(v(0, -0.05, 0))
+    const shade = (0.6 + (up + 1) * 0.2) * (0.86 + roll() * 0.28)
+    parts.push(card('leaves', [root, tip], v(-dir.z, (roll() - 0.5) * 1.1, dir.x + 0.01).normalize(), light ? 0.62 : 0.4, new THREE.Color(shade * 0.92, shade, shade * 0.7), middle, 0.35))
+  }
+  return mergeGeometries(parts)
+}
+
+/** A saguaro with a few raised arms. */
+export function cactusGeometry(light = false): THREE.BufferGeometry {
+  const sides = light ? 6 : 10
+  const stem = (points: THREE.Vector3[], r: number) => trunk(points, points.map((_, i) => (i === points.length - 1 ? 0.012 : i === points.length - 2 ? r * 0.8 : r)), '#7d9a5c', sides)
+  const parts = [stem([v(0, -0.1, 0), v(0, 0.5, 0), v(0.01, 1.0, 0), v(0.01, 1.2, 0), v(0.01, 1.27, 0)], 0.085)]
+  for (const [a, from, reach, top] of [[0.4, 0.5, 0.24, 0.95], [3.3, 0.38, 0.22, 0.78], [2.0, 0.68, 0.18, 0.98]]) {
+    const [c, s] = [Math.cos(a), Math.sin(a)]
+    parts.push(stem([v(c * 0.05, from, s * 0.05), v(c * reach * 0.8, from + 0.03, s * reach * 0.8), v(c * reach, from + 0.12, s * reach), v(c * reach, top - 0.06, s * reach), v(c * reach, top, s * reach)], 0.05))
   }
   return mergeGeometries(parts)
 }

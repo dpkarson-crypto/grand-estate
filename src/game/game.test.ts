@@ -68,7 +68,7 @@ const farCup = { x: 999, z: 999 }
 describe('TerrainManager', () => {
   it('generates a sound island from any seed', () => {
     for (let seed = 7; seed < 1e6; seed += 66667) {
-      const t = new TerrainManager(seed)
+      const t = new TerrainManager({ kind: 'islands', seed })
       for (let i = 0; i <= GRID; i++) {
         for (const h of [t.vertexHeight(0, i), t.vertexHeight(GRID, i), t.vertexHeight(i, 0), t.vertexHeight(i, GRID)]) expect(h).toBeLessThan(-1.8)
       }
@@ -320,7 +320,8 @@ describe('WorldState', () => {
   })
 
   it('opens a version 2 estate with staff, trophies and events starting fresh', () => {
-    const now = JSON.parse(serializeWorld(builtWorld().capture()))
+    const state = builtWorld().capture()
+    const now = { ...JSON.parse(serializeWorld(state)), heights: Array(97 * 97).fill(1000), surfaces: Array(96 * 96).fill(0), objects: state.objects }
     const { staff: _s, condition: _c, tiers: _t, trophies: _r, shelf: _h, records: _e, prizeDays: _p, engraved: _g, events: _v, ...economy } = now.economy
     for (const c of ['racket', 'beach', 'hunting']) {
       delete economy.prices[c]
@@ -403,11 +404,12 @@ describe('WorldState', () => {
       [],
       { hello: 1 },
       { ...good, version: 99 },
-      { ...good, heights: good.heights.slice(1) },
-      { ...good, heights: good.heights.with(0, null) },
+      { ...good, heights: good.heights.slice(4) },
+      { ...good, heights: '!!' },
       { ...good, surfaces: good.surfaces.with(0, 40) },
-      { ...good, objects: [{ id: 1, type: 'toString', x: 1, z: 1 }] },
-      { ...good, objects: [...good.objects, good.objects[0]] },
+      { ...good, surfaces: good.surfaces.with(1, 60_000) },
+      { ...good, objects: { 'toString/0': [1, 1, 1] } },
+      { ...good, objects: { ...good.objects, 'pine/0': [1, 60, 60] } },
       { ...good, holes: [{ ...good.holes[0], pinId: good.holes[0].teeId }] },
     ]
     for (const b of broken) expect(() => parseWorld(JSON.stringify(b))).toThrow()

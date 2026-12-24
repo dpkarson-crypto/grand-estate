@@ -9,7 +9,7 @@ import { SidePanel } from './SidePanel'
 import type { Side } from './SidePanel'
 import { StatusBar } from './StatusBar'
 import { EventsDialog, LiveEvent, SummaryDialog } from './EventsDialog'
-import { SaveDialog } from './SaveDialog'
+import { ResortsDialog } from './ResortsDialog'
 import { TrophyDialog } from './TrophyDialog'
 import type { WindowName } from './windows'
 import { SwingPanel } from './SwingPanel'
@@ -97,8 +97,8 @@ export function Hud({ engine }: { engine: GameEngine }) {
       )}
       {building && window === 'trophies' && <TrophyDialog engine={engine} view={view} onClose={close} />}
       {building && window === 'events' && <EventsDialog engine={engine} view={view} onClose={close} />}
-      {building && window === 'save' && <SaveDialog engine={engine} onClose={close} />}
-      {building && window === null && summary && <SummaryDialog summary={summary} onClose={() => engine.dismissSummary()} />}
+      {building && (window === 'resorts' || view.welcome) && <ResortsDialog engine={engine} view={view} onClose={close} />}
+      {building && window === null && !view.welcome && summary && <SummaryDialog summary={summary} onClose={() => engine.dismissSummary()} />}
     </>
   )
 }

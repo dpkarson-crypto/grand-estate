@@ -1,6 +1,6 @@
 import type { CourseManager } from './CourseManager'
 import type { TerrainManager } from './TerrainManager'
-import { GRID, Surface } from './types'
+import { GRID, Surface, isTree } from './types'
 import type { Hole } from './types'
 
 export interface HoleRating {
@@ -56,7 +56,7 @@ export function rateHole(hole: Hole, terrain: TerrainManager, course: CourseMana
       if (s === Surface.Bunker) bunkers++
       if (terrain.tileHeight(x, z) < 0 && s !== Surface.Pier) water++
       const o = course.objectAt({ x, z })
-      if (o && (o.type === 'pine' || o.type === 'palm' || o.type === 'flowers')) trees++
+      if (o && (isTree(o.type) || o.type === 'flowers')) trees++
     }
   }
 

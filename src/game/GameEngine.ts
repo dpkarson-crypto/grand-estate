@@ -1,4 +1,9 @@
-import { CourseManager, tilesIn } from './CourseManager'
+import { CourseManager, sizeOf, tilesIn } from './CourseManager'
+import { DEFAULT_LAND, TERRAINS } from './Landforms'
+import type { Land } from './Landforms'
+import { sketch } from './mapSketch'
+import { MAX_FILES, ResortFiles, adoptOldSaves, browserStore } from './ResortFiles'
+import type { FileFacts, FileInfo } from './ResortFiles'
 import { EconomyManager, GOALS, demolitionRefund, incomeOf, newEconomy, profitOf, surfaceCost, upkeepPerDay } from './EconomyManager'
 import type { DayRecord, EconomyState, GoalFacts, Tier } from './EconomyManager'
 import { calendar, creditLimit, duesPerDay, enterpriseValue, marketingPerDay, memberTarget, perksOf } from './Club'
@@ -16,7 +21,7 @@ import type { Medal, Sea } from './SailingSimulator'
 import { GolfRound } from './GolfRound'
 import type { RoundPhase } from './GolfRound'
 import { TerrainManager } from './TerrainManager'
-import { CLUB_ORDER, OBJECT_DEFS, ROLES, Surface, isCourt, isLodging, isSlip } from './types'
+import { CLUB_ORDER, GRID, OBJECT_DEFS, ROLES, Surface, isCourt, isLodging, isSlip, isTree } from './types'
 import type { BrushSize, Category, ClubId, Hole, PlacedObject, Result, Role, Tile, TileRect, Tool, Turn } from './types'
 import { WorldRenderer } from './WorldRenderer'
 import { MatchGame, SkiGame, awardTrophy, skiLaunch } from './MiniGames'
@@ -35,7 +40,7 @@ import { PreserveManager } from './PreserveManager'
 import { trophyDef } from './Trophies'
 import type { TrophyShape } from './Trophies'
 import { History, captureWorld, parseWorld, restoreWorld, serializeWorld } from './WorldState'
-import type { World, WorldState } from './WorldState'
+import type { ParsedWorld, World, WorldState } from './WorldState'
 
 export interface PlayView {
   /** Seen from the air. */
@@ -155,11 +160,6 @@ export interface ScoreCard {
   detail: string
 }
 
-export interface SaveSlot {
-  slot: number
-  saved: { when: number; day: number; cash: number; stars: number } | null
-}
-
 export interface SelectedView {
   id: number
   name: string
@@ -220,14 +220,17 @@ export interface GameView {
   hasTee: boolean
   hasPin: boolean
   notice: { id: number; text: string } | null
+  /** Name of the open resort. */
+  resort: string
+  resortId: string | null
+  /** There are no resorts yet, so the player should choose some land. */
+  welcome: boolean
   canUndo: boolean
   canRedo: boolean
   play: PlayView | null
 }
 
 const SCULPT_REPEAT_MS = 90
-const AUTOSAVE_KEY = 'grand-estate:autosave'
-const DAMAGED_KEY = 'grand-estate:damaged-autosave'
 const AUTOSAVE_DELAY_MS = 600
 /** A second finger this soon after the first means a pinch, not an edit. */
 const PINCH_GRACE_MS = 300
@@ -238,9 +241,8 @@ const VIEW_MS = 250
 const SAIL_VIEW_MS = 100
 const AUTOSAVE_EVERY_MS = 10_000
 const LOANER = -1
-const SLOTS = [1, 2, 3]
-const slotKey = (slot: number) => `grand-estate:slot:${slot}`
-const SLOT_INFO_KEY = 'grand-estate:slots'
+/** Dots along each side of the small map kept with a resort. */
+export const SKETCH_SIZE = 40
 /** Fingers rather than a mouse. */
 const COARSE = window.matchMedia('(pointer: coarse)').matches
 const DIRECTIONS = ['arrowleft', 'arrowright', 'arrowup', 'arrowdown', 'a', 'd', 'w', 's']
@@ -306,7 +308,13 @@ export class GameEngine {
   private pointer: { x: number; y: number } | null = null
   private hover: Tile | null = null
   private stroke: { target: number; tile: Tile; lastApplied: number; before: WorldState } | null = null
-  private readonly history = new History()
+  private history = new History()
+  private readonly store = browserStore()
+  readonly files = new ResortFiles(this.store)
+  /** The open resort file. Null until the first save. */
+  private fileId: string | null = null
+  private fileName = ''
+  private welcome = false
   private saveTimer: number | null = null
   private saveFailed = false
   private panFrom: { x: number; y: number } | null = null
@@ -347,8 +355,12 @@ export class GameEngine {
     }
     this.marina.onBerth = (slip, party) => this.agents.disembark(slip, party)
     const resumed = this.resume()
-    if (!resumed.ok) this.plantTrees(42)
+    if (!resumed.ok) {
+      this.plantTrees(DEFAULT_LAND.seed)
+      this.welcome = true
+    }
     this.renderer = new WorldRenderer(container, this.terrain, this.course, this.marina)
+    this.showResort(true)
     this.renderer.clouds.onStrike = (delay) => {
       window.setTimeout(() => this.sound.play('thunder', 1 - delay / 6), delay * 1000)
     }
@@ -732,33 +744,182 @@ export class GameEngine {
     this.publish()
   }
 
-  // ---- Saved estates in this browser ----
+  // ---- Resort files ----
 
-  saveSlots(): SaveSlot[] {
-    let info: Record<string, SaveSlot['saved']> = {}
-    try {
-      info = JSON.parse(localStorage.getItem(SLOT_INFO_KEY) ?? '{}')
-    } catch {
-      // Unreadable notes about the slots. The slots themselves may still be fine.
+  /** Open new land in a file of its own. The open resort is saved first. */
+  createResort(name: string, land: Land): boolean {
+    if (this.playing) return false
+    if (this.files.list().length >= MAX_FILES) {
+      this.say(`There is room for ${MAX_FILES} resorts. Delete one first`)
+      return false
     }
-    return SLOTS.map((slot) => ({ slot, saved: localStorage.getItem(slotKey(slot)) ? (info[slot] ?? { when: 0, day: 0, cash: 0, stars: 0 }) : null }))
+    this.endStroke()
+    if (!this.welcome && !this.saveNow()) return false
+    const last = this.fileId
+    this.layOut(land)
+    try {
+      const state = this.capture()
+      this.adopt(this.files.create(name, serializeWorld(state), this.factsOf(state)))
+    } catch (error) {
+      if (last) this.openResort(last)
+      this.say(error instanceof DOMException ? 'This browser has no room for another resort. Delete one or export it first' : (error as Error).message)
+      return false
+    }
+    this.enter()
+    this.say(`Welcome to ${this.fileName}`)
+    return true
   }
 
-  saveTo(slot: number): void {
+  openResort(id: string): boolean {
+    if (this.playing || (id === this.fileId && !this.welcome)) return false
+    this.endStroke()
+    if (this.fileId && this.files.read(this.fileId) !== null && !this.saveNow()) return false
     try {
-      const info = Object.fromEntries(this.saveSlots().map((s) => [s.slot, s.saved]))
-      localStorage.setItem(slotKey(slot), this.exportSave())
-      info[slot] = { when: Date.now(), day: this.economy.today + 1, cash: Math.round(this.economy.state.cash), stars: this.economy.stars }
-      localStorage.setItem(SLOT_INFO_KEY, JSON.stringify(info))
-      this.say(`Saved in slot ${slot}`)
-    } catch {
-      this.say('This browser would not store the save. Export a file instead')
+      this.putWorld(parseWorld(this.files.read(id) ?? ''))
+    } catch (error) {
+      this.say(error instanceof Error ? error.message : 'That resort could not be opened')
+      return false
+    }
+    this.adopt(id)
+    this.enter()
+    this.say(`Opened ${this.fileName}`)
+    return true
+  }
+
+  /** Every resort, with the open one up to date. */
+  listResorts(): FileInfo[] {
+    this.saveNow()
+    return this.files.list()
+  }
+
+  renameResort(id: string, name: string): void {
+    this.attempt(() => this.files.rename(id, name))
+    if (id === this.fileId) this.adopt(id)
+    this.publish()
+  }
+
+  duplicateResort(id: string): void {
+    if (id === this.fileId) this.saveNow()
+    const file = this.files.list().find((f) => f.id === id)
+    const text = this.files.read(id)
+    if (file && text) this.attempt(() => this.files.create(`${file.name.slice(0, 27)} copy`, text, file))
+  }
+
+  /** Clear a resort back to untouched land with the opening money. Undo brings it back until another resort is opened. */
+  restartResort(id: string): void {
+    if (this.playing || (id !== this.fileId && !this.openResort(id))) return
+    this.endStroke()
+    const before = this.capture()
+    this.layOut(this.terrain.land)
+    this.recordEdit(before)
+    this.saveNow()
+    this.showResort()
+    this.say(`${this.fileName} starts again. Undo brings the old one back`)
+  }
+
+  deleteResort(id: string): void {
+    if (this.playing) return
+    const open = id === this.fileId
+    this.files.remove(id)
+    if (!open) return this.publish()
+    this.fileId = null
+    for (const next of this.files.list()) if (this.openResort(next.id)) return
+    // Nothing is left to open, so the player picks new land.
+    this.welcome = true
+    this.layOut(DEFAULT_LAND)
+    this.enter()
+    this.publish()
+  }
+
+  /** A resort as text, for moving to another device. */
+  exportResort(id: string): string {
+    if (id === this.fileId) this.saveNow()
+    const file = this.files.list().find((f) => f.id === id)
+    return JSON.stringify({ ...JSON.parse(this.files.read(id) ?? '{}'), name: file?.name })
+  }
+
+  /** Add a resort from an exported file and open it. Other resorts are not touched. */
+  importResort(text: string): boolean {
+    if (this.playing) return false
+    try {
+      const { text: tidy, facts } = this.convert(text)
+      const { name } = JSON.parse(text) as { name?: unknown }
+      const id = this.files.create(typeof name === 'string' ? name : 'Imported Resort', tidy, facts)
+      return this.openResort(id)
+    } catch (error) {
+      this.say(error instanceof DOMException ? 'This browser has no room for another resort. Delete one or export it first' : error instanceof Error ? error.message : 'That file could not be read')
+      return false
     }
   }
 
-  loadFrom(slot: number): void {
-    const text = localStorage.getItem(slotKey(slot))
-    if (text) this.importSave(text)
+  private attempt(change: () => void): void {
+    try {
+      change()
+    } catch (error) {
+      this.say(error instanceof DOMException ? 'This browser has no room to store that' : (error as Error).message)
+    }
+  }
+
+  /** Bring any readable save up to date. */
+  private readonly convert = (text: string): { text: string; facts: FileFacts } => {
+    const parsed = parseWorld(text)
+    const state = { ...parsed, economy: parsed.economy ?? newEconomy() }
+    return { text: serializeWorld(state), facts: this.factsOf(state) }
+  }
+
+  private factsOf(state: Pick<WorldState, 'land' | 'heights' | 'surfaces' | 'objects' | 'economy'> & { holes: unknown[] }): FileFacts {
+    const { land, heights, surfaces, objects, economy } = state
+    const on = new Map<number, boolean>()
+    for (const o of objects) {
+      const [w, d] = sizeOf(o.type, o.turn)
+      for (let z = o.z; z < o.z + d; z++) for (let x = o.x; x < o.x + w; x++) on.set(z * GRID + x, isTree(o.type))
+    }
+    const map = sketch(SKETCH_SIZE, TERRAINS[land.kind].snow, (x, z) => {
+      const here = on.get(z * GRID + x)
+      return { height: heights[z * (GRID + 1) + x], surface: surfaces[z * GRID + x] as Surface, tree: here === true, built: here === false }
+    })
+    return { land, day: Math.floor(economy.time) + 1, cash: Math.round(economy.cash), stars: economy === this.economy.state ? this.economy.stars : economy.bestStars, holes: state.holes.length, map }
+  }
+
+  /** Untouched land with the opening money. */
+  private layOut(land: Land): void {
+    this.terrain.generate(land)
+    this.course.restore([], [], false)
+    this.marina.restoreOwned([])
+    this.economy.restore(newEconomy())
+    this.plantTrees(land.seed)
+    this.resetLife()
+    this.operations.climate = TERRAINS[land.kind].sky
+  }
+
+  private putWorld(world: ParsedWorld): void {
+    restoreWorld(world, this.world, false)
+    this.economy.restore(world.economy ?? newEconomy())
+    this.resetLife()
+    this.operations.climate = TERRAINS[world.land.kind].sky
+  }
+
+  private adopt(id: string): void {
+    this.fileId = id
+    this.fileName = this.files.list().find((f) => f.id === id)?.name ?? ''
+    this.welcome = false
+    this.attempt(() => (this.files.current = id))
+  }
+
+  /** Start fresh in a different resort. */
+  private enter(): void {
+    this.history = new History()
+    this.setTool(null)
+    this.showResort(true)
+  }
+
+  /** Point the camera at the buildings, or at good open ground when there are none. */
+  private showResort(jump = false): void {
+    const built = [...this.course.objects.values()].filter((o) => !isTree(o.type)).map((o) => this.course.centerOf(o))
+    const mean = (k: 'x' | 'z') => built.reduce((sum, c) => sum + c[k], 0) / built.length
+    const { x, z } = built.length ? { x: mean('x'), z: mean('z') } : this.terrain.clearing()
+    this.renderer.lookAt(x, z, 34)
+    if (jump) this.renderer.jump()
   }
 
   choose(index: number): void {
@@ -794,47 +955,6 @@ export class GameEngine {
 
   redo(): void {
     this.stepHistory('redo')
-  }
-
-  /** The current course as save file text. */
-  exportSave(): string {
-    this.endStroke()
-    return serializeWorld(this.capture())
-  }
-
-  /** Replace the course with a save file. The old course stays one undo away. */
-  importSave(text: string): void {
-    if (this.playing) return
-    this.endStroke()
-    try {
-      const world = parseWorld(text)
-      const before = this.capture()
-      restoreWorld(world, this.world, false)
-      // A fresh id tells undo that this is a different set of books, even for an older copy of the same course.
-      this.economy.restore({ ...(world.economy ?? newEconomy()), courseId: newEconomy().courseId })
-      this.resetLife()
-      this.recordEdit(before)
-      // Best scores alone may differ, which is not an edit but still needs saving.
-      this.scheduleSave()
-      this.say('Course loaded. Undo brings back the last one')
-    } catch (error) {
-      this.say(error instanceof Error ? error.message : 'That file could not be read')
-    }
-  }
-
-  newIsland(): void {
-    if (this.playing) return
-    this.endStroke()
-    const before = this.capture()
-    const seed = 1 + Math.floor(Math.random() * 1e6)
-    this.terrain.generate(seed)
-    this.course.restore([], [], false)
-    this.marina.restoreOwned([])
-    this.economy.restore(newEconomy())
-    this.resetLife()
-    this.plantTrees(seed)
-    this.recordEdit(before)
-    this.say('New island. Undo brings back the last one')
   }
 
   playHole(id: number): void {
@@ -946,7 +1066,7 @@ export class GameEngine {
     const hunting = this.mini?.kind === 'hunt'
     const people = [...this.agents.guests, ...this.staff.members]
     if (hunting) this.preserve.step(dt, people)
-    if (!this.speed) return
+    if (!this.speed || this.welcome) return
     this.agents.habitat = this.preserve.habitat.rating
     this.agents.beginFrame()
     const { buildings, grounds } = this.dailyUpkeep()
@@ -985,6 +1105,7 @@ export class GameEngine {
     const key = `${this.course.version}/${this.terrain.surfaceVersion}/${Object.keys(this.economy.state.works).length}`
     if (key !== this.upkeep.key) {
       this.upkeep = { key, ...upkeepPerDay(this.course.objects.values(), this.terrain.surfaces, (id) => this.economy.unfinished(id)) }
+      this.upkeep.grounds *= TERRAINS[this.terrain.land.kind].turf
       this.perks = perksOf(this.operations.open, this.course.holes.length)
       this.valueEstate()
       this.economy.standing = this.operations.open.reduce((sum, t) => sum + (OBJECT_DEFS[t].standing ?? 0), 0)
@@ -1702,6 +1823,7 @@ export class GameEngine {
     restoreWorld(state, this.world)
     this.economy.rewind(state.economy)
     if (otherCourse) this.resetLife()
+    this.operations.climate = TERRAINS[state.land.kind].sky
     this.scheduleSave()
     this.publish()
   }
@@ -1716,42 +1838,52 @@ export class GameEngine {
     this.saveTimer = window.setTimeout(() => this.saveNow(), AUTOSAVE_DELAY_MS)
   }
 
-  /** Write the autosave. Time and money move on their own, so this runs regularly as well as after edits. */
-  private saveNow(): void {
+  /** Write the open resort. Time and money move on their own, so this runs regularly as well as after edits. Returns false when the browser would not store it. */
+  private saveNow(): boolean {
     // Nothing can have changed before the first frame.
-    if (!this.lastTime) return
+    if (!this.lastTime || this.welcome) return true
     if (this.saveTimer !== null) clearTimeout(this.saveTimer)
     this.saveTimer = null
     this.savedAt = performance.now()
     try {
-      localStorage.setItem(AUTOSAVE_KEY, serializeWorld(this.capture()))
+      const state = this.capture()
+      const facts = { ...this.factsOf(state), stars: this.economy.stars }
+      if (this.fileId) this.files.write(this.fileId, serializeWorld(state), facts)
+      else this.adopt(this.files.create('My Resort', serializeWorld(state), facts))
       this.saveFailed = false
+      return true
     } catch {
       // Warn once per run of failures instead of after every edit.
-      if (!this.saveFailed) this.say('Autosave is not working here. Use Save to keep your course')
+      if (!this.saveFailed) this.say('Saving is not working here. Export this resort in My Resorts to keep it')
       this.saveFailed = true
+      return false
     }
   }
 
-  /** Load the autosave. A damaged one is set aside, not overwritten. */
+  /** Open the resort last played. One that cannot be read is left alone in the list. */
   private resume(): Result {
-    let text: string | null = null
-    try {
-      text = localStorage.getItem(AUTOSAVE_KEY)
-      if (!text) return { ok: false, reason: '' }
-      const saved = parseWorld(text)
-      restoreWorld(saved, this.world, false)
-      this.economy.restore(saved.economy ?? newEconomy())
-      return { ok: true }
-    } catch {
-      if (!text) return { ok: false, reason: '' }
+    adoptOldSaves(this.files, this.store, this.convert)
+    const files = this.files.list()
+    const { current } = this.files
+    files.sort((a, b) => Number(b.id === current) - Number(a.id === current))
+    for (const file of files) {
       try {
-        localStorage.setItem(DAMAGED_KEY, text)
+        this.putWorld(parseWorld(this.files.read(file.id) ?? ''))
+        this.adopt(file.id)
+        return { ok: true }
       } catch {
-        // Storage is full or blocked. There is nowhere to keep a copy.
+        // Try the next one.
       }
-      return { ok: false, reason: 'Your last course could not be opened, so this is a new island' }
     }
+    return { ok: false, reason: files.length ? 'Your resort could not be opened. It is still in My Resorts' : '' }
+  }
+
+  /** Play on with the land in view, without choosing any. */
+  skipWelcome(): void {
+    if (!this.welcome) return
+    this.welcome = false
+    this.saveNow()
+    this.publish()
   }
 
   // ---- View state ----
@@ -1792,6 +1924,9 @@ export class GameEngine {
       hasTee: tee !== null,
       hasPin: pin !== null,
       notice: this.notice,
+      resort: this.fileName,
+      resortId: this.fileId,
+      welcome: this.welcome,
       canUndo: this.history.canUndo,
       canRedo: this.history.canRedo,
       play: r && {
@@ -1859,7 +1994,7 @@ export class GameEngine {
       report: s.past.length ? this.report() : [],
       weather: { sky: this.operations.weather.sky, name: SKY_NAMES[this.operations.weather.sky] },
       forecast: [1, 2, 3, 4].map((n) => {
-        const sky = forecast(this.economy.today + n)
+        const sky = forecast(this.economy.today + n, this.operations.climate)
         return { weekday: calendar(this.economy.today + n).weekday, sky, name: SKY_NAMES[sky] }
       }),
       supplies: this.supplyViews(),

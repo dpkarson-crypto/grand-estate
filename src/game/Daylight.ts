@@ -7,7 +7,6 @@ const SUNRISE = 5.5
 const SUNSET = 20.5
 /** The sun never sits lower than this, so shadows stay on the map. */
 const LOWEST = 0.2
-const SUN_DISTANCE = 95
 /** Radians the sun moves before the shadow map is redrawn. */
 const SHADOW_STEP = 0.012
 
@@ -37,6 +36,8 @@ export class Daylight {
   readonly sea = new THREE.Color()
   private readonly mix = new THREE.Color()
   private shadowAngle = -9
+  /** Half the width of the ground that shadows are drawn on. */
+  private reach = 0
 
   constructor(scene: THREE.Scene, shadowSize: number) {
     const { sun } = this
@@ -45,9 +46,21 @@ export class Daylight {
     sun.shadow.radius = 1
     sun.shadow.normalBias = 0.05
     sun.shadow.bias = -0.0004
-    Object.assign(sun.shadow.camera, { left: -62, right: 62, top: 56, bottom: -56, near: 1, far: 220 })
     sun.target.position.set(GRID / 2, 0, GRID / 2)
     scene.add(sun, sun.target, this.fill)
+  }
+
+  /** Keep shadows on what is in view, so close views get sharper ones. Returns true when they need drawing again. */
+  cover(x: number, y: number, z: number, reach: number): boolean {
+    const { target, shadow } = this.sun
+    const near = reach * 1.25
+    if (this.reach && Math.hypot(target.position.x - x, target.position.z - z) < this.reach - reach && this.reach < near * 1.35 && Math.abs(target.position.y - y) < 4) return false
+    this.reach = near
+    target.position.set(x, y, z)
+    target.updateMatrixWorld()
+    Object.assign(shadow.camera, { left: -near, right: near, top: near * 0.95, bottom: -near * 0.95, near: 1, far: near * 3.4 + 40 })
+    shadow.camera.updateProjectionMatrix()
+    return true
   }
 
   /** Returns true when shadows have moved enough to need drawing again. */
@@ -90,7 +103,9 @@ export class Daylight {
     const height = Math.max(LOWEST, Math.sin(angle) * (up ? 0.92 : 0.8))
     const flat = Math.sqrt(1 - height * height)
     const bearing = Math.PI * (0.95 + 0.35 * Math.cos(angle)) + (up ? 0 : 0.6)
-    this.sun.position.set(GRID / 2 + Math.cos(bearing) * flat * SUN_DISTANCE, height * SUN_DISTANCE, GRID / 2 + Math.sin(bearing) * flat * SUN_DISTANCE)
+    const { x, y, z } = this.sun.target.position
+    const far = this.reach * 1.7 + 20
+    this.sun.position.set(x + Math.cos(bearing) * flat * far, y + height * far, z + Math.sin(bearing) * flat * far)
     const now = angle + (up ? 0 : 10)
     if (Math.abs(now - this.shadowAngle) < SHADOW_STEP) return false
     this.shadowAngle = now

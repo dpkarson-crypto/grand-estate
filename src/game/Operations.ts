@@ -9,7 +9,7 @@ import type { Maker } from './Supplies'
 import { OBJECT_DEFS } from './types'
 import type { ObjectType, PlacedObject } from './types'
 import { weatherAt } from './Weather'
-import type { Weather } from './Weather'
+import type { Climate, Weather } from './Weather'
 
 /** Building work under way. Times are in days since opening. */
 export interface Work {
@@ -57,6 +57,8 @@ export const starsFor = (type: ObjectType) => RANKS.find((r) => r.opens.includes
 /** The back of the house: weather, supplies, building sites, private parties and the unexpected. */
 export class Operations {
   weather: Weather = weatherAt(0)
+  /** Chances of each kind of weather on this land. */
+  climate: Climate = {}
   onNews: (news: News, loud: boolean) => void = () => {}
   /** A building has just been finished. */
   onOpen: (o: PlacedObject) => void = () => {}
@@ -109,7 +111,7 @@ export class Operations {
 
   step(dt: number): void {
     const { state } = this.economy
-    this.weather = weatherAt(state.time)
+    this.weather = weatherAt(state.time, this.climate)
     this.refresh()
     const { today, hour } = this.economy
     produce(state.supplies, this.makers.map(this.makerOf), this.types, today, dt / DAY_SECONDS, this.weather.rain)

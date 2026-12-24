@@ -1,10 +1,11 @@
 import {
   Anchor, Carrot, Grape, Lock, Shirt, Wine, ArrowDownToLine, ArrowUpToLine, Bath, BedDouble, Bird, Building2, CircleDot, Crosshair, DoorOpen, ChevronDown, ChevronUp, Droplets, Fence, Flag, Flower2, Fuel, Hammer, Hotel, House, Layers, LifeBuoy,
   Martini, Mountain, Paintbrush, RectangleHorizontal, RotateCw, Sailboat, Ship, ShoppingBag, Shovel, Sparkles, Spline, Sprout, SquareDashed, Tent,
-  TreePalm, TreePine, Trees, TriangleRight, Trophy, Umbrella, UnfoldVertical, Utensils, Volleyball, Warehouse, Waves, WavesLadder, Wheat,
+  TreeDeciduous, TreePalm, TreePine, Trees, TriangleRight, Trophy, Umbrella, UnfoldVertical, Utensils, Volleyball, Warehouse, Waves, WavesLadder, Wheat,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { useState } from 'react'
+import type { ComponentType } from 'react'
 import type { GameEngine, GameView } from '../game/GameEngine'
 import { starsFor } from '../game/Operations'
 import { OBJECT_DEFS, SURFACES, Surface } from '../game/types'
@@ -39,13 +40,21 @@ const paint = (surface: Surface): Item => ({
   cost: SURFACES[surface].cost,
   face: <span className="size-6 rounded-md border-2 border-pine/70" style={{ background: SURFACES[surface].color }} />,
 })
-const place = (object: ObjectType, Icon: LucideIcon): Item => ({ tool: { kind: 'place', object }, name: OBJECT_DEFS[object].name, cost: OBJECT_DEFS[object].cost, face: <Icon size={24} /> })
+const place = (object: ObjectType, Icon: ComponentType<{ size?: number }>): Item => ({ tool: { kind: 'place', object }, name: OBJECT_DEFS[object].name, cost: OBJECT_DEFS[object].cost, face: <Icon size={24} /> })
+/** Drawn to match the other icons, which have no cactus. */
+function CactusIcon({ size = 24 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      <path d="M10 21V5a2 2 0 0 1 4 0v16M10 14H7a2 2 0 0 1-2-2V9M14 16h3a2 2 0 0 0 2-2v-3M7 21h10" />
+    </svg>
+  )
+}
 const BULLDOZE: Item = { tool: { kind: 'bulldoze' }, name: 'Bulldoze', face: <Shovel size={24} /> }
 
 const ITEMS: Record<Category, Item[]> = {
   sculpt: [sculpt('raise', 'Raise Land', ArrowUpToLine), sculpt('lower', 'Lower Land', ArrowDownToLine), sculpt('flatten', 'Flatten', UnfoldVertical), sculpt('smooth', 'Smooth', Waves), BULLDOZE],
-  paint: [Surface.Fairway, Surface.Green, Surface.Rough, Surface.Bunker, Surface.Path, Surface.CartPath, Surface.Grass, Surface.Beach].map(paint),
-  golf: [place('tee', RectangleHorizontal), place('pin', Flag), place('pine', TreePine), place('palm', TreePalm), place('flowers', Flower2), place('fountain', Droplets), BULLDOZE],
+  paint: [Surface.Fairway, Surface.Green, Surface.Rough, Surface.Bunker, Surface.Path, Surface.CartPath, Surface.Grass, Surface.Dirt, Surface.Beach].map(paint),
+  golf: [place('tee', RectangleHorizontal), place('pin', Flag), place('pine', TreePine), place('palm', TreePalm), place('oak', TreeDeciduous), place('cactus', CactusIcon), place('flowers', Flower2), place('fountain', Droplets), BULLDOZE],
   resort: [
     paint(Surface.Path), paint(Surface.CartPath), place('gate', DoorOpen), place('clubhouse', Building2), place('restaurant', Utensils), place('hotel', Hotel), place('villa', House),
     place('proshop', ShoppingBag), place('shed', Warehouse), place('cottage', BedDouble), place('beachbar', Martini), place('pool', WavesLadder), place('spa', Bath), BULLDOZE,
@@ -61,7 +70,7 @@ const ITEMS: Record<Category, Item[]> = {
     place('watershack', Waves), place('slalom', Spline), place('ramp', TriangleRight), { ...sculpt('flatten', 'Flatten Land', UnfoldVertical) }, BULLDOZE,
   ],
   woods: [
-    place('lodge', Tent), place('treestand', Trees), place('duckblind', Bird), place('clays', Crosshair), place('feeder', Wheat), place('pine', TreePine), place('palm', TreePalm), BULLDOZE,
+    place('lodge', Tent), place('treestand', Trees), place('duckblind', Bird), place('clays', Crosshair), place('feeder', Wheat), place('pine', TreePine), place('oak', TreeDeciduous), BULLDOZE,
   ],
   farm: [place('garden', Carrot), place('vineyard', Grape), place('winery', Wine), place('laundry', Shirt), place('storehouse', Warehouse), BULLDOZE],
 }

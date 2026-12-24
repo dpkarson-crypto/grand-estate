@@ -39,7 +39,7 @@ export function StatusBar({ engine, view, onOpen }: { engine: GameEngine; view: 
   const { estate, speed } = view
   return (
     <section aria-label="Estate status" className="panel flex items-center gap-4 snug:gap-2.5 px-4 py-2 compact:w-full compact:justify-between compact:gap-1.5 short:!w-auto short:!gap-3 compact:px-2.5 compact:py-1">
-      <h1 className="text-lg leading-tight font-semibold text-club snug:sr-only compact:sr-only">Grand Estate</h1>
+      <h1 className="max-w-56 truncate text-lg leading-tight font-semibold text-club snug:sr-only compact:sr-only">{view.resort || 'Grand Estate'}</h1>
       <span className={`text-lg font-semibold tabular-nums compact:text-base ${estate.cash < 0 ? 'text-flag' : ''}`} title="Cash">
         {money(estate.cash)}
       </span>

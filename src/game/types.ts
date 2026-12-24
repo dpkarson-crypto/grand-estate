@@ -2,7 +2,7 @@
 import { COST, STANDING, SURFACE_COST, TRADE } from './GameBalanceConfig'
 
 /** Tiles per side of the map. Vertices per side is GRID + 1. */
-export const GRID = 96
+export const GRID = 160
 export const VERTS = GRID + 1
 /** One tile is 10 yards. World units are tiles on every axis. */
 export const YARDS_PER_TILE = 10
@@ -21,6 +21,7 @@ export const Surface = {
   Path: 6,
   Pier: 7,
   CartPath: 8,
+  Dirt: 9,
 } as const
 export type Surface = (typeof Surface)[keyof typeof Surface]
 
@@ -52,6 +53,7 @@ export const SURFACES: Record<Surface, SurfaceDef> = {
   [Surface.Path]: { name: 'Stone Walkway', color: '#cfc4b2', cost: SURFACE_COST.Path, rollDrag: 0.9, bounce: 0.6, grip: 0.9, liePower: cleanLie },
   [Surface.Pier]: { name: 'Marina Pier', color: '#a9743f', cost: SURFACE_COST.Pier, rollDrag: 1.2, bounce: 0.5, grip: 0.85, liePower: cleanLie },
   [Surface.CartPath]: { name: 'Golf Cart Path', color: '#8b8f94', cost: SURFACE_COST.CartPath, rollDrag: 0.8, bounce: 0.65, grip: 0.92, liePower: cleanLie },
+  [Surface.Dirt]: { name: 'Bare Earth', color: '#c08a58', cost: SURFACE_COST.Dirt, rollDrag: 3.6, bounce: 0.36, grip: 0.5, liePower: { wood: 0.7, iron: 0.85, wedge: 0.92, putter: 0.55 } },
 }
 
 export type Category = 'golf' | 'food' | 'shop' | 'leisure' | 'rooms' | 'marina' | 'racket' | 'beach' | 'hunting'
@@ -70,8 +72,12 @@ export const ROLES: Role[] = ['groundskeeper', 'housekeeper', 'grower', 'dockhan
 /** What a visit restores. 100 is fully satisfied, so a hunger of 100 means well fed. */
 export type Need = 'energy' | 'hunger' | 'fun'
 
+export type TreeType = 'pine' | 'palm' | 'oak' | 'cactus'
+export const TREE_TYPES: TreeType[] = ['pine', 'palm', 'oak', 'cactus']
+export const isTree = (t: ObjectType | undefined): t is TreeType => (TREE_TYPES as (string | undefined)[]).includes(t)
+
 export type ObjectType =
-  | 'tee' | 'pin' | 'pine' | 'palm' | 'flowers' | 'fountain'
+  | 'tee' | 'pin' | TreeType | 'flowers' | 'fountain'
   | 'clubhouse' | 'proshop' | 'restaurant' | 'beachbar' | 'hotel' | 'cottage' | 'villa' | 'pool' | 'spa' | 'gate' | 'shed'
   | 'yachtclub' | 'slipsmall' | 'slipmedium' | 'slipsuper' | 'fueldock' | 'buoy'
   | 'tennis' | 'tennisgrass' | 'tennisclay' | 'padel' | 'racketclub' | 'cabana' | 'volleyball' | 'watershack' | 'slalom' | 'ramp'
@@ -149,6 +155,8 @@ export const OBJECT_DEFS: Record<ObjectType, ObjectDef> = {
   pin: { ...small, name: 'Pin & Flag', cost: COST.pin, protected: true },
   pine: { ...small, name: 'Pine Tree', cost: COST.pine, height: 1.7, scenery: 1 },
   palm: { ...small, name: 'Palm Tree', cost: COST.palm, height: 1.7, scenery: 1 },
+  oak: { ...small, name: 'Oak Tree', cost: COST.oak, height: 1.5, scenery: 1 },
+  cactus: { ...small, name: 'Saguaro Cactus', cost: COST.cactus, height: 1.1, scenery: 1 },
   flowers: { ...small, name: 'Flower Bed', cost: COST.flowers, scenery: 3 },
   fountain: { ...large, name: 'Fountain', size: [2, 2], cost: COST.fountain, height: 0.8, scenery: 8 },
   gate: { ...large, name: 'Resort Entrance Gate', size: [3, 1], cost: COST.gate, height: 0, scenery: 3, standing: STANDING.gate, walkable: true },

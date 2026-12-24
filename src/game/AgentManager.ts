@@ -9,8 +9,9 @@ import {
 import { Heap } from './Heap'
 import { rateHole } from './HoleRating'
 import type { HoleRating } from './HoleRating'
+import { TERRAINS } from './Landforms'
 import type { TerrainManager } from './TerrainManager'
-import { GRID, OBJECT_DEFS, Surface, isCourt, isLodging } from './types'
+import { GRID, OBJECT_DEFS, Surface, TREE_TYPES, isCourt, isLodging } from './types'
 import type { Archetype, Category, Hole, Need, ObjectType, PlacedObject, Tile, TileRect } from './types'
 import { indoors, outdoors, turnout, weatherAt } from './Weather'
 import type { Weather } from './Weather'
@@ -23,7 +24,7 @@ const STEPS = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, 
 const ROUTES_PER_FRAME = 5
 /** Corner to corner drop on one tile that nobody will climb. */
 const CLIFF = 1.15
-const TREES: ObjectType[] = ['pine', 'palm', 'flowers', 'feeder']
+const TREES: ObjectType[] = [...TREE_TYPES, 'flowers', 'feeder']
 
 /** A* over the map. Slopes, woods and sand cost more, and cliffs, water and buildings are closed. */
 export class PathFinder {
@@ -467,7 +468,8 @@ export class AgentManager {
     const { club } = this.economy.state
     const now = calendar(this.economy.today)
     const trip = turnout(this.sky())
-    const by = (a: Audience) => trip * pull * now.week * now.pull[a] * lift(club, a)
+    const local = TERRAINS[this.terrain.land.kind].pull
+    const by = (a: Audience) => local[a] * trip * pull * now.week * now.pull[a] * lift(club, a)
     // Members drop in every few days on top of the passing trade.
     member += club.members * 0.12
     return {

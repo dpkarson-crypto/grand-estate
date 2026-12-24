@@ -1,7 +1,7 @@
 import type { CourseManager } from './CourseManager'
 import type { EconomyManager } from './EconomyManager'
 import type { TerrainManager } from './TerrainManager'
-import { GRID, OBJECT_DEFS, Surface } from './types'
+import { GRID, OBJECT_DEFS, Surface, isTree } from './types'
 import type { PlacedObject, Tile } from './types'
 
 export type Species = 'deer' | 'turkey' | 'pheasant' | 'duck'
@@ -99,7 +99,7 @@ export class PreserveManager {
       }
     }
     for (const o of this.course.objects.values()) {
-      if (o.type === 'pine' || o.type === 'palm') spread(o, 2, trees)
+      if (isTree(o.type)) spread(o, 2, trees)
       else if (o.type === 'feeder') this.feederList.push(o)
       // Animals keep off the lawns around busy buildings, but do not mind the hunters' own.
       else if (OBJECT_DEFS[o.type].building && OBJECT_DEFS[o.type].building!.category !== 'hunting') spread(o, 3, closed)
@@ -182,7 +182,7 @@ export class PreserveManager {
     const wet = this.terrain.tileHeight(tile.x, tile.z) < 0.02
     if (a.kind === 'duck' ? !wet : wet) return false
     const o = this.course.objectAt(tile)
-    return !o || OBJECT_DEFS[o.type].height === 0 || o.type === 'pine' || o.type === 'palm'
+    return !o || OBJECT_DEFS[o.type].height === 0 || isTree(o.type)
   }
 
   step(dt: number, people: readonly { x: number; z: number; visible: boolean; pose: string }[]): void {

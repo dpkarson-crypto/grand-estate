@@ -6,7 +6,7 @@ import { SEASON_DAYS } from './GameBalanceConfig'
  */
 
 export type Sky = 'clear' | 'fair' | 'cloudy' | 'showers' | 'storm' | 'mist'
-export const SKY_NAMES: Record<Sky, string> = { clear: 'Clear', fair: 'Fair', cloudy: 'Overcast', showers: 'Showers', storm: 'Storm', mist: 'Sea mist' }
+export const SKY_NAMES: Record<Sky, string> = { clear: 'Clear', fair: 'Fair', cloudy: 'Overcast', showers: 'Showers', storm: 'Storm', mist: 'Mist' }
 
 export interface Weather {
   sky: Sky
@@ -46,33 +46,36 @@ export function chance(n: number, salt = 0): number {
   return ((h ^ (h >>> 15)) >>> 0) / 4294967296
 }
 
-function skyOf(spell: number): Sky {
+export type Climate = Partial<Record<Sky, number>>
+
+function skyOf(spell: number, climate: Climate): Sky {
   // Opening day is kind to new estates.
   if (spell < SPELLS * 1.5) return spell % 2 ? 'fair' : 'clear'
   const season = Math.floor(spell / SPELLS / SEASON_DAYS) % 4
   // Weather comes in runs, so half the time a spell carries on from the one before.
   let from = spell
   while (from > SPELLS * 1.5 && chance(from, 3) < 0.45) from--
-  let roll = chance(from, 1) * 100
-  for (const sky of SKIES) if ((roll -= CHANCES[sky][season]) < 0) return sky
+  const odds = SKIES.map((sky) => CHANCES[sky][season] * (climate[sky] ?? 1))
+  let roll = chance(from, 1) * odds.reduce((a, b) => a + b, 0)
+  for (let i = 0; i < SKIES.length; i++) if ((roll -= odds[i]) < 0) return SKIES[i]
   return 'fair'
 }
 
 /** Time is in days since opening, with the hour as the fraction. */
-export function weatherAt(time: number): Weather {
+export function weatherAt(time: number, climate: Climate = {}): Weather {
   const at = Math.max(0, time * SPELLS)
   const spell = Math.floor(at)
-  const sky = skyOf(spell)
+  const sky = skyOf(spell, climate)
   const t = Math.max(0, (at - spell - (1 - TURNING)) / TURNING)
-  const [a, b] = [LOOKS[sky], LOOKS[skyOf(spell + 1)]]
+  const [a, b] = [LOOKS[sky], LOOKS[skyOf(spell + 1, climate)]]
   const mix = (k: keyof typeof a) => a[k] + (b[k] - a[k]) * t * t * (3 - 2 * t)
   return { sky, cloud: mix('cloud'), rain: mix('rain'), wind: mix('wind'), mist: mix('mist'), storm: mix('storm') }
 }
 
 /** The worst of a day's opening hours, which is what people plan around. */
-export function forecast(day: number): Sky {
+export function forecast(day: number, climate: Climate = {}): Sky {
   const rank: Sky[] = ['clear', 'fair', 'cloudy', 'mist', 'showers', 'storm']
-  const hours = [1, 2].map((i) => skyOf(day * SPELLS + i))
+  const hours = [1, 2].map((i) => skyOf(day * SPELLS + i, climate))
   return rank[Math.max(...hours.map((s) => rank.indexOf(s)))]
 }
 

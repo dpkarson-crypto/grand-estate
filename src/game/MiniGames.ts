@@ -321,7 +321,7 @@ export class SkiGame implements MiniGame {
     const openAt = (x: number, z: number) => {
       const tile = { x: Math.floor(x), z: Math.floor(z) }
       // Open sea carries on past the edge of the map, but not far.
-      if (!terrain.inBounds(tile.x, tile.z)) return x > -6 && z > -6 && x < GRID + 6 && z < GRID + 6
+      if (!terrain.inBounds(tile.x, tile.z)) return x > -6 && z > -6 && x < GRID + 6 && z < GRID + 6 && terrain.beyond(x, z) < -0.2
       const o = course.objectAt(tile)
       return terrain.heightAt(x, z) < -0.08 && terrain.tileSurface(tile.x, tile.z) !== Surface.Pier && (!o || FLOATING.includes(o.type))
     }

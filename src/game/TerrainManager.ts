@@ -1,8 +1,13 @@
+import { DEFAULT_LAND, TERRAINS, landform } from './Landforms'
+import type { Land, Landform } from './Landforms'
+import { clamp, smoothstep } from './noise'
 import { GRID, PIER_HEIGHT, Surface, VERTS } from './types'
 import type { SculptOp, Tile, TileRect } from './types'
 
 export const MIN_HEIGHT = -3
-export const MAX_HEIGHT = 9
+export const MAX_HEIGHT = 16
+/** Natural peaks stop here, which leaves room to build on them. */
+const PEAK = 14
 /** Largest height difference allowed between neighbouring vertices. */
 export const MAX_STEP = 0.75
 export const SCULPT_STEP = 0.25
@@ -11,34 +16,6 @@ export const DREDGE_DEPTH = -2.4
 
 const vi = (x: number, z: number) => z * VERTS + x
 const ti = (x: number, z: number) => z * GRID + x
-const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
-const smoothstep = (a: number, b: number, v: number) => {
-  const t = clamp((v - a) / (b - a), 0, 1)
-  return t * t * (3 - 2 * t)
-}
-
-function hash(x: number, z: number, seed: number): number {
-  let h = Math.imul(x, 374761393) ^ Math.imul(z, 668265263) ^ Math.imul(seed, 1274126177)
-  h = Math.imul(h ^ (h >>> 13), 1274126177)
-  return ((h ^ (h >>> 16)) >>> 0) / 4294967296
-}
-
-/** Smooth value noise in the range 0 to 1. */
-function noise(x: number, z: number, seed: number): number {
-  const ix = Math.floor(x)
-  const iz = Math.floor(z)
-  const fx = smoothstep(0, 1, x - ix)
-  const fz = smoothstep(0, 1, z - iz)
-  const top = hash(ix, iz, seed) * (1 - fx) + hash(ix + 1, iz, seed) * fx
-  const bottom = hash(ix, iz + 1, seed) * (1 - fx) + hash(ix + 1, iz + 1, seed) * fx
-  return top * (1 - fz) + bottom * fz
-}
-
-/** Layered noise in the range 0 to 1. */
-export function fbm(x: number, z: number, seed: number): number {
-  return (noise(x, z, seed) * 4 + noise(x * 2.1, z * 2.1, seed + 17) * 2 + noise(x * 4.3, z * 4.3, seed + 31)) / 7
-}
-
 /**
  * Owns vertex heights and per-tile surfaces. Consumers watch the version
  * counters to learn when to refresh their copies.
@@ -49,48 +26,65 @@ export class TerrainManager {
   heightVersion = 1
   surfaceVersion = 1
 
-  constructor(seed = 7) {
-    this.generate(seed)
+  /** What the land was before anyone built on it. */
+  land: Land = DEFAULT_LAND
+  shape: Landform = landform(DEFAULT_LAND)
+
+  constructor(land: Land = DEFAULT_LAND) {
+    this.generate(land)
   }
 
-  /** An island with a wandering coast, a sheltered south-west bay, hills in the north-east and a few islets. */
-  generate(seed: number): void {
-    const islets = [0, 1, 2].map((i) => {
-      const angle = (hash(i, 1, seed) + i) * ((Math.PI * 2) / 3)
-      const reach = 0.7 + hash(i, 2, seed) * 0.08
-      return { x: Math.cos(angle) * reach, z: Math.sin(angle) * reach, size: 0.03 + hash(i, 3, seed) * 0.05 }
-    })
+  /** Fresh land of a kind. */
+  generate(land: Land): void {
+    this.setLand(land)
     for (let z = 0; z < VERTS; z++) {
-      for (let x = 0; x < VERTS; x++) {
-        const nx = (x / GRID) * 2 - 1
-        const nz = (z / GRID) * 2 - 1
-        // Bending the coordinates before measuring distance is what breaks up the round outline.
-        const wx = nx + (fbm(nx * 2.2 + 7, nz * 2.2, seed + 3) - 0.5) * 0.55
-        const wz = nz + (fbm(nx * 2.2, nz * 2.2 + 7, seed + 4) - 0.5) * 0.55
-        let land = 0.64 - Math.hypot(wx, wz * 1.08) + (fbm(nx * 5 + 9, nz * 5 + 4, seed + 5) - 0.5) * 0.26
-        land -= 0.55 * Math.exp(-(((nx + 0.36) / 0.15) ** 2) - ((nz - 0.42) / 0.24) ** 2)
-        for (const i of islets) land = Math.max(land, i.size - Math.hypot(nx - i.x, nz - i.z) * 0.8 + (noise(nx * 12, nz * 12, seed + 6) - 0.5) * 0.06)
-        land -= smoothstep(0.8, 0.96, Math.max(Math.abs(nx), Math.abs(nz))) * 0.9
-
-        let h: number
-        if (land < 0) {
-          h = -0.55 * smoothstep(0, 0.045, -land) - 2.05 * smoothstep(0.035, 0.17, -land)
-        } else {
-          const beach = 0.015 + 0.06 * noise(nx * 6, nz * 6, seed + 7)
-          const rolling = smoothstep(beach, beach + 0.18, land) * (0.2 + 2.4 * fbm(nx * 4.5, nz * 4.5, seed + 1))
-          const northEast = smoothstep(-0.05, 0.4, (nx - nz) / 2)
-          const hills = northEast * smoothstep(0.08, 0.34, land) * (1.2 + 6.5 * fbm(nx * 5, nz * 5, seed + 2))
-          h = 0.3 * Math.min(1, land / beach) + rolling + hills
-        }
-        this.heights[vi(x, z)] = clamp(h, -2.6, 7.5)
-      }
+      for (let x = 0; x < VERTS; x++) this.heights[vi(x, z)] = clamp(this.shape.height(x, z), -2.6, PEAK)
     }
     this.spread(Array.from(this.heights.keys()), 1)
+    const { wild } = TERRAINS[land.kind]
     for (let z = 0; z < GRID; z++) {
-      for (let x = 0; x < GRID; x++) this.surfaces[ti(x, z)] = this.tileHeight(x, z) < 0.3 ? Surface.Beach : Surface.Grass
+      for (let x = 0; x < GRID; x++) this.surfaces[ti(x, z)] = this.tileHeight(x, z) < 0.3 ? Surface.Beach : wild === Surface.Dirt && this.shape.lush(x, z) > 0.5 ? Surface.Grass : wild
     }
     this.heightVersion++
     this.surfaceVersion++
+  }
+
+  private setLand(land: Land): void {
+    if (land.kind === this.land.kind && land.seed === this.land.seed) return
+    this.land = land
+    this.shape = landform(land)
+  }
+
+  /** Land beyond the map. It meets the map at whatever height the edge has been given. */
+  beyond(x: number, z: number): number {
+    const ex = clamp(x, 0, GRID)
+    const ez = clamp(z, 0, GRID)
+    const blend = 1 - smoothstep(0, 9, Math.max(Math.abs(x - ex), Math.abs(z - ez)))
+    const h = this.shape.height(x, z)
+    return blend ? h + (this.heightAt(ex, ez) - this.shape.height(ex, ez)) * blend : h
+  }
+
+  /** The best open ground near the middle of the map, to start building on. */
+  clearing(): Tile {
+    const flat = new Float32Array(GRID * GRID)
+    for (let z = 0; z < GRID; z++) {
+      for (let x = 0; x < GRID; x++) {
+        const c = this.corners(x, z)
+        flat[ti(x, z)] = Math.min(...c) > 0.3 && Math.max(...c) - Math.min(...c) < 0.35 ? 1 : 0
+      }
+    }
+    let best = { x: GRID / 2, z: GRID / 2 }
+    let most = -Infinity
+    const reach = 9
+    for (let z = reach; z < GRID - reach; z += 3) {
+      for (let x = reach; x < GRID - reach; x += 3) {
+        let sum = 0
+        for (let dz = -reach; dz <= reach; dz += 2) for (let dx = -reach; dx <= reach; dx += 2) sum += flat[ti(x + dx, z + dz)]
+        const score = sum - Math.hypot(x - GRID / 2, z - GRID / 2) * 0.35
+        if (score > most) [best, most] = [{ x, z }, score]
+      }
+    }
+    return best
   }
 
   /** Lift anything steeper than the slope limit. Used after pasting in an older, smaller map. */
@@ -136,11 +130,11 @@ export class TerrainManager {
     return fx + fz <= 1 ? a + (b - a) * fx + (c - a) * fz : d + (c - d) * (1 - fx) + (b - d) * (1 - fz)
   }
 
-  /** What a ball or a guest stands on: terrain, or the pier deck. Off the map is open sea. */
+  /** What a ball or a guest stands on: terrain, or the pier deck. */
   groundAt(x: number, z: number): number {
     const tx = Math.floor(x)
     const tz = Math.floor(z)
-    if (!this.inBounds(tx, tz)) return MIN_HEIGHT
+    if (!this.inBounds(tx, tz)) return this.beyond(x, z)
     return this.tileSurface(tx, tz) === Surface.Pier ? this.deckHeight(tx, tz) : this.heightAt(x, z)
   }
 
@@ -271,7 +265,8 @@ export class TerrainManager {
     this.heightVersion++
   }
 
-  restore(heights: Float32Array, surfaces: Uint8Array): void {
+  restore(heights: Float32Array, surfaces: Uint8Array, land: Land): void {
+    this.setLand(land)
     this.heights.set(heights)
     this.surfaces.set(surfaces)
     this.heightVersion++

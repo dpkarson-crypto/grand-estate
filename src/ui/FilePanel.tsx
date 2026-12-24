@@ -1,4 +1,4 @@
-import { Menu, Redo2, Save, Undo2 } from 'lucide-react'
+import { Map as MapIcon, Menu, Redo2, Undo2 } from 'lucide-react'
 import { useState } from 'react'
 import type { GameEngine, GameView } from '../game/GameEngine'
 import { CLUB_WINDOWS } from './windows'
@@ -8,7 +8,7 @@ import { SoundControl } from './SoundControl'
 const style =
   'flex h-9 items-center justify-center gap-1.5 rounded-lg px-2.5 text-sm font-medium whitespace-nowrap enabled:hover:bg-parchment disabled:opacity-35 compact:h-10'
 
-/** Undo, redo, saving and sound. On small screens it also opens the Trophy Room and the tournament desk. */
+/** Undo, redo, resort files and sound. On small screens it also opens the Trophy Room and the tournament desk. */
 export function FilePanel({ engine, view, onOpen }: { engine: GameEngine; view: GameView; onOpen: (name: WindowName) => void }) {
   const [open, setOpen] = useState(false)
   // Small screens fold these into a list under the menu button.
@@ -34,8 +34,8 @@ export function FilePanel({ engine, view, onOpen }: { engine: GameEngine; view: 
             <Icon size={17} /> {label}
           </button>
         ))}
-        <button type="button" className={`${folded} w-full`} onClick={() => go('save')}>
-          <Save size={17} /> Save / Load Estate
+        <button type="button" className={`${folded} w-full`} onClick={() => go('resorts')}>
+          <MapIcon size={17} /> My Resorts
         </button>
         <div className="hidden px-1 snug:block compact:block"><SoundControl engine={engine} /></div>
       </div>

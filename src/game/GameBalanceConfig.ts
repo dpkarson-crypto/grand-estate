@@ -64,7 +64,7 @@ export const AWARENESS_LIFT = 0.35
 // ---- Building ----
 
 /** Price to lay one tile. */
-export const SURFACE_COST = { Grass: 10, Fairway: 40, Green: 120, Rough: 15, Bunker: 80, Beach: 10, Path: 25, Pier: 150, CartPath: 45 }
+export const SURFACE_COST = { Grass: 10, Fairway: 40, Green: 120, Rough: 15, Bunker: 80, Beach: 10, Path: 25, Pier: 150, CartPath: 45, Dirt: 10 }
 /** Moving one tile of earth by one unit of height. */
 export const EARTH_COST = 10
 export const DREDGE_COST = 20
@@ -78,6 +78,8 @@ export const COST: Record<ObjectType, number> = {
   pin: 1_500,
   pine: 60,
   palm: 80,
+  oak: 90,
+  cactus: 70,
   flowers: 150,
   fountain: 5_000,
   gate: 3_000,

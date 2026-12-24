@@ -1,6 +1,6 @@
 # Grand Estate: Resort & Club Tycoon
 
-A 3D resort, golf, marina, racket and hunting tycoon. Shape an island, build on it, set prices, and play your own golf holes and sailing races. React and Tailwind CSS draw the interface, and Three.js draws the world.
+A 3D resort, golf, marina, racket and hunting tycoon. Pick an island chain, a beach, a desert, a mountain valley or lakes and woods, build on it, set prices, and play your own golf holes and sailing races. React and Tailwind CSS draw the interface, and Three.js draws the world.
 
 ## Run it
 
@@ -58,6 +58,18 @@ With no tool in hand, click a building or slip to see how it earns.
 - Rain and storms keep guests off courses, courts and beaches, and fill dining rooms and the spa. Storms can close the road and damage buildings. **News** has a four-day forecast
 - **News** also lists offers of private parties. Accept one, and have the goods in store on the day, or pay part of the fee back
 
+## Choose your land
+
+| Land | What is there | What it changes |
+| --- | --- | --- |
+| Island Chain | Four large islands and small cays, a volcano, sheltered channels | Deep water on every side |
+| Beach Coast | A long beach, a river lagoon, dunes, hills, barrier islands | Holiday guests +12% |
+| Desert Canyon | Mesas, dunes, a palm oasis, a gulf coast | Golfers +12%, little rain, turf costs 60% more to keep |
+| Mountain Valley | Snow peaks, a fjord, meadows, pine forest | Hunting and sport guests +15%, more cloud and rain |
+| Lakes and Woods | Four lakes, a wide river, oak groves, a ridge | Most open building land, turf costs 20% less |
+
+Each map is 160 tiles (1,600 yards) across, and the country carries on beyond it as scenery. **Show different maps** draws new versions of all five. **Bare Earth** in the Paint tab lays desert ground anywhere.
+
 ## Marina
 
 | Depth Chart color | Depth | Fits |
@@ -91,7 +103,9 @@ On an iPhone, **Share > Add to Home Screen** opens the game full screen.
 
 ## Saving
 
-The estate autosaves in the browser after every edit and every 10 seconds, and reopens on the next visit. **Save / Load Estate** has three slots, and can export the estate to a file or import one. Loading a file or starting a new island can be undone. Undo history lasts until the page closes.
+**My Resorts** holds up to 12 resorts in the browser. Each can be opened, renamed, copied, restarted, deleted, or exported to a file. The open resort saves after every edit and every 10 seconds, and reopens on the next visit. Restarting keeps the same land and goes back to day 1, and Undo brings the old resort back until you switch resorts or close the page. Deleting cannot be undone.
+
+Saves from the first version move into My Resorts by themselves. Their 96-tile map sits in the middle of the larger one, with new islands around it.
 
 ## Look and performance
 
@@ -109,6 +123,7 @@ People, trees, water and materials are drawn with photo textures and real daylig
 | --- | --- |
 | `types.ts` | Shared types and tuning tables for surfaces, objects and clubs |
 | `TerrainManager.ts` | Heightmap, sculpting, slope limit and painted surfaces |
+| `Landforms.ts`, `noise.ts` | The five kinds of land: shape, climate, colors, trees and demand |
 | `CourseManager.ts` | Placed objects, placement rules and golf holes |
 | `GolfSimulator.ts` | Ball flight, bounce, roll and collisions |
 | `GolfRound.ts` | One playthrough: strokes, clubs, swing meter and penalties |
@@ -127,11 +142,13 @@ People, trees, water and materials are drawn with photo textures and real daylig
 | `MiniGames.ts`, `HuntGame.ts` | Matches, the jet ski slalom, hunts and clays |
 | `PreserveManager.ts` | Habitat and wild animals |
 | `WorldState.ts` | Everything the player has built, with undo history and the save format |
+| `ResortFiles.ts`, `mapSketch.ts` | The list of saved resorts and their small maps |
 | `WorldRenderer.ts` | Three.js scene, camera and picking. Reads state and never changes it |
 | `PeopleRenderer.ts`, `WildlifeRenderer.ts` | People and what they hold, and animals |
 | `TrophyRoom.ts`, `trophyModels.ts`, `bunting.ts` | The trophy hall and event decorations |
 | `SoundManager.ts` | Synthesised effects and ambience |
 | `meshes.ts`, `farmMeshes.ts`, `scaffold.ts` | Building models and building sites |
+| `Flora.ts`, `foliage.ts`, `Backdrop.ts` | Trees, plants and rocks, and the country beyond the map |
 | `shaders.ts`, `air.ts`, `Post.ts` | Terrain, water and sky, cloud shadows and rain, and the finishing passes |
 | `GameEngine.ts` | Connects input, simulation and renderer, and publishes state to React |
 

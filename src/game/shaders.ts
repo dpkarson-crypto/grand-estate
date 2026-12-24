@@ -1,12 +1,23 @@
 import * as THREE from 'three'
 import { CLOUD_PARS, air as weather, weathered } from './air'
 import { PHOTO_PARS, layer, photoMeans, photos } from './photos'
+import { TERRAINS } from './Landforms'
+import type { TerrainKind } from './Landforms'
 import { GRID, SURFACES, Surface, VERTS } from './types'
+
+/** How far beyond the map the sea bed is known, and the size of each sample. */
+export const FAR_REACH = 160
+export const FAR_STEP = 2
+export const FAR_SIZE = (GRID + FAR_REACH * 2) / FAR_STEP + 1
 
 export interface TerrainUniforms {
   uSurface: { value: THREE.Texture }
   uPalette: { value: THREE.Color[] }
   uGrid: { value: number }
+  uWild: { value: number }
+  uSnow: { value: number }
+  uStrata: { value: number }
+  uCliff: { value: THREE.Color }
 }
 
 const NOISE = /* glsl */ `
@@ -30,10 +41,14 @@ export function terrainMaterial(uniforms: TerrainUniforms): THREE.MeshLambertMat
         /* glsl */ `#include <common>
 varying vec3 vGround; varying vec3 vUp;
 uniform sampler2D uSurface; uniform vec3 uPalette[${Object.keys(SURFACES).length}]; uniform float uGrid;
+uniform int uWild; uniform float uSnow; uniform float uStrata; uniform vec3 uCliff;
 ${NOISE}
 ${PHOTO_PARS}
 float relief;
-int surfaceOf(ivec2 t) { return int(texelFetch(uSurface, clamp(t, 0, ${GRID - 1}), 0).r * 255.0 + 0.5); }
+int surfaceOf(ivec2 t) {
+  if (t.x < 0 || t.y < 0 || t.x >= ${GRID} || t.y >= ${GRID}) return uWild;
+  return int(texelFetch(uSurface, clamp(t, 0, ${GRID - 1}), 0).r * 255.0 + 0.5);
+}
 
 // Same rule as TerrainManager.surfaceAt: the surface with the most weight among the four nearest tiles.
 int classify(vec2 p) {
@@ -53,7 +68,7 @@ int classify(vec2 p) {
 }
 
 /** Colour of the surface at a point, and in \`kind\` how much is turf, sand, stone and asphalt. */
-vec3 surfaceColor(vec2 p, float h, float steep, float broad, float patchy, inout vec4 kind) {
+vec3 surfaceColor(vec2 p, float h, float steep, float broad, float patchy, inout vec4 kind, inout float wild) {
   int s = classify(p);
   vec3 c = uPalette[s];
   if (s == 0 || s == 3) {
@@ -62,7 +77,7 @@ vec3 surfaceColor(vec2 p, float h, float steep, float broad, float patchy, inout
     c = mix(c, c * vec3(1.35, 1.06, 0.8), patchy * (s == 0 ? 0.55 : 0.25));
     float sand = s == 0 ? smoothstep(0.32, 0.06, h + (broad - 0.5) * 0.2) : 0.0;
     c = mix(c, uPalette[5], sand);
-    kind.x += 1.0 - sand; kind.y += sand;
+    kind.x += 1.0 - sand; kind.y += sand; wild += 1.0;
   } else if (s == 1) {
     c *= mix(0.9, 1.09, smoothstep(0.47, 0.53, abs(fract((p.x + p.y) * 0.25) - 0.5) * 2.0)) * mix(0.93, 1.05, broad);
     kind.x += 0.55;
@@ -73,6 +88,12 @@ vec3 surfaceColor(vec2 p, float h, float steep, float broad, float patchy, inout
     kind.y += 1.0;
   } else if (s == 6) {
     kind.z += 1.0;
+  } else if (s == 9) {
+    // Pale where the wind has laid sand, darker where the ground is stony.
+    c *= mix(0.86, 1.13, broad);
+    c = mix(c, c * vec3(1.16, 1.13, 1.05), patchy);
+    c = mix(c, uPalette[5], smoothstep(0.36, 0.08, h + (broad - 0.5) * 0.2));
+    kind.y += 1.0; wild += 1.0;
   } else if (s == 8) {
     kind.w += 1.0;
   }
@@ -92,10 +113,10 @@ vec3 surfaceColor(vec2 p, float h, float steep, float broad, float patchy, inout
   float patchy = smoothstep(0.5, 0.8, vnoise(p * 0.16 + 31.0));
   vec2 dx = dFdx(p) * 0.25, dy = dFdy(p) * 0.25;
   vec2 q = p + (vec2(vnoise(p * 5.0), vnoise(p * 5.0 + 40.0)) - 0.5) * 0.07;
-  vec4 kind = vec4(0.0);
-  vec3 c = surfaceColor(q + dx + dy * 0.5, h, steep, broad, patchy, kind) + surfaceColor(q - dx - dy * 0.5, h, steep, broad, patchy, kind)
-    + surfaceColor(q + dy - dx * 0.5, h, steep, broad, patchy, kind) + surfaceColor(q - dy + dx * 0.5, h, steep, broad, patchy, kind);
-  c *= 0.25; kind *= 0.25;
+  vec4 kind = vec4(0.0); float wild = 0.0;
+  vec3 c = surfaceColor(q + dx + dy * 0.5, h, steep, broad, patchy, kind, wild) + surfaceColor(q - dx - dy * 0.5, h, steep, broad, patchy, kind, wild)
+    + surfaceColor(q + dy - dx * 0.5, h, steep, broad, patchy, kind, wild) + surfaceColor(q - dy + dx * 0.5, h, steep, broad, patchy, kind, wild);
+  c *= 0.25; kind *= 0.25; wild *= 0.25;
   // Two sizes of the same photo, turned against each other, hide the repeat.
   vec2 r = mat2(0.8, 0.6, -0.6, 0.8) * p;
   vec3 turf = photo(${layer('grass')}, p * 0.62) * 0.6 + photo(${layer('grass')}, r * 0.23) * 0.4;
@@ -104,9 +125,17 @@ vec3 surfaceColor(vec2 p, float h, float steep, float broad, float patchy, inout
   vec3 grain = photo(${layer('sand')}, p * 0.34) * 0.55 + photo(${layer('sand')}, r * 0.09) * 0.45;
   vec3 stones = photo(${layer('paving')}, p * 0.5);
   vec3 tar = photo(${layer('asphalt')}, p * 0.7);
-  float bare = smoothstep(0.62, 1.0, steep) * min(1.0, kind.x);
-  c = mix(c, vec3(0.20, 0.15, 0.10), bare * 0.75);
+  // Steep ground shows its rock, in layers where the land has them. High ground is stony, then white.
+  float bare = smoothstep(mix(0.62, 0.46, uStrata), mix(1.0, 0.7, uStrata), steep) * min(1.0, kind.x + wild);
+  bare = max(bare * 0.9, wild * smoothstep(uSnow - 3.2, uSnow - 0.4, h + (broad - 0.5) * 2.4) * 0.85);
+  float layers = vnoise(vec2(h * 3.1 + vnoise(p * 0.12) * 1.6, 3.0)) * 0.65 + vnoise(vec2(h * 9.0 + vnoise(p * 0.3), 9.0)) * 0.35;
+  vec3 crag = photo(${layer('stone')}, vec2(p.x + p.y, h * 1.3) * 0.21) * 0.6 + photo(${layer('stone')}, r * 0.13) * 0.4;
+  c = mix(c, uCliff * mix(1.0, 0.62 + 0.85 * layers, uStrata) * mix(0.8, 1.15, broad), bare);
+  float white = wild * smoothstep(uSnow - 0.3, uSnow + 0.7, h + (broad - 0.5) * 2.2 + (patchy - 0.5) * 0.8) * smoothstep(0.72, 0.4, steep + (broad - 0.5) * 0.3);
+  c = mix(c, vec3(0.80, 0.84, 0.90), white);
   vec3 detail = vec3(1.0) + (turf - 1.0) * min(1.0, kind.x * 1.15) + (grain - 1.0) * kind.y + (stones - 1.0) * kind.z * 0.95 + (tar - 1.0) * kind.w;
+  detail = mix(detail, crag, bare * 0.85);
+  detail = mix(detail, vec3(1.0) + (grain - 1.0) * 0.25, white);
   c *= clamp(detail, 0.42, 1.75);
   relief = dot(stones, vec3(0.333)) * 0.02 * kind.z;
   diffuseColor.rgb = c;
@@ -135,21 +164,22 @@ vec3 surfaceColor(vec2 p, float h, float steep, float broad, float patchy, inout
 /** Colours in daylight. The brighter ones in SURFACES are for buttons. */
 const DAYLIGHT: Record<Surface, string> = {
   [Surface.Grass]: '#627642', [Surface.Fairway]: '#74924b', [Surface.Green]: '#7aa056', [Surface.Rough]: '#4d6034', [Surface.Bunker]: '#dccba6',
-  [Surface.Beach]: '#d9c4a0', [Surface.Path]: '#b3a998', [Surface.Pier]: '#8d6d4a', [Surface.CartPath]: '#7f7f80',
+  [Surface.Beach]: '#d9c4a0', [Surface.Path]: '#b3a998', [Surface.Pier]: '#8d6d4a', [Surface.CartPath]: '#7f7f80', [Surface.Dirt]: '#a98a62',
 }
-export const surfacePalette = () => Object.keys(SURFACES).map((s) => new THREE.Color(DAYLIGHT[Number(s) as Surface]))
+export const surfaceColor = (kind: TerrainKind, s: Surface) => TERRAINS[kind].colors[s] ?? DAYLIGHT[s]
+export const surfacePalette = (kind: TerrainKind) => Object.keys(SURFACES).map((s) => new THREE.Color(surfaceColor(kind, Number(s) as Surface)))
 
 /** Sea level plane. Reads the heightmap so colour, clarity and foam follow the depth, and reflects the sky and sun. */
-export function waterMaterial(heights: THREE.Texture, chart: { value: number }, light: { value: THREE.Color }, air: { value: THREE.Color }, sun: { value: THREE.Vector3 }, glow: { value: THREE.Color }): THREE.ShaderMaterial {
+export function waterMaterial(heights: THREE.Texture, far: THREE.Texture, tint: { value: THREE.Vector3 }, chart: { value: number }, light: { value: THREE.Color }, air: { value: THREE.Color }, sun: { value: THREE.Vector3 }, glow: { value: THREE.Color }): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
-    uniforms: { uHeights: { value: heights }, uTime: { value: 0 }, uChart: chart, uLight: light, uAir: air, uSun: sun, uGlow: glow, uCover: weather.uCover, uDrift: weather.uDrift, uRain: weather.uRain, uGust: weather.uGust },
+    uniforms: { uHeights: { value: heights }, uFar: { value: far }, uTint: tint, uTime: { value: 0 }, uChart: chart, uLight: light, uAir: air, uSun: sun, uGlow: glow, uCover: weather.uCover, uDrift: weather.uDrift, uRain: weather.uRain, uGust: weather.uGust },
     vertexShader: /* glsl */ `
 varying vec3 vWorld;
 void main() { vec4 w = modelMatrix * vec4(position, 1.0); vWorld = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
     fragmentShader: /* glsl */ `
-varying vec3 vWorld; uniform sampler2D uHeights; uniform float uTime; uniform float uChart; uniform vec3 uLight; uniform vec3 uAir; uniform vec3 uSun; uniform vec3 uGlow; uniform float uRain; uniform float uGust;
+varying vec3 vWorld; uniform sampler2D uHeights; uniform sampler2D uFar; uniform vec3 uTint; uniform float uTime; uniform float uChart; uniform vec3 uLight; uniform vec3 uAir; uniform vec3 uSun; uniform vec3 uGlow; uniform float uRain; uniform float uGust;
 ${NOISE}
 ${CLOUD_PARS}
 /** Slope of a wave train and its height. */
@@ -160,13 +190,14 @@ vec3 wave(vec2 p, vec2 dir, float freq, float speed, float size) {
 void main() {
   vec2 vPos = vWorld.xz;
   bool inside = vPos.x > 0.0 && vPos.y > 0.0 && vPos.x < ${GRID}.0 && vPos.y < ${GRID}.0;
-  float depth = inside ? -texture2D(uHeights, (vPos + 0.5) / ${VERTS}.0).r : 3.0;
-  // Fade to deep sea at the map edge so shallows do not end in a hard line.
-  vec2 e = min(vPos, ${GRID}.0 - vPos);
-  float deep = max(smoothstep(0.05, 2.3, depth + (vnoise(vPos * 0.35) - 0.5) * 0.5), inside ? smoothstep(6.0, 0.0, min(e.x, e.y)) : 1.0);
+  // Beyond the map a coarser survey takes over, and past that all water is deep.
+  vec2 e = min(vPos + ${FAR_REACH}.0, ${GRID + FAR_REACH}.0 - vPos);
+  float margin = min(e.x, e.y);
+  float depth = inside ? -texture2D(uHeights, (vPos + 0.5) / ${VERTS}.0).r : margin > 0.0 ? -texture2D(uFar, ((vPos + ${FAR_REACH}.0) / ${FAR_STEP}.0 + 0.5) / ${FAR_SIZE}.0).r : 3.0;
+  float deep = max(smoothstep(0.05, 2.3, depth + (vnoise(vPos * 0.35) - 0.5) * 0.5), smoothstep(30.0, 0.0, margin));
   vec3 c = mix(vec3(0.09, 0.40, 0.36), vec3(0.015, 0.20, 0.25), smoothstep(0.0, 0.5, deep));
   c = mix(c, vec3(0.006, 0.062, 0.11), smoothstep(0.35, 1.0, deep));
-  c *= 0.85 + 0.3 * vnoise(vPos * 0.07);
+  c *= uTint * (0.85 + 0.3 * vnoise(vPos * 0.07));
   float alpha = mix(0.35, 1.0, smoothstep(0.0, 0.6, deep));
 
   // Small waves fade as they become finer than a pixel, which is what stops the sea from sparkling with noise.
@@ -208,7 +239,7 @@ void main() {
   float roll = fract(uTime * 0.09 + vnoise(vPos * 0.25) * 0.8);
   float line = smoothstep(0.05, 0.0, abs(edge - 0.42 * (1.0 - roll))) * (1.0 - roll) * roll * 3.2;
   float foam = smoothstep(0.075, 0.0, edge) * 0.9 + line;
-  foam *= smoothstep(0.25, 0.7, froth + 0.12) * smoothstep(0.1, 0.4, min(e.x, e.y));
+  foam *= smoothstep(0.25, 0.7, froth + 0.12) * smoothstep(0.0, 8.0, margin);
   foam = clamp(foam, 0.0, 1.0);
   c = mix(c, vec3(0.88, 0.92, 0.92) * uLight, foam * 0.85);
   alpha = max(alpha, foam * 0.85);

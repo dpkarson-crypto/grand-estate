@@ -7,12 +7,14 @@ interface Props {
   icon?: ReactNode
   /** Fills most of the screen, for the Trophy Room. */
   large?: boolean
+  /** Room for two or three columns. */
+  wide?: boolean
   onClose: () => void
   children: ReactNode
 }
 
 /** A window over the game. Keys pressed in it never reach the game. */
-export function Dialog({ title, icon, large, onClose, children }: Props) {
+export function Dialog({ title, icon, large, wide, onClose, children }: Props) {
   const box = useRef<HTMLElement>(null)
   useEffect(() => {
     const before = document.activeElement as HTMLElement | null
@@ -37,7 +39,7 @@ export function Dialog({ title, icon, large, onClose, children }: Props) {
         }
       }}
     >
-      <section ref={box} role="dialog" aria-modal="true" aria-label={title} tabIndex={-1} className={`panel flex max-h-full min-h-0 w-full flex-col p-4 outline-none compact:p-3 ${large ? 'h-full max-w-6xl' : 'max-w-xl'}`}>
+      <section ref={box} role="dialog" aria-modal="true" aria-label={title} tabIndex={-1} className={`panel flex max-h-full min-h-0 w-full flex-col p-4 outline-none compact:p-3 ${large ? 'h-full max-w-6xl' : wide ? 'max-w-4xl' : 'max-w-xl'}`}>
         <header className="mb-3 flex items-center justify-between gap-3 compact:mb-2">
           <h2 className="flex items-center gap-2 text-xl font-semibold compact:text-lg">{icon}{title}</h2>
           <button type="button" aria-label="Close" onClick={onClose} className="-m-1 grid size-11 place-items-center rounded-lg hover:bg-parchment"><X size={20} /></button>

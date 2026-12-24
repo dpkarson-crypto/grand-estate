@@ -5,8 +5,7 @@ import { CREAM, GLASS, WHITE, WOOD, ball, base, box, cone, cylinder, hipRoof, lo
 import type { Parts } from './modelParts'
 import * as farm from './farmMeshes'
 import * as sport from './sportMeshes'
-import { palmGeometry, pineGeometry } from './foliage'
-import type { ObjectType } from './types'
+import type { ObjectType, TreeType } from './types'
 
 /** Low-poly model builders. Each static model is one geometry with baked vertex colours. */
 export function pierGeometry(): THREE.BufferGeometry {
@@ -292,10 +291,8 @@ const buoyGeometry = () =>
   ])
 
 /** Every placeable model except the pin, which is animated. */
-export const MODELS: Record<Exclude<ObjectType, 'pin'>, () => THREE.BufferGeometry> = {
+export const MODELS: Record<Exclude<ObjectType, 'pin' | TreeType>, () => THREE.BufferGeometry> = {
   tee: teeGeometry,
-  pine: pineGeometry,
-  palm: palmGeometry,
   flowers: flowersGeometry,
   fountain: fountainGeometry,
   clubhouse: clubhouseGeometry,

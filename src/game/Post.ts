@@ -73,13 +73,15 @@ void main() {
   float o = 0.0;
   for (int j = 0; j < 3; j++) for (int i = 0; i < 3; i++) o += texture2D(tShade, vUv + (vec2(float(i), float(j)) - 1.0) * uPixel * 1.3).r;
   o /= 9.0;
+  vec3 at = (uWorld * vec4(viewAt(vUv), 1.0)).xyz;
+  vec3 ray = at - uEye;
+  // The shade found on the sea bed must not show through the water.
+  o = mix(1.0, o, smoothstep(-0.5, -0.05, at.y));
   // Shade is warm, and bright things such as lamps are left alone.
   c *= mix(vec3(o), vec3(1.0), vec3(0.14, 0.10, 0.08) + smoothstep(1.0, 2.5, c.r) * 0.7);
   c += texture2D(tGlow, vUv).rgb * 0.16 + texture2D(tHalo, vUv).rgb * 0.2;
   if (uMist + uHaze > 0.001) {
     bool open = texture2D(tDepth, vUv).r > 0.99999;
-    vec3 at = (uWorld * vec4(viewAt(vUv), 1.0)).xyz;
-    vec3 ray = at - uEye;
     // The sea writes no depth, so stop the ray at its surface.
     if (at.y < 0.0 && uEye.y > 0.0) { at = uEye + ray * uEye.y / (uEye.y - at.y); open = false; }
     float bank = cloudNoise(at.xz * 0.09 + uDrift * 0.12) * 0.65 + cloudNoise(at.xz * 0.27 - uDrift * 0.09) * 0.35;

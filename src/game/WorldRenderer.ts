@@ -3,6 +3,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { tilesIn, toWorld } from './CourseManager'
 import type { CourseManager } from './CourseManager'
 import type { GolfRound } from './GolfRound'
+import { MAX_HEIGHT, MIN_HEIGHT } from './TerrainManager'
 import type { TerrainManager } from './TerrainManager'
 import type { Guest, Person, Rally } from './AgentManager'
 import { COURT_HALF, newPerson, rallyBall } from './AgentManager'
@@ -17,7 +18,10 @@ import type { SailingSimulator } from './SailingSimulator'
 import { MIN_BUOYS } from './SailingSimulator'
 import { LAMP, box, cylinder, modelMaterial, night, part } from './modelParts'
 import { clock, loadPhotos } from './photos'
-import { bushGeometry, foliageMaterial, foliageShadow, tuftGeometry } from './foliage'
+import { Flora } from './Flora'
+import { Backdrop } from './Backdrop'
+import { TERRAINS } from './Landforms'
+import { makeRoom } from './instances'
 import { BoatYard, MODELS, pierGeometry, pinModel } from './meshes'
 import type { BoatModel } from './meshes'
 import type { MiniScene } from './MiniGames'
@@ -30,22 +34,19 @@ import { PeopleRenderer } from './PeopleRenderer'
 import { padelPanes } from './sportMeshes'
 import { glowMaterial, skyMaterial, surfacePalette, terrainMaterial, waterMaterial } from './shaders'
 import type { TerrainUniforms } from './shaders'
-import { CLUBS, GRID, OBJECT_DEFS, Surface, VERTS, isSlip } from './types'
+import { CLUBS, GRID, OBJECT_DEFS, Surface, VERTS, isSlip, isTree } from './types'
 import type { Hole, PlacedObject, Tile, TileRect } from './types'
 
 /** The map is seen from higher up as it zooms out. */
 const elevationAt = (zoom: number) => THREE.MathUtils.lerp(0.5, 0.78, THREE.MathUtils.smoothstep(zoom, 4, 40))
 const MIN_ZOOM = 5
-const MAX_ZOOM = 58
+const MAX_ZOOM = 88
+/** Narrow screens may go further out than this, but no further. */
+const FURTHEST = 210
 const FOCUS_HEIGHT = 1
-const SKIRT_BOTTOM = -6
 const BALL_RADIUS = 0.085
 const MAX_CURSOR_TILES = 40
 const MAX_FLOATERS = 14
-const MAX_TUFTS = 14000
-const MAX_REEDS = 5000
-const MAX_BUSHES = 2600
-const MAX_ROCKS = 1600
 /** The golfer in a round is drawn larger, to suit the size of the ball. */
 const GOLFER_SCALE = 2
 const FLOATER_SECONDS = 1.4
@@ -129,11 +130,16 @@ export class WorldRenderer {
   private azimuthGoal = this.azimuth
 
   private readonly ground: THREE.Mesh<THREE.BufferGeometry, THREE.Material>
-  private readonly skirt: THREE.Mesh<THREE.BufferGeometry, THREE.Material>
+  private readonly backdrop: Backdrop
   private readonly water: THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>
   private readonly heightTexture: THREE.DataTexture
   private readonly surfaceTexture: THREE.DataTexture
   private readonly uniforms: TerrainUniforms
+  private readonly waterTint = { value: new THREE.Vector3(1, 1, 1) }
+  private readonly tone = new THREE.Color()
+  private seenLand: unknown = null
+  /** How far the view is tipped to see over high ground. */
+  private tilt = 0
   private seenHeights = -1
   private seenSurfaces = -1
   private seenCourse = -1
@@ -171,10 +177,7 @@ export class WorldRenderer {
   /** Direction to the sun or moon. */
   private readonly sunward = { value: new THREE.Vector3(0, 1, 0) }
   private readonly preview: THREE.Line
-  private readonly tufts: THREE.InstancedMesh
-  private readonly bushes: THREE.InstancedMesh
-  private readonly reeds: THREE.InstancedMesh
-  private readonly rocks: THREE.InstancedMesh
+  private readonly flora: Flora
   readonly clouds = new Sky()
   private readonly rain = rainMesh()
   private readonly post: Post
@@ -195,6 +198,7 @@ export class WorldRenderer {
   private readonly golfer: Person = { ...newPerson(0, 0, 0, '#2f6fd0', ''), pose: 'golf', prop: 'club' }
   private golferPlaced = false
   private readonly ball: THREE.Mesh
+  private readonly ballShade = new THREE.Mesh(new THREE.CircleGeometry(1, 16).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#0a1208', transparent: true, opacity: 0.38, depthWrite: false }))
   private readonly aimArrow = new THREE.Group()
   private readonly landing: THREE.Mesh
   private readonly trail: THREE.Line<THREE.BufferGeometry, THREE.LineBasicMaterial>
@@ -237,14 +241,15 @@ export class WorldRenderer {
     this.heightTexture.unpackAlignment = 1
     this.heightTexture.magFilter = this.heightTexture.minFilter = THREE.LinearFilter
 
-    this.uniforms = { uSurface: { value: this.surfaceTexture }, uPalette: { value: surfacePalette() }, uGrid: { value: 0.07 } }
+    this.uniforms = { uSurface: { value: this.surfaceTexture }, uPalette: { value: surfacePalette(terrain.land.kind) }, uGrid: { value: 0.07 }, uWild: { value: 0 }, uSnow: { value: 99 }, uStrata: { value: 0 }, uCliff: { value: new THREE.Color() } }
     this.ground = new THREE.Mesh(gridGeometry(), terrainMaterial(this.uniforms))
     this.ground.castShadow = this.ground.receiveShadow = true
-    this.skirt = new THREE.Mesh(skirtGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }))
-    this.water = new THREE.Mesh(new THREE.PlaneGeometry(1400, 1400).rotateX(-Math.PI / 2), waterMaterial(this.heightTexture, this.chart, { value: this.daylight.sea }, { value: this.daylight.air }, this.sunward, { value: this.daylight.sun.color }))
+    this.backdrop = new Backdrop(this.ground.material)
+    this.water = new THREE.Mesh(new THREE.PlaneGeometry(5000, 5000).rotateX(-Math.PI / 2), waterMaterial(this.heightTexture, this.backdrop.far, this.waterTint, this.chart, { value: this.daylight.sea }, { value: this.daylight.air }, this.sunward, { value: this.daylight.sun.color }))
     this.water.position.set(GRID / 2, 0, GRID / 2)
     this.water.renderOrder = 1
-    this.scene.add(this.ground, this.skirt, this.water)
+    this.flora = new Flora(terrain, course, coarse)
+    this.scene.add(this.ground, this.backdrop.mesh, this.water, this.flora.group)
 
     const cursorGeometry = new THREE.BufferGeometry()
     cursorGeometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(MAX_CURSOR_TILES * 8 * 3), 3))
@@ -256,29 +261,12 @@ export class WorldRenderer {
 
     this.instanced = Object.fromEntries(
       Object.entries(MODELS).map(([type, build]) => {
-        const [w, d] = OBJECT_DEFS[type as ModelType].size
-        const most = Math.ceil((GRID * GRID) / (w * d))
-        const mesh = this.addInstanced(build(), most)
-        mesh.geometry.setAttribute('aCut', new THREE.InstancedBufferAttribute(new Float32Array(most), 1))
+        const mesh = this.addInstanced(build(), 16)
+        mesh.geometry.setAttribute('aCut', new THREE.InstancedBufferAttribute(new Float32Array(16), 1))
         return [type, mesh]
       }),
     ) as Record<ModelType, THREE.InstancedMesh>
-    this.piers = this.addInstanced(pierGeometry(), GRID * GRID)
-    const [leafy, leafyShadow] = [foliageMaterial(), foliageShadow()]
-    for (const tree of [this.instanced.pine, this.instanced.palm]) {
-      tree.material = leafy
-      tree.customDepthMaterial = leafyShadow
-    }
-    this.tufts = this.addInstanced(tuftGeometry(), MAX_TUFTS)
-    this.tufts.material = leafy
-    this.tufts.castShadow = false
-    this.reeds = this.addInstanced(tuftGeometry(), MAX_REEDS)
-    this.reeds.material = leafy
-    this.reeds.castShadow = false
-    this.bushes = this.addInstanced(bushGeometry(), MAX_BUSHES)
-    this.bushes.material = leafy
-    this.bushes.customDepthMaterial = leafyShadow
-    this.rocks = this.addInstanced(rockGeometry(), MAX_ROCKS)
+    this.piers = this.addInstanced(pierGeometry(), 16)
     this.scene.add(this.rain, this.scaffolds)
     this.scene.add(this.pinGroup, this.linkGroup, this.boatGroup, this.regatta, this.gates, this.foam.mesh)
 
@@ -292,9 +280,9 @@ export class WorldRenderer {
     this.panes.renderOrder = 2
     this.lanterns = this.addInstanced(
       mergeGeometries([part(cylinder(0.025, 0.03, 0.55, 6), '#3a3f45', { at: [0, 0.27, 0] }), part(box(0.11, 0.13, 0.11), LAMP, { at: [0, 0.6, 0] }), part(box(0.15, 0.03, 0.15), '#3a3f45', { at: [0, 0.68, 0] })]),
-      GRID * GRID,
+      16,
     )
-    this.pools = new THREE.InstancedMesh(new THREE.PlaneGeometry(2, 2).rotateX(-Math.PI / 2), glowMaterial(night), GRID * GRID)
+    this.pools = new THREE.InstancedMesh(new THREE.PlaneGeometry(2, 2).rotateX(-Math.PI / 2), glowMaterial(night), 16)
     this.pools.frustumCulled = false
     this.pools.renderOrder = 2
     this.rallyBalls = this.addInstanced(new THREE.IcosahedronGeometry(1, 1), 200)
@@ -313,7 +301,6 @@ export class WorldRenderer {
     this.scene.add(this.nextGate, this.gateArrow)
 
     this.ball = new THREE.Mesh(new THREE.SphereGeometry(BALL_RADIUS, 16, 12), new THREE.MeshLambertMaterial({ color: '#ffffff', emissive: '#555555' }))
-    this.ball.castShadow = true
     const arrowMaterial = new THREE.MeshBasicMaterial({ color: '#ffe14d', depthTest: false, transparent: true, opacity: 0.92, side: THREE.DoubleSide })
     this.aimArrow.add(new THREE.Mesh(arrowGeometry(), arrowMaterial))
     this.landing = new THREE.Mesh(new THREE.RingGeometry(0.34, 0.46, 32).rotateX(-Math.PI / 2), arrowMaterial)
@@ -332,7 +319,7 @@ export class WorldRenderer {
     arc.setAttribute('position', new THREE.BufferAttribute(new Float32Array(24 * 3), 3))
     this.preview = new THREE.Line(arc, new THREE.LineDashedMaterial({ color: '#fff3c4', dashSize: 0.12, gapSize: 0.08, transparent: true, opacity: 0.9 }))
     this.preview.frustumCulled = false
-    this.play.add(this.preview, this.ball, this.aimArrow, this.landing, this.trail, this.splash)
+    this.play.add(this.preview, this.ball, this.ballShade, this.aimArrow, this.landing, this.trail, this.splash)
     this.play.visible = false
     this.scene.add(this.play)
 
@@ -349,13 +336,17 @@ export class WorldRenderer {
 
   setBottomInset(pixels: number): void {
     this.insetGoal = pixels
-    if (this.framed !== null) this.zoomGoal = this.framed / this.fit
+    if (this.framed !== null) this.zoomGoal = Math.min(this.furthest, this.framed / this.fit)
   }
 
   /** Smaller side of the uncovered view as a fraction of its height, at most 1. */
   private get fit(): number {
     const { clientWidth: w, clientHeight: h } = this.container
     return Math.max(0.25, Math.min(w, h - this.insetGoal, h) / Math.max(1, h))
+  }
+
+  private get furthest(): number {
+    return Math.min(FURTHEST, MAX_ZOOM / this.fit)
   }
 
   private get view(): THREE.Camera {
@@ -397,14 +388,14 @@ export class WorldRenderer {
     this.focusGoal.z += from.z - to.z
     this.clampFocus()
     // Follow the hand exactly instead of easing.
-    this.focus.copy(this.focusGoal)
+    this.focus.set(this.focusGoal.x, this.focus.y, this.focusGoal.z)
   }
 
   /** Zoom while keeping the ground under the pointer in place. */
   zoomBy(factor: number, clientX: number, clientY: number, instant = false): void {
     const before = this.zoomGoal
     this.framed = null
-    this.zoomGoal = THREE.MathUtils.clamp(before * factor, MIN_ZOOM, MAX_ZOOM / this.fit)
+    this.zoomGoal = THREE.MathUtils.clamp(before * factor, MIN_ZOOM, this.furthest)
     const held = this.under(clientX, clientY, before, this.azimuthGoal)
     const now = this.under(clientX, clientY, this.zoomGoal, this.azimuthGoal)
     this.focusGoal.x += held.x - now.x
@@ -412,7 +403,7 @@ export class WorldRenderer {
     this.clampFocus()
     if (instant) {
       this.zoom = this.zoomGoal
-      this.focus.copy(this.focusGoal)
+      this.focus.set(this.focusGoal.x, this.focus.y, this.focusGoal.z)
     }
   }
 
@@ -420,7 +411,7 @@ export class WorldRenderer {
   lookAt(x: number, z: number, radius: number): void {
     this.focusGoal.set(x, FOCUS_HEIGHT, z)
     this.framed = Math.min(MAX_ZOOM, radius)
-    this.zoomGoal = this.framed / this.fit
+    this.zoomGoal = Math.min(this.furthest, this.framed / this.fit)
   }
 
   /** Point on the land or the sea surface under the pointer, or null when off the map. */
@@ -428,8 +419,8 @@ export class WorldRenderer {
     const rect = this.canvas.getBoundingClientRect()
     const ndc = new THREE.Vector2(((clientX - rect.left) / rect.width) * 2 - 1, 1 - ((clientY - rect.top) / rect.height) * 2)
     this.raycaster.setFromCamera(ndc, this.view)
-    const hit = this.raycaster.intersectObject(this.ground, false)[0]?.point
-    let point: THREE.Vector3 | null = hit ?? null
+    const hit = this.castGround()
+    let point: THREE.Vector3 | null = hit
     if (!hit || hit.y < 0) {
       // Over water, select the tile at the surface rather than on the sea bed.
       point = this.raycaster.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), new THREE.Vector3())
@@ -437,6 +428,45 @@ export class WorldRenderer {
     if (!point) return null
     const tile = { x: Math.floor(point.x), z: Math.floor(point.z) }
     return this.terrain.inBounds(tile.x, tile.z) ? { x: point.x, z: point.z, tile } : null
+  }
+
+  /** Finish any camera move at once. */
+  jump(): void {
+    this.focusGoal.y = Math.max(FOCUS_HEIGHT, this.terrain.heightAt(this.focusGoal.x, this.focusGoal.z) * 0.9)
+    this.focus.copy(this.focusGoal)
+    this.zoom = this.zoomGoal
+  }
+
+  /** Where the raycaster's ray first meets the land. Much quicker than testing every triangle. */
+  private castGround(): THREE.Vector3 | null {
+    const { origin, direction } = this.raycaster.ray
+    const height = (t: number) => origin.y + direction.y * t - this.terrain.heightAt(origin.x + direction.x * t, origin.z + direction.z * t)
+    // Only the stretch over the map and below the highest peak can hit.
+    let [from, to] = [0, 5000]
+    const within = (at: number, way: number, low: number, high: number) => {
+      if (Math.abs(way) < 1e-9) return at >= low && at <= high ? undefined : void (to = -1)
+      const [a, b] = [(low - at) / way, (high - at) / way]
+      from = Math.max(from, Math.min(a, b))
+      to = Math.min(to, Math.max(a, b))
+    }
+    within(origin.x, direction.x, 0, GRID)
+    within(origin.z, direction.z, 0, GRID)
+    within(origin.y, direction.y, MIN_HEIGHT - 0.1, MAX_HEIGHT + 0.1)
+    if (from > to || height(from) < 0) return null
+    for (let t = from; t < to; ) {
+      const next = Math.min(to, t + 0.35)
+      if (height(next) <= 0) {
+        let [a, b] = [t, next]
+        for (let i = 0; i < 14; i++) {
+          const mid = (a + b) / 2
+          if (height(mid) > 0) a = mid
+          else b = mid
+        }
+        return origin.clone().addScaledVector(direction, b)
+      }
+      t = next
+    }
+    return null
   }
 
   /** Position of a ground point in client pixels. */
@@ -550,12 +580,12 @@ export class WorldRenderer {
         const [x, z] = [Math.floor(at.x + dx), Math.floor(at.z + dz)]
         n++
         if (!this.terrain.inBounds(x, z)) {
-          water++
+          if (this.terrain.beyond(x, z) < 0) water++
           continue
         }
         if (this.terrain.heightAt(x + 0.5, z + 0.5) < 0) water++
         const type = this.course.objectAt({ x, z })?.type
-        if (type === 'pine' || type === 'palm') trees++
+        if (isTree(type)) trees++
       }
     }
     return { coast: Math.min(1, (water / n) * 2.4) * near, woods: Math.min(1, (trees / n) * 5) * near, near }
@@ -622,9 +652,23 @@ export class WorldRenderer {
     if (this.daylight.update(hour, weather, this.clouds.flash)) this.gl.shadowMap.needsUpdate = true
     this.updateSites(sites)
     ;(this.scene.background as THREE.Color).copy(this.daylight.sea).multiply(DEEP)
+    ;(this.scene.background as THREE.Color).multiply(this.tone.setRGB(...TERRAINS[this.terrain.land.kind].water))
     this.sunward.value.copy(this.daylight.sun.position).sub(this.daylight.sun.target.position).normalize()
     clock.value = time
-    this.tufts.visible = this.sharpness > 0.55 && (this.zoom < 24 || shot !== null)
+    // Draw plants and shadows for what is in view.
+    const close = shot !== null || this.closeness > 0.4
+    const [ax, az] = close && this.close ? [this.close.x, this.close.z] : [this.focus.x, this.focus.z]
+    const wide = this.zoom * Math.max(1, this.container.clientWidth / Math.max(1, this.container.clientHeight))
+    const reach = close ? 95 : Math.min(190, wide * 1.35 + 8)
+    if (this.flora.look(ax, az, reach, close || this.zoom < 22, this.sharpness > 0.55 && (this.zoom < 24 || close))) this.gl.shadowMap.needsUpdate = true
+    const span = close ? 42 : Math.min(118, wide * 1.15 + 6)
+    // A wide view covers the whole map, so its shadows centre on the map.
+    const pull = Math.max(0, span + (GRID / 2) * 1.42 - 160) / 71
+    const toward = (v: number) => v + (GRID / 2 - v) * Math.min(1, pull)
+    if (this.daylight.cover(toward(ax), Math.max(0, this.terrain.groundAt(ax, az)), toward(az), span)) {
+      this.gl.shadowMap.needsUpdate = true
+      this.daylight.update(hour, weather, this.clouds.flash)
+    }
     this.people.humans.light.value.copy(this.daylight.sun.target.position).sub(this.daylight.sun.position).normalize()
     this.people.humans.shade.value = Math.min(0.42, this.daylight.sun.intensity * 0.16)
     const golfer = round ? [this.golfer] : []
@@ -658,7 +702,6 @@ export class WorldRenderer {
     this.flags.forEach((f, i) => (f.rotation.y = -this.azimuth + Math.PI / 2 + 0.35 * Math.sin(time * 2.1 + i)))
     // Keep hole labels the same size on screen at every zoom level.
     for (const { label } of this.links) label.scale.set(this.zoom * 0.4, this.zoom * 0.1, 1)
-    if (round?.phase === 'flight') this.gl.shadowMap.needsUpdate = true
     const falling = air.uRain.value > 0.02
     this.rain.visible = falling
     if (falling) {
@@ -691,7 +734,7 @@ export class WorldRenderer {
     }
     for (const id of sites.keys()) {
       const o = this.course.objects.get(id)
-      if (!o || o.type === 'pin') continue
+      if (!o || o.type === 'pin' || isTree(o.type)) continue
       const [w, d] = OBJECT_DEFS[o.type].size
       const mesh = new THREE.Mesh(scaffoldGeometry(w, d, Math.max(0.4, modelHeight(this.instanced[o.type].geometry) - 0.25)), this.scaffoldMaterial)
       mesh.position.copy(this.positionOf(o))
@@ -721,6 +764,7 @@ export class WorldRenderer {
     this.surfaceTexture.dispose()
     this.heightTexture.dispose()
     this.timer.dispose()
+    this.backdrop.dispose()
     this.post.dispose()
     this.gl.dispose()
     this.canvas.remove()
@@ -743,8 +787,8 @@ export class WorldRenderer {
     const surfacesChanged = this.seenSurfaces !== this.terrain.surfaceVersion
     const courseChanged = this.seenCourse !== this.course.version
     if (!heightsChanged && !surfacesChanged && !courseChanged) return
-    this.syncWild()
-    this.syncTufts()
+    if (this.seenLand !== this.terrain.land) this.syncLand()
+    this.flora.sync()
     if (heightsChanged) this.syncHeights()
     if (surfacesChanged) this.syncSurfaces()
     if (heightsChanged || surfacesChanged) this.syncPiers()
@@ -754,6 +798,18 @@ export class WorldRenderer {
     this.seenSurfaces = this.terrain.surfaceVersion
     this.seenCourse = this.course.version
     this.gl.shadowMap.needsUpdate = true
+  }
+
+  private syncLand(): void {
+    const { land } = this.terrain
+    this.seenLand = land
+    const def = TERRAINS[land.kind]
+    this.uniforms.uPalette.value = surfacePalette(land.kind)
+    this.uniforms.uWild.value = def.wild
+    this.uniforms.uSnow.value = def.snow
+    this.uniforms.uStrata.value = def.strata
+    this.uniforms.uCliff.value.set(def.cliff)
+    this.waterTint.value.set(...def.water)
   }
 
   private syncHeights(): void {
@@ -777,11 +833,7 @@ export class WorldRenderer {
     }
     pos.needsUpdate = normal.needsUpdate = this.heightTexture.needsUpdate = true
     this.ground.geometry.computeBoundingSphere()
-    this.ground.geometry.computeBoundingBox()
-
-    const edge = this.skirt.geometry.getAttribute('position') as THREE.BufferAttribute
-    for (let i = 0; i < edge.count; i += 2) edge.setY(i, this.terrain.vertexHeight(edge.getX(i), edge.getZ(i)))
-    edge.needsUpdate = true
+    this.backdrop.sync(this.terrain)
   }
 
   private syncSurfaces(): void {
@@ -792,104 +844,10 @@ export class WorldRenderer {
     this.surfaceTexture.needsUpdate = true
   }
 
-  /** Long grass on open ground, thick in the rough and thin on the lawns. */
-  private syncTufts(): void {
-    const m = new THREE.Matrix4()
-    const q = new THREE.Quaternion()
-    const up = new THREE.Vector3(0, 1, 0)
-    const tint = new THREE.Color()
-    let n = 0
-    for (let z = 0; z < GRID; z++) {
-      for (let x = 0; x < GRID; x++) {
-        const s = this.terrain.tileSurface(x, z)
-        if ((s !== Surface.Grass && s !== Surface.Rough) || this.course.objectAt({ x, z })) continue
-        const roll = (k: number) => {
-          const v = Math.sin(x * 127.1 + z * 311.7 + k * 74.7) * 43758.5453
-          return v - Math.floor(v)
-        }
-        const count = s === Surface.Rough ? 7 : roll(0) < 0.4 ? 1 + Math.floor(roll(1) * 2) : 0
-        for (let i = 0; i < count && n < MAX_TUFTS; i++) {
-          const [px, pz] = [x + 0.1 + roll(i * 3 + 2) * 0.8, z + 0.1 + roll(i * 3 + 3) * 0.8]
-          const y = this.terrain.heightAt(px, pz)
-          if (y < 0.35) continue
-          const size = (s === Surface.Rough ? 0.2 : 0.1) * (0.7 + roll(i * 3 + 4) * 0.6)
-          q.setFromAxisAngle(up, roll(i + 50) * 6.28)
-          this.tufts.setMatrixAt(n, m.compose(new THREE.Vector3(px, y, pz), q, new THREE.Vector3(size * 1.2, size, size * 1.2)))
-          const dry = roll(i + 70)
-          this.tufts.setColorAt(n++, tint.setRGB(0.42 + dry * 0.3, 0.44 + dry * 0.12, 0.4))
-        }
-      }
-    }
-    this.tufts.count = n
-    this.tufts.instanceMatrix.needsUpdate = true
-    if (this.tufts.instanceColor) this.tufts.instanceColor.needsUpdate = true
-  }
-
-  /** Bushes under the trees, reeds at the water's edge and rocks on the steeper slopes. */
-  private syncWild(): void {
-    const m = new THREE.Matrix4()
-    const q = new THREE.Quaternion()
-    const up = new THREE.Vector3(0, 1, 0)
-    const tint = new THREE.Color()
-    const counts = { bushes: 0, reeds: 0, rocks: 0 }
-    const meshes = { bushes: this.bushes, reeds: this.reeds, rocks: this.rocks }
-    const limits = { bushes: MAX_BUSHES, reeds: MAX_REEDS, rocks: MAX_ROCKS }
-    const add = (kind: keyof typeof counts, x: number, z: number, w: number, h: number, turn: number, color: THREE.Color, sink = 0) => {
-      if (counts[kind] >= limits[kind]) return
-      q.setFromAxisAngle(up, turn * 6.28)
-      meshes[kind].setMatrixAt(counts[kind], m.compose(new THREE.Vector3(x, this.terrain.heightAt(x, z) - sink, z), q, new THREE.Vector3(w, h, w)))
-      meshes[kind].setColorAt(counts[kind]++, color)
-    }
-    for (let z = 1; z < GRID - 1; z++) {
-      for (let x = 1; x < GRID - 1; x++) {
-        const s = this.terrain.tileSurface(x, z)
-        if ((s !== Surface.Grass && s !== Surface.Rough && s !== Surface.Beach) || this.course.objectAt({ x, z })) continue
-        const roll = (k: number) => {
-          const v = Math.sin(x * 269.5 + z * 183.3 + k * 91.7) * 43758.5453
-          return v - Math.floor(v)
-        }
-        const corners = this.terrain.corners(x, z)
-        const [low, high] = [Math.min(...corners), Math.max(...corners)]
-        if (high - low > 0.42 || (s === Surface.Beach && low < 0.15 && low > -0.4 && roll(1) < 0.05)) {
-          const n = roll(2) < 0.35 ? 1 + Math.floor(roll(3) * 3) : 0
-          for (let i = 0; i < n; i++) {
-            const size = 0.1 + roll(i + 4) ** 2 * 0.3
-            const grey = 0.8 + roll(i + 40) * 0.5
-            add('rocks', x + 0.15 + roll(i + 8) * 0.7, z + 0.15 + roll(i + 12) * 0.7, size, size * (0.6 + roll(i + 16) * 0.4), roll(i + 20), tint.setRGB(grey, grey * 0.97, grey * 0.92), size * 0.25)
-          }
-        }
-        if (s === Surface.Beach) continue
-        // Reeds stand in clumps where the ground is barely above the water.
-        if (low < 0.16 && low > -0.12 && roll(50) < 0.6) {
-          for (let i = 0; i < 5; i++) {
-            const dry = roll(i + 51)
-            const size = 0.3 + roll(i + 56) * 0.24
-            add('reeds', x + roll(i + 61), z + roll(i + 66), size * 0.75, size, roll(i + 71), tint.setRGB(0.5 + dry * 0.3, 0.48 + dry * 0.12, 0.34))
-          }
-        }
-        if (low < 0.4) continue
-        let trees = 0
-        for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
-          const type = this.course.objectAt({ x: x + dx, z: z + dz })?.type
-          if (type === 'pine' || type === 'palm') trees++
-        }
-        if (roll(80) > trees * 0.16) continue
-        const size = 0.55 + roll(81) * 0.65
-        const warm = roll(82)
-        add('bushes', x + 0.25 + roll(83) * 0.5, z + 0.25 + roll(84) * 0.5, size, size * (0.75 + roll(85) * 0.35), roll(86), tint.setRGB(0.62 + warm * 0.35, 0.72 + warm * 0.12, 0.5))
-      }
-    }
-    for (const kind of ['bushes', 'reeds', 'rocks'] as const) {
-      const mesh = meshes[kind]
-      mesh.count = counts[kind]
-      mesh.instanceMatrix.needsUpdate = true
-      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true
-    }
-  }
-
   private syncPiers(): void {
     const m = new THREE.Matrix4()
     let n = 0
+    makeRoom(this.piers, this.terrain.surfaces.reduce((sum, s) => sum + (s === Surface.Pier ? 1 : 0), 0))
     for (let z = 0; z < GRID; z++) {
       for (let x = 0; x < GRID; x++) {
         if (this.terrain.tileSurface(x, z) !== Surface.Pier) continue
@@ -905,8 +863,11 @@ export class WorldRenderer {
     const m = new THREE.Matrix4()
     let lamps = 0
     let pools = 0
+    const paved = this.terrain.surfaces.reduce((sum, s) => sum + (s === Surface.Pier || s === Surface.Path || s === Surface.CartPath ? 1 : 0), 0)
+    makeRoom(this.lanterns, paved)
+    makeRoom(this.pools, paved + this.course.objects.size)
     const pool = (x: number, y: number, z: number, radius: number) => {
-      if (pools < GRID * GRID) this.pools.setMatrixAt(pools++, m.makeScale(radius, 1, radius).setPosition(x, y, z))
+      this.pools.setMatrixAt(pools++, m.makeScale(radius, 1, radius).setPosition(x, y, z))
     }
     for (let z = 0; z < GRID; z++) {
       for (let x = 0; x < GRID; x++) {
@@ -940,9 +901,14 @@ export class WorldRenderer {
     const m = new THREE.Matrix4()
     const q = new THREE.Quaternion()
     const up = new THREE.Vector3(0, 1, 0)
+    const one = new THREE.Vector3(1, 1, 1)
     this.pinGroup.clear()
     this.flags.length = 0
+    const counts = new Map<string, number>()
+    for (const o of this.course.objects.values()) counts.set(o.type, (counts.get(o.type) ?? 0) + 1)
+    for (const type of ids.keys()) makeRoom(this.instanced[type], counts.get(type) ?? 0)
     for (const o of this.course.objects.values()) {
+      if (isTree(o.type)) continue
       const p = this.positionOf(o)
       if (o.type === 'pin') {
         const pin = this.pinKit.root.clone()
@@ -951,13 +917,9 @@ export class WorldRenderer {
         this.pinGroup.add(pin)
         continue
       }
-      const tree = o.type === 'pine' || o.type === 'palm'
-      // The object id gives each tree a stable size and heading.
-      const vary = (o.id * 0.618034) % 1
-      const scale = tree ? 0.85 + vary * 0.4 : 1
-      q.setFromAxisAngle(up, tree ? vary * Math.PI * 2 : (-o.turn * Math.PI) / 2)
+      q.setFromAxisAngle(up, (-o.turn * Math.PI) / 2)
       const list = ids.get(o.type)!
-      this.instanced[o.type].setMatrixAt(list.length, m.compose(p, q, new THREE.Vector3(scale, scale, scale)))
+      this.instanced[o.type].setMatrixAt(list.length, m.compose(p, q, one))
       list.push(o.id)
     }
     for (const [type, list] of ids) {
@@ -1207,6 +1169,12 @@ export class WorldRenderer {
     this.ball.scale.setScalar(size)
     this.ball.position.set(ball.x, ball.y + BALL_RADIUS * size + (round.atTee ? 0.05 : 0), ball.z)
 
+    // The ball carries its own small shadow, so a shot does not redraw everyone else's.
+    const ground = Math.max(0, this.terrain.groundAt(ball.x, ball.z))
+    this.ballShade.visible = this.ball.visible
+    this.ballShade.position.set(ball.x, ground + 0.02, ball.z)
+    this.ballShade.scale.setScalar(BALL_RADIUS * size * (1.1 + Math.min(1.5, (ball.y - ground) * 0.12)))
+
     const aiming = round.phase === 'power' || round.phase === 'accuracy'
     this.aimArrow.visible = aiming
     this.landing.visible = aiming
@@ -1283,6 +1251,8 @@ export class WorldRenderer {
 
   private updateCamera(dt: number): void {
     const ease = 1 - Math.exp(-dt * 9)
+    // Ride over the hills instead of looking through them.
+    this.focusGoal.y = Math.max(FOCUS_HEIGHT, this.terrain.heightAt(this.focusGoal.x, this.focusGoal.z) * 0.9)
     this.focus.lerp(this.focusGoal, ease)
     this.zoom += (this.zoomGoal - this.zoom) * ease
     this.azimuth += (this.azimuthGoal - this.azimuth) * ease
@@ -1314,7 +1284,8 @@ export class WorldRenderer {
     const distance = height / half(fov)
     const turn = Math.atan2(Math.sin(s.azimuth - this.azimuth), Math.cos(s.azimuth - this.azimuth))
     const azimuth = this.azimuth + turn * t
-    const elevation = mix(elevationAt(this.zoom), s.elevation)
+    this.tilt += (this.clearAngle() - this.tilt) * (1 - Math.exp(-dt * 5))
+    const elevation = mix(elevationAt(this.zoom) + this.tilt, s.elevation)
     const target = new THREE.Vector3(mix(this.focus.x, s.x), mix(this.focus.y, s.y), mix(this.focus.z, s.z))
     const flat = Math.cos(elevation) * distance
     this.eye.position.set(target.x + Math.cos(azimuth) * flat, target.y + Math.sin(elevation) * distance, target.z + Math.sin(azimuth) * flat)
@@ -1332,6 +1303,19 @@ export class WorldRenderer {
     this.sky.scale.setScalar(this.eye.near * 2 + 5)
   }
 
+  /** How much higher the camera must look from to see over any ridge between it and the middle of the view. */
+  private clearAngle(): number {
+    const base = elevationAt(this.zoom)
+    const distance = this.zoom / Math.tan((FLAT_FOV * Math.PI) / 360)
+    let need = base
+    for (let i = 1; i <= 20; i++) {
+      const d = 2 + (Math.cos(base) * distance * i) / 20
+      const h = this.terrain.groundAt(this.focus.x + Math.cos(this.azimuth) * d, this.focus.z + Math.sin(this.azimuth) * d) + 0.6 - this.focus.y
+      if (h > 0) need = Math.max(need, Math.atan2(h, d) + 0.07)
+    }
+    return Math.min(need, 1.2) - base
+  }
+
   /** Where the ground under a screen point lies, measured from the middle of the view. */
   private under(clientX: number, clientY: number, zoom: number, azimuth: number): { x: number; z: number } {
     const rect = this.canvas.getBoundingClientRect()
@@ -1339,7 +1323,7 @@ export class WorldRenderer {
     const scale = (2 * half) / rect.height
     const right = (clientX - rect.left - rect.width / 2) * scale
     const up = ((rect.height - this.inset) / 2 - (clientY - rect.top)) * scale
-    const elevation = elevationAt(zoom)
+    const elevation = elevationAt(zoom) + this.tilt
     const [sin, cos] = [Math.sin(elevation), Math.cos(elevation)]
     const distance = zoom / half
     // Points close to the horizon would run away, so they are held back.
@@ -1364,20 +1348,6 @@ export class WorldRenderer {
 function modelHeight(g: THREE.BufferGeometry): number {
   if (!g.boundingBox) g.computeBoundingBox()
   return g.boundingBox!.max.y
-}
-
-/** A weathered boulder, about one unit across. */
-function rockGeometry(): THREE.BufferGeometry {
-  const g = new THREE.IcosahedronGeometry(0.5, 2)
-  const p = g.getAttribute('position')
-  const at = new THREE.Vector3()
-  for (let i = 0; i < p.count; i++) {
-    at.fromBufferAttribute(p, i)
-    const lump = Math.sin(at.x * 7 + 1) * Math.sin(at.y * 6) * Math.sin(at.z * 8 + 2) * 0.35 + Math.sin(at.x * 15 + at.z * 11) * 0.06
-    at.multiplyScalar(1 + lump)
-    p.setXYZ(i, at.x * 1.15, at.y * 0.85, at.z)
-  }
-  return part(g, '#726c62')
 }
 
 /** Things worth clicking on. Trees and flowers are not. */
@@ -1422,41 +1392,6 @@ function gridGeometry(): THREE.BufferGeometry {
   const g = new THREE.BufferGeometry()
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3))
   g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(pos.length), 3))
-  g.setIndex(index)
-  return g
-}
-
-/** Earth walls around the map edge. Even vertices follow the terrain and odd ones sit at the base. */
-function skirtGeometry(): THREE.BufferGeometry {
-  const pos: number[] = []
-  const normal: number[] = []
-  const color: number[] = []
-  const index: number[] = []
-  const top = new THREE.Color('#a97c4b')
-  const base = new THREE.Color('#6d4a2c')
-  const edges: [(i: number) => [number, number], [number, number]][] = [
-    [(i) => [i, 0], [0, -1]],
-    [(i) => [i, GRID], [0, 1]],
-    [(i) => [0, i], [-1, 0]],
-    [(i) => [GRID, i], [1, 0]],
-  ]
-  for (const [at, [nx, nz]] of edges) {
-    const start = pos.length / 3
-    for (let i = 0; i < VERTS; i++) {
-      const [x, z] = at(i)
-      pos.push(x, 0, z, x, SKIRT_BOTTOM, z)
-      normal.push(nx, 0, nz, nx, 0, nz)
-      color.push(top.r, top.g, top.b, base.r, base.g, base.b)
-      if (i < GRID) {
-        const v = start + i * 2
-        index.push(v, v + 1, v + 2, v + 2, v + 1, v + 3)
-      }
-    }
-  }
-  const g = new THREE.BufferGeometry()
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
-  g.setAttribute('normal', new THREE.Float32BufferAttribute(normal, 3))
-  g.setAttribute('color', new THREE.Float32BufferAttribute(color, 3))
   g.setIndex(index)
   return g
 }

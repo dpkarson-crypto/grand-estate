@@ -267,7 +267,7 @@ export class MarinaManager {
     return route
   }
 
-  /** Where a boat starts sailing: just outside its slip, or in open water near the marina or the bay. */
+  /** Where a boat starts sailing: just outside its slip, or in open water near the marina or the middle of the map. */
   launchPoint(slip: PlacedObject | null): { x: number; z: number; heading: number } | null {
     const route = slip && this.routeToSea(slip)
     if (slip && route) {
@@ -278,19 +278,24 @@ export class MarinaManager {
       return { x: a.x + 0.5, z: a.z + 0.5, heading: Math.atan2(b.z - a.z, b.x - a.x) }
     }
     if (slip) return null
-    const near = this.slips[0] ?? { x: GRID * 0.32, z: GRID * 0.75 }
-    let best: Tile | null = null
-    let bestDistance = Infinity
-    for (let z = 2; z < GRID - 2; z++) {
-      for (let x = 2; x < GRID - 2; x++) {
-        const d = Math.hypot(x - near.x, z - near.z)
-        if (d < bestDistance && [-1, 0, 1].every((i) => [-1, 0, 1].every((j) => this.navigable(x + i, z + j, 1)))) {
-          best = { x, z }
-          bestDistance = d
+    const near = this.slips[0] ?? { x: GRID / 2, z: GRID / 2 }
+    // Room to turn is best. Any water a boat can sit in will do if there is none.
+    for (const room of [6, 1]) {
+      let best: Tile | null = null
+      let bestDistance = Infinity
+      const around = [-room, 0, room]
+      for (let z = room + 1; z < GRID - room - 1; z++) {
+        for (let x = room + 1; x < GRID - room - 1; x++) {
+          const d = Math.hypot(x - near.x, z - near.z)
+          if (d < bestDistance && around.every((i) => around.every((j) => this.navigable(x + i, z + j, 1)))) {
+            best = { x, z }
+            bestDistance = d
+          }
         }
       }
+      if (best) return { x: best.x + 0.5, z: best.z + 0.5, heading: Math.PI / 2 }
     }
-    return best && { x: best.x + 0.5, z: best.z + 0.5, heading: Math.PI / 2 }
+    return null
   }
 
   step(dt: number): void {

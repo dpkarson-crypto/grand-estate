@@ -1,8 +1,8 @@
 import type { Obstacle } from './GolfSimulator'
 import { checkMarinaPlacement, checkMarinaTerrain } from './MarinaManager'
-import { fbm } from './TerrainManager'
+import { treeAt } from './Landforms'
 import type { TerrainManager } from './TerrainManager'
-import { GRID, OBJECT_DEFS, Surface, WATER_LEVEL, YARDS_PER_TILE } from './types'
+import { GRID, OBJECT_DEFS, Surface, WATER_LEVEL, YARDS_PER_TILE, isTree } from './types'
 import type { Hole, ObjectType, PlacedObject, Result, Tile, TileRect, Turn } from './types'
 import type { SavedHole } from './WorldState'
 
@@ -24,16 +24,14 @@ export class CourseManager {
     this.terrain = terrain
   }
 
-  /** Forest on the hills and a few palms along the beach. */
+  /** The trees that grow on this land. */
   plantStarterTrees(random: () => number): void {
     const grove = Math.floor(random() * 1e6)
+    const { land, shape } = this.terrain
     for (let z = 0; z < GRID; z++) {
       for (let x = 0; x < GRID; x++) {
-        const h = this.terrain.tileHeight(x, z)
-        // Woods grow in patches, thicker on high ground, with clearings between them.
-        const wood = fbm(x / 9, z / 9, grove) + Math.min(0.14, Math.max(0, h - 1.5) * 0.06)
-        if (h > 0.6 && random() < (wood > 0.6 ? 0.55 : wood > 0.54 ? 0.12 : 0.006)) this.add('pine', x, z)
-        else if (h > 0.12 && h < 0.6 && random() < (fbm(x / 6, z / 6, grove + 9) > 0.52 ? 0.2 : 0.02)) this.add('palm', x, z)
+        const tree = treeAt(land.kind, x, z, this.terrain.tileHeight(x, z), shape.lush(x, z), grove, random)
+        if (tree) this.add(tree, x, z)
       }
     }
     this.version++
@@ -89,7 +87,7 @@ export class CourseManager {
     } else if (rule === 'woods') {
       const near = { x: rect.x - 4, z: rect.z - 4, w: rect.w + 8, d: rect.d + 8 }
       let trees = 0
-      for (const t of tilesIn(near)) if (['pine', 'palm'].includes(this.objectAt(t)?.type ?? '')) trees++
+      for (const t of tilesIn(near)) if (isTree(this.objectAt(t)?.type)) trees++
       if (trees < 4) return { ok: false, reason: `The ${name} goes in the woods. Plant at least 4 trees nearby` }
     }
     return { ok: true }
