@@ -5,7 +5,7 @@ import {
   TreeDeciduous, TreePalm, TreePine, Trees, TriangleRight, Trophy, Umbrella, UnfoldVertical, Utensils, Volleyball, Warehouse, Waves, WavesLadder, Wheat,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { ComponentType } from 'react'
 import type { GameEngine, GameView } from '../game/GameEngine'
 import { MIXES, canScatter } from '../game/Scatter'
@@ -215,6 +215,18 @@ export function BuildToolbar({ engine, view }: { engine: GameEngine; view: GameV
   const [category, setCategory] = useState<Category>('sculpt')
   const [side, setSide] = useState<Side>('all')
   const [open, setOpen] = useState(true)
+  const [asked, setAsked] = useState(view.toolTab)
+  // Another panel has pointed at something to build.
+  if (view.toolTab && view.toolTab !== asked) {
+    setAsked(view.toolTab)
+    setCategory(view.toolTab.dept)
+    setSide(view.toolTab.part ?? 'all')
+    setOpen(true)
+  }
+  const tools = useRef<HTMLElement>(null)
+  useEffect(() => {
+    if (view.toolTab) tools.current?.querySelector('[aria-expanded]:is(.bg-club)')?.scrollIntoView({ block: 'nearest', inline: 'center' })
+  }, [view.toolTab])
   const touch = useMediaQuery(TOUCH)
 
   const look = touch
@@ -239,7 +251,7 @@ export function BuildToolbar({ engine, view }: { engine: GameEngine; view: GameV
   const depthTool = (view.tool?.kind === 'place' && OBJECT_DEFS[view.tool.object].marina) || (view.tool?.kind === 'sculpt' && view.tool.op === 'dredge')
 
   return (
-    <section aria-label="Build tools" className="panel max-w-full min-w-0 p-2.5 compact:p-1.5">
+    <section ref={tools} aria-label="Build tools" className="panel max-w-full min-w-0 p-2.5 compact:p-1.5">
       <Strip label="tool categories" className="gap-1">
           {CATEGORIES.map(({ id, name, short, icon: Icon }) => (
             <button

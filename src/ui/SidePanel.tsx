@@ -32,8 +32,9 @@ export function SidePanel({ engine, view, side, setSide, onOpen }: Props) {
   return (
     <div className="relative flex min-h-0 flex-col items-end gap-2.5">
       <div className="flex gap-1.5">
-        <button type="button" className={tab(shown === 'office')} aria-expanded={shown === 'office'} onClick={() => open('office')}>
+        <button type="button" className={`relative ${tab(shown === 'office')}`} aria-expanded={shown === 'office'} onClick={() => open('office')}>
           <Landmark size={17} className="compact:hidden" /> <span className="snug:hidden compact:hidden">Staff &amp; Finances</span><span className="hidden snug:inline compact:inline">Office</span>
+          {shown !== 'office' && view.estate.needs.length > 0 && <span className="absolute -top-0.5 -right-0.5 size-3 rounded-full bg-flag" title="Guests are short of something. See Report" />}
         </button>
         {ready ? (
           <button
@@ -65,7 +66,7 @@ export function SidePanel({ engine, view, side, setSide, onOpen }: Props) {
               </button>
             </div>
           )}
-          {selected ? <Inspector engine={engine} selected={selected} onOpen={onOpen} /> : side === 'office' ? <OfficePanel engine={engine} estate={view.estate} /> : <HolePanel engine={engine} view={view} />}
+          {selected ? <Inspector engine={engine} selected={selected} onOpen={onOpen} /> : side === 'office' ? <OfficePanel engine={engine} estate={view.estate} onBuild={() => compact && setSide(null)} /> : <HolePanel engine={engine} view={view} />}
         </section>
       )}
     </div>

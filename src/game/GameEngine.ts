@@ -12,6 +12,7 @@ import type { Budget, ClubState } from './Club'
 import { AgentManager } from './AgentManager'
 import { catalogEntry } from './catalog'
 import type { Dept, Part } from './catalog'
+import type { Shortage } from './Demand'
 import { LEVEL_NAMES, isHunt, paidFor, termsAt, topLevel, upgradeCost, upkeepAt } from './levels'
 import { effectText } from './Services'
 import { StaffManager } from './StaffManager'
@@ -102,6 +103,8 @@ export interface EstateView {
   today: DayRecord
   yesterday: DayRecord | null
   wants: string[]
+  /** What to build next, the most pressing first. */
+  needs: Shortage[]
   goals: { id: string; text: string; reward: number }[]
   goalsDone: number
   weekday: string
@@ -239,6 +242,8 @@ export type Speed = 0 | 1 | 2 | 3
 /** Immutable picture of the game for React. */
 export interface GameView {
   tool: Tool | null
+  /** The build tab last asked for from another panel. A new object each time. */
+  toolTab: { dept: Dept; part: Part | null } | null
   brush: BrushSize
   /** How thickly plants and decor go down, or null for one at a time. */
   density: Density | null
@@ -340,6 +345,7 @@ export class GameEngine {
   private mouseAims = false
   private tool: Tool | null = null
   private brush: BrushSize = 3
+  private toolTab: GameView['toolTab'] = null
   private density: Density | null = null
   /** Offer a path with each new building. */
   private linking = true
@@ -555,6 +561,12 @@ export class GameEngine {
     this.selectedId = null
     this.showChart()
     this.publish()
+  }
+
+  /** Open the build tools at the buildings that meet a need. */
+  openTools(dept: Dept, part: Part | null): void {
+    this.toolTab = { dept, part }
+    this.setTool(null)
   }
 
   setBrush(brush: BrushSize): void {
@@ -2206,6 +2218,7 @@ export class GameEngine {
       card: this.card,
       shelf: [...this.economy.state.shelf],
       tool: this.tool,
+      toolTab: this.toolTab,
       brush: this.brush,
       density: this.density,
       holes: this.course.holes.map((h) => {
@@ -2277,6 +2290,7 @@ export class GameEngine {
       today: { ...s.today, income: { ...s.today.income } },
       yesterday: s.past.at(-1) ?? null,
       wants: [...this.agents.wants].filter(([, n]) => n >= 2).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([want]) => want),
+      needs: this.agents.needs().slice(0, 5),
       goals: GOALS.filter((g) => !s.goalsDone.includes(g.id)).slice(0, 3).map(({ id, text, reward }) => ({ id, text, reward })),
       goalsDone: s.goalsDone.length,
       weekday: now.weekday,

@@ -70,6 +70,7 @@ export class Operations {
   private readonly course: CourseManager
   private readonly economy: EconomyManager
   private readonly random: () => number
+  private readonly agents: AgentManager
   private seen = ''
   private types: ObjectType[] = []
   private makers: PlacedObject[] = []
@@ -78,6 +79,7 @@ export class Operations {
     this.course = course
     this.economy = economy
     this.random = random
+    this.agents = agents
     agents.serve = (type, take) => serve(economy.state.supplies, type, take)
     agents.sky = () => this.weather
     marina.refuel = () => serve(economy.state.supplies, 'fueldock').missing === null
@@ -126,6 +128,8 @@ export class Operations {
     this.finishWorks()
     // Storms do their damage by the hour.
     if (this.weather.storm > 0.6 && this.random() < (DAMAGE_CHANCE * (1 - this.economy.boost.calm) * dt * 24) / DAY_SECONDS) this.damage()
+    const need = this.agents.missed.due(state.time) ? this.agents.missed.tell(this.agents.needs(), state.time) : null
+    if (need) this.report(`Guests need ${need.title[0].toLowerCase()}${need.title.slice(1)}. ${need.detail}`, 'info')
     const { party } = state
     if (party && today >= party.day && hour >= PARTY_HOUR) this.settleParty(party)
     state.bestStars = Math.max(state.bestStars, this.economy.stars)

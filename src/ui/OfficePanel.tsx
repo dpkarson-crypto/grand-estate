@@ -32,6 +32,29 @@ function Row({ name, children, strong }: { name: string; children: React.ReactNo
   )
 }
 
+/** What guests could not get, with a way to put each one right. */
+function Shortages({ engine, estate, onBuild }: { engine: GameEngine; estate: EstateView; onBuild: () => void }) {
+  const button = 'rounded-lg px-2.5 py-1 text-sm font-medium compact:h-10'
+  return (
+    <section aria-labelledby="build-next" className="flex flex-col gap-1.5">
+      <h3 id="build-next" className="text-sm font-semibold">What to build next</h3>
+      {!estate.needs.length && <p className="text-sm">Nothing is short. Places that fill up, and things guests cannot find, are listed here.</p>}
+      <ul className="flex flex-col gap-1.5">
+        {estate.needs.map((n) => (
+          <li key={n.key} className="rounded-lg border-l-4 border-flag bg-parchment/60 px-2.5 py-1.5">
+            <p className="text-sm font-semibold">{n.title}</p>
+            <p className="text-xs">{n.detail}</p>
+            <div className="mt-1 flex gap-1.5">
+              <button type="button" className={`${button} bg-club text-cream`} aria-label={`Build: ${n.title}`} onClick={() => { engine.openTools(n.dept, n.part); onBuild() }}>Build</button>
+              {n.placeId !== null && <button type="button" className={`${button} bg-parchment hover:brightness-95`} aria-label={`Show the full place: ${n.title}`} onClick={() => engine.showPlace(n.placeId!)}>Show</button>}
+            </div>
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
+}
+
 function Goals({ estate }: { estate: EstateView }) {
   return (
     <>
@@ -274,11 +297,12 @@ function Club({ engine, estate }: { engine: GameEngine; estate: EstateView }) {
   )
 }
 
-function Report({ engine, estate }: { engine: GameEngine; estate: EstateView }) {
+function Report({ engine, estate, onBuild }: { engine: GameEngine; estate: EstateView; onBuild: () => void }) {
   const { yesterday: day, report, rooms } = estate
   const income = day ? incomeOf(day) : 0
   return (
     <>
+      <Shortages engine={engine} estate={estate} onBuild={onBuild} />
       <dl className="flex flex-col gap-0.5 text-sm">
         <Row name="Estate value">{money(estate.value)}</Row>
         <Row name="Less bank loan">{money(-estate.loan)}</Row>
@@ -315,7 +339,7 @@ function Report({ engine, estate }: { engine: GameEngine; estate: EstateView }) 
   )
 }
 
-export function OfficePanel({ engine, estate }: { engine: GameEngine; estate: EstateView }) {
+export function OfficePanel({ engine, estate, onBuild }: { engine: GameEngine; estate: EstateView; onBuild: () => void }) {
   const [tab, setTab] = useState<Tab>('goals')
   return (
     <>
@@ -323,11 +347,11 @@ export function OfficePanel({ engine, estate }: { engine: GameEngine; estate: Es
         {TABS.map(({ id, name }) => (
           <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => setTab(id)} className={`relative rounded-lg py-1 text-sm font-medium compact:h-10 short:!text-xs ${tab === id ? 'bg-club text-cream' : 'hover:bg-parchment'}`}>
             {name}
-            {((id === 'supplies' && estate.supplies.some((l) => l.short)) || (id === 'news' && estate.party && !estate.party.accepted)) && <span className="absolute top-0.5 right-0.5 size-2 rounded-full bg-flag" title="Needs attention" />}
+            {((id === 'report' && estate.needs.length > 0) || (id === 'supplies' && estate.supplies.some((l) => l.short)) || (id === 'news' && estate.party && !estate.party.accepted)) && <span className="absolute top-0.5 right-0.5 size-2 rounded-full bg-flag" title="Needs attention" />}
           </button>
         ))}
       </div>
-      {tab === 'goals' ? <Goals estate={estate} /> : tab === 'staff' ? <Staff engine={engine} estate={estate} /> : tab === 'money' ? <Money engine={engine} estate={estate} /> : tab === 'prices' ? <Prices engine={engine} estate={estate} /> : tab === 'club' ? <Club engine={engine} estate={estate} /> : tab === 'supplies' ? <SuppliesTab engine={engine} estate={estate} /> : tab === 'news' ? <NewsTab engine={engine} estate={estate} /> : <Report engine={engine} estate={estate} />}
+      {tab === 'goals' ? <Goals estate={estate} /> : tab === 'staff' ? <Staff engine={engine} estate={estate} /> : tab === 'money' ? <Money engine={engine} estate={estate} /> : tab === 'prices' ? <Prices engine={engine} estate={estate} /> : tab === 'club' ? <Club engine={engine} estate={estate} /> : tab === 'supplies' ? <SuppliesTab engine={engine} estate={estate} /> : tab === 'news' ? <NewsTab engine={engine} estate={estate} /> : <Report engine={engine} estate={estate} onBuild={onBuild} />}
     </>
   )
 }

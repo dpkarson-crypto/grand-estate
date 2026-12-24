@@ -56,7 +56,7 @@ With no tool in hand, click a building or slip to see how it earns.
 - A day lasts two minutes at normal speed. Buildings and mown grounds cost money every day
 - **Staff & Finances** (Office on a phone or tablet) holds goals, staff, the daily books, loans, prices, the club and the report
 - **Club** sets member dues and advertising. Members join and leave over several days. Advertising builds awareness slowly, and it fades when you stop
-- **Report** shows the value of the estate, margin, income per guest and per room, and the profit and payback of every venue
+- **Report** starts with what to build next: the places guests found full, what they could not find at all, and a button to the right build tools. Below that it shows the value of the estate, margin, income per guest and per room, and the profit and payback of every venue
 - The week and the season change demand. Weekends are busiest. Summer suits holidays and golf, and autumn suits hunting
 - Buildings take hours or days to go up. Click one to see how long is left, or pay the builders to finish at once
 - Better places unlock with Club Prestige: Resort at 2.1 stars, Grand Resort at 2.7

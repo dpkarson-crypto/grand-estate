@@ -209,6 +209,43 @@ describe('guests', () => {
     const used = [...course.objects.values()].filter((o) => (agents.stats.get(o.id)?.visits ?? 0) + (agents.stats.get(o.id)?.lastVisits ?? 0) > 0)
     expect(used.length).toBeGreaterThanOrEqual(types.length - 2)
   })
+  it('go somewhere else when a place is full, and tell the player what to build', () => {
+    const { agents, course, economy, operations, put } = setup()
+    put('clubhouse', { x: 60, z: 60 })
+    put('hotel', { x: 75, z: 60 })
+    put('spa', { x: 60, z: 75 })
+    put('tennis', { x: 75, z: 75 })
+    economy.state.works = {}
+    economy.state.rating = 90
+    const news: string[] = []
+    operations.onNews = (n) => news.push(n.text)
+    const longest = new Map<number, number>()
+    let line = 0
+    for (let i = 0; i < 10 * DAY_SECONDS * 2; i++) {
+      if (i % 20 === 0) agents['arrive']('vacationer')
+      agents.beginFrame()
+      agents.step(0.1)
+      operations.step(0.1)
+      for (const g of agents.guests) {
+        longest.set(g.id, g.activity === 'wait' ? (longest.get(g.id) ?? 0) + 0.1 : 0)
+        line = Math.max(line, longest.get(g.id)!)
+      }
+      for (const o of course.objects.values()) expect(agents.stats.get(o.id)?.inUse ?? 0).toBeLessThanOrEqual(course.termsOf(o)?.capacity ?? Infinity)
+      if (economy.advance(0.1, { upkeep: 0, wages: 0, perks: 0 })) agents.endDay()
+    }
+    expect(line).toBeLessThan(16)
+    const needs = agents.needs()
+    const rooms = needs.find((n) => n.key === 'stay')!
+    expect(rooms).toMatchObject({ title: 'More rooms', part: 'stay', dept: 'resort' })
+    const spa = needs.find((n) => n.key === 'play/resort')!
+    expect(spa.detail).toMatch(/found the Day Spa full/)
+    expect(news.filter((n) => n.startsWith('Guests need')).length).toBeGreaterThan(1)
+    expect(new Set(news).size).toBe(news.length)
+    // More on the way takes it off the list at once.
+    put('cottage', { x: 90, z: 60 })
+    expect(agents.needs().some((n) => n.key === 'stay')).toBe(false)
+    expect(agents.needs().some((n) => n.key === 'play/resort')).toBe(true)
+  })
   it('keep the building list in step with stars', () => {
     for (const t of CATALOG_TYPES) expect(starsFor(t)).toBeLessThanOrEqual(2.7)
     expect(placeOf('forestpatrol')).toEqual({ dept: 'hunting', part: 'service' })

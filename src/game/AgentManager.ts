@@ -10,6 +10,10 @@ import { Heap } from './Heap'
 import { rateHole } from './HoleRating'
 import type { HoleRating } from './HoleRating'
 import { TERRAINS } from './Landforms'
+import { catalogEntry } from './catalog'
+import type { Dept, Part } from './catalog'
+import { Demand, titleOf } from './Demand'
+import type { NeedKey, Shortage } from './Demand'
 import { courtHalf, isHunt, isRide, placeOf, spotsOf } from './levels'
 import type { TerrainManager } from './TerrainManager'
 import { rideOn, streetsOf } from './Streets'
@@ -416,6 +420,8 @@ const LOOK: Record<Archetype, { shirts: string[]; hat: string }> = {
 const GOLF_LIKING: Record<Archetype, number> = { member: 2, yachter: 0.7, vacationer: 0.6, outdoorsman: 0.15, spectator: 0, athlete: 1.8 }
 /** Chance of wanting a room for the night. */
 const STAYS_OVER: Record<Archetype, number> = { member: 0.12, yachter: 0.6, vacationer: 0.8, outdoorsman: 0.95, spectator: 0.12, athlete: 0.4 }
+/** Where to add something for guests who have run out of things to do. */
+const FALLBACK: Partial<Record<Archetype, Dept>> = { member: 'racket', athlete: 'racket', yachter: 'resort', vacationer: 'beach', outdoorsman: 'hunting' }
 const SURCHARGE_TOLERANCE: Record<Archetype, number> = { member: 0.12, yachter: 0.45, vacationer: -0.05, outdoorsman: 0.15, spectator: 0, athlete: 0 }
 
 const HOLDS: Partial<Record<Pose, Prop>> = { swing: 'club', putt: 'club', aim: 'gun', racket: 'racket' }
@@ -430,6 +436,11 @@ const SEATS: Partial<Record<ObjectType, { pose: Pose; at: [number, number, numbe
   cabana: { pose: 'lounge', at: [[-0.45, 0.12, Math.PI / 2], [0.45, 0.12, Math.PI / 2]] },
 }
 
+function needOf(type: ObjectType): NeedKey {
+  const { part, dept } = placeOf(type) ?? { part: 'service', dept: 'resort' }
+  return part === 'play' || part === 'service' ? `${part}/${dept}` : part
+}
+
 /** Guests who arrive, look after their own needs, walk, pay and leave a review. */
 export class AgentManager {
   guests: Guest[] = []
@@ -437,6 +448,8 @@ export class AgentManager {
   readonly stats = new Map<number, PlaceStats>()
   /** What guests complained about recently, with a count that fades. */
   readonly wants = new Map<string, number>()
+  /** Guests who could not get what they came for. */
+  readonly missed = new Demand()
   readonly finder: PathFinder
   /** Places closed to guests, such as a court the player is using. */
   readonly closed = new Set<number>()
@@ -488,6 +501,7 @@ export class AgentManager {
     this.rallies.clear()
     this.stats.clear()
     this.wants.clear()
+    this.missed.reset()
     this.arrivals = 0
   }
 
@@ -609,6 +623,7 @@ export class AgentManager {
       s.lastIncome = s.income
       s.visits = s.income = 0
     }
+    this.missed.endDay()
     for (const [want, n] of this.wants) {
       if (n < 1) this.wants.delete(want)
       else this.wants.set(want, n * 0.6)
@@ -701,6 +716,52 @@ export class AgentManager {
     this.wants.set(what, (this.wants.get(what) ?? 0) + 1)
   }
 
+  // ---- Shortages ----
+
+  /** Room for guests across everything that meets a need, with or without what is still being built. */
+  private roomFor(key: NeedKey, planned = false): number {
+    if (key === 'holes') return this.course.holes.length * GOLFERS_PER_HOLE
+    let room = 0
+    for (const o of planned ? this.course.objects.values() : this.running()) {
+      if (OBJECT_DEFS[o.type].building && needOf(o.type) === key) room += this.termsOf(o).capacity
+    }
+    return room
+  }
+
+  /** Count a guest who came up short, once a day. The full place is given where there was one. */
+  private missOut(g: Guest, key: NeedKey, outcome: 'elsewhere' | 'nothing', placeId?: number): boolean {
+    return this.missed.note(key, g.id, outcome, this.roomFor(key), placeId)
+  }
+
+  /** What to build next, the most pressing first. */
+  needs(): Shortage[] {
+    return this.missed.list((key) => this.roomFor(key, true)).map(({ key, guests, leftOut, places }) => {
+      const standing = places.filter((id) => this.nameOf(id))
+      const placeId = standing[0] ?? null
+      const several = standing.length > 1 && key !== 'holes'
+      const who = `${guests} ${guests === 1 ? 'guest' : 'guests'}`
+      const busy = placeId === null ? null : this.course.objects.get(placeId)
+      const [part, dept] = key === 'holes' ? [null, 'golf' as Dept] : (key.split('/') as [Part, Dept | undefined])
+      return {
+        key, guests, leftOut, placeId, several,
+        title: titleOf(key, this.roomFor(key) > 0),
+        detail: placeId === null
+          ? key === 'stay' ? `${who} wanted a room and could not get one` : key === 'holes' ? `${who} wanted golf and had no hole left to play` : key === 'dine' ? `${who} went hungry` : `${who} found nothing left to suit them`
+          : `${who} found ${several ? `the ${this.nameOf(placeId)} and others` : `the ${this.nameOf(placeId)}`} full. ${leftOut ? `${leftOut} had nowhere else to go` : 'All of them went elsewhere'}`,
+        // The first bar, shop and hotel are under Resort in the build tools.
+        dept: dept ?? (busy && catalogEntry(busy.type) ? placeOf(busy.type)!.dept : 'resort'),
+        part,
+      }
+    })
+  }
+
+  private nameOf(id: number): string | null {
+    const hole = this.course.holes.findIndex((h) => h.id === id)
+    if (hole >= 0) return 'golf holes'
+    const o = this.course.objects.get(id)
+    return o ? OBJECT_DEFS[o.type].name : null
+  }
+
   /** Show a thought bubble. A fresh one is not replaced, so each can be read. */
   think(g: Guest, tone: Tone, text: string): void {
     if (g.thought && g.thought.age < 2) return
@@ -790,10 +851,14 @@ export class AgentManager {
     if (!all.length) {
       if (g.kind === 'spectator' || g.kind === 'athlete' || g.kind === 'member') return
       g.mood -= 2
+      this.missOut(g, 'stay', 'nothing')
       return this.want(g.kind === 'yachter' ? 'a waterfront villa' : 'somewhere to stay the night')
     }
     const free = all.filter((o) => this.statsOf(o.id).inUse < this.termsOf(o).capacity)
-    if (!free.length) return this.want('more rooms')
+    if (!free.length) {
+      this.missOut(g, 'stay', 'nothing')
+      return this.want('more rooms')
+    }
     const score = new Map(free.map((o) => [o, likes(o) * (0.9 + this.course.levelOf(o) * 0.1) * (0.6 + this.random() * 0.8)]))
     const room = free.reduce((a, b) => (score.get(b)! > score.get(a)! ? b : a))
     const def = this.termsOf(room)
@@ -881,7 +946,7 @@ export class AgentManager {
         if (g.timer <= 0) this.free(g)
         return
       case 'wait':
-        if (g.timer <= 0) this.giveUpWaiting(g)
+        if (g.timer <= 0 || this.stoodUp(g)) this.giveUpWaiting(g)
         return
       case 'ride':
         return this.ride(g, dt)
@@ -1004,26 +1069,40 @@ export class AgentManager {
     // Good sidewalks bring people out for the sake of it.
     if (g.fun > 25 && g.hunger > 30 && streetsOf(this.terrain).walks > 24 && this.random() < 0.12) return this.strollNear(g, null, 'stroll')
 
-    let best: { id: number; score: number } | null = null
-    const consider = (id: number, score: number) => {
-      if (score > (best?.score ?? 0.16)) best = { id, score }
+    const options: { id: number; score: number; room: boolean; place?: PlacedObject }[] = []
+    const consider = (id: number, score: number, capacity: number, place?: PlacedObject) => {
+      if (score > 0.16) options.push({ id, score, room: this.statsOf(id).inUse < capacity, place })
     }
-    for (const h of this.course.holes) consider(h.id, this.golfAppeal(g, h))
-    for (const o of this.running()) if (OBJECT_DEFS[o.type].building && !isLodging(o.type)) consider(o.id, this.appeal(g, o))
+    for (const h of this.course.holes) consider(h.id, this.golfAppeal(g, h), GOLFERS_PER_HOLE)
+    for (const o of this.running()) if (OBJECT_DEFS[o.type].building && !isLodging(o.type)) consider(o.id, this.appeal(g, o), this.termsOf(o).capacity, o)
+    options.sort((a, b) => b.score - a.score)
     this.noteGaps(g)
-    const found = best as { id: number; score: number } | null
+    const found = options.find((o) => o.room && (!o.place || !courtHalf(o.place.type) || this.hasGame(g, o.place)))
+    const [first] = options
+    // Nobody stands in line. They take the next best thing, and the player hears about it.
+    if (first && !first.room) {
+      const key = first.place ? needOf(first.place.type) : 'holes'
+      // Going for a swim does not feed a hungry guest.
+      const hungry = key === 'dine' && g.hunger < 40 && (!found?.place || needOf(found.place.type) !== 'dine')
+      if (this.missOut(g, key, found && !hungry ? 'elsewhere' : 'nothing', first.id)) {
+        if (found && !hungry) this.think(g, 'info', 'Full. I will try somewhere else')
+        else {
+          this.think(g, 'bad', hungry ? 'Nowhere to eat!' : 'Everything is full')
+          g.mood -= 2
+        }
+      }
+    } else if (!found && !night && hour > 8 && hour < 20 && g.fun < 45 && FALLBACK[g.kind] && outdoors(this.sky()) > 0.7) this.missOut(g, `play/${FALLBACK[g.kind]!}`, 'nothing')
     if (!found) {
       g.plans--
       return this.strollNear(g, null, 'stroll')
     }
     this.setOff(g, found.id)
-    const place = this.course.objects.get(found.id)
-    if (place && courtHalf(place.type)) this.findPartner(g, place)
+    if (found.place && courtHalf(found.place.type)) this.findPartner(g, found.place)
   }
 
   private golfAppeal(g: Guest, h: Hole): number {
     const like = GOLF_LIKING[g.kind]
-    if (!like || g.visited.has(h.id) || this.closed.has(h.id) || this.statsOf(h.id).inUse >= GOLFERS_PER_HOLE) return 0
+    if (!like || g.visited.has(h.id) || this.closed.has(h.id)) return 0
     const tee = this.course.objects.get(h.teeId)
     if (!tee) return 0
     return this.weigh(g, tee, (like * 0.45 + (1 - g.fun / 100) * 0.6) * (0.6 + this.playingQuality(h.id) / 130) * outdoors(this.sky()))
@@ -1035,10 +1114,6 @@ export class AgentManager {
     if (like < 0.1 || this.closed.has(o.id)) return 0
     const food = def.category === 'food'
     if (g.visited.has(o.id) && !food && this.random() < 0.75) return 0
-    if (this.statsOf(o.id).inUse >= def.capacity) {
-      if (this.random() < 0.02) this.want(`more room at the ${OBJECT_DEFS[o.type].name}`)
-      return 0
-    }
     // Night-time swimming and jet skiing are off the menu.
     if (def.openAir && !isCourt(o.type) && def.category !== 'food' && o.type !== 'firepit' && (this.economy.hour > 20 || this.economy.hour < 7)) return 0
     if (food && g.hunger > 82) return 0
@@ -1062,18 +1137,23 @@ export class AgentManager {
     const food = [...this.running()].filter((o) => OBJECT_DEFS[o.type].building?.category === 'food')
     if (g.hunger < 40 && food.every((o) => o.type === 'clubhouse')) {
       this.want('a bar and grill')
+      this.missOut(g, 'dine', 'nothing')
       this.think(g, 'bad', 'Hungry')
       g.mood -= 1.5
     } else if (GOLF_LIKING[g.kind] > 1 && !this.course.holes.length) {
       this.want('a golf hole to play')
+      this.missOut(g, 'holes', 'nothing')
       g.mood -= 4
     } else if (GOLF_LIKING[g.kind] > 1 && this.course.holes.length < 9 && this.course.holes.every((h) => g.visited.has(h.id))) {
       this.want('more golf holes')
+      this.missOut(g, 'holes', 'nothing')
     } else if (g.kind === 'vacationer' && g.fun < 35) {
       this.want('a pool, a beach or a spa')
+      this.missOut(g, 'play/resort', 'nothing')
       g.mood -= 1.5
     } else if (g.kind === 'outdoorsman' && ![...this.running()].some((o) => isHunt(o.type))) {
       this.want('a hunting stand or blind')
+      this.missOut(g, 'play/hunting', 'nothing')
       g.mood -= 2
     }
   }
@@ -1088,8 +1168,30 @@ export class AgentManager {
   /** Courts are booked in pairs. */
   private findPartner(g: Guest, court: PlacedObject): void {
     if (this.statsOf(court.id).inUse % 2 === 0) return
-    const friend = this.guests.find((o) => o !== g && o.targetId < 0 && ['idle', 'stroll', 'pause'].includes(o.activity) && o.energy > 25 && (o.kind === 'member' || o.kind === 'vacationer' || o.kind === 'athlete') && !o.visited.has(court.id))
+    const friend = this.partnerFor(g, court)
     if (friend) this.setOff(friend, court.id)
+  }
+
+  /** The nearest guest who is free for a game. */
+  private partnerFor(g: Guest, court: PlacedObject): Guest | undefined {
+    const c = this.course.centerOf(court)
+    const far = (o: Guest) => Math.hypot(o.x - c.x, o.z - c.z)
+    let best: Guest | undefined
+    for (const o of this.guests) {
+      if (o === g || o.targetId >= 0 || o.energy <= 25 || !['idle', 'stroll', 'pause'].includes(o.activity)) continue
+      if ((o.kind === 'member' || o.kind === 'vacationer' || o.kind === 'athlete') && !o.visited.has(court.id) && (!best || far(o) < far(best))) best = o
+    }
+    return best
+  }
+
+  /** Whether a guest would have someone to play: a coach, a player short of a partner, or a free guest. */
+  private hasGame(g: Guest, court: PlacedObject): boolean {
+    return this.hasPro(court.id) || this.statsOf(court.id).inUse % 2 === 1 || (this.statsOf(court.id).inUse + 2 <= this.termsOf(court).capacity && this.partnerFor(g, court) !== undefined)
+  }
+
+  /** Nobody else is at the court or on the way to make up a pair. */
+  private stoodUp(g: Guest): boolean {
+    return !this.hasPro(g.targetId) && !this.guests.some((o) => o !== g && o.targetId === g.targetId && (o.activity === 'walk' || o.activity === 'wait'))
   }
 
   // ---- Visiting ----
@@ -1255,8 +1357,7 @@ export class AgentManager {
   }
 
   private giveUpWaiting(g: Guest): void {
-    this.think(g, 'info', 'Nobody to play with')
-    g.mood -= 2
+    this.think(g, 'info', 'I will find something else to do')
     this.free(g)
   }
 
