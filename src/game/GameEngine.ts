@@ -1,3 +1,4 @@
+import { SHUTTLE_COST } from './GameBalanceConfig'
 import { CourseManager, sizeOf, tilesIn } from './CourseManager'
 import { DEFAULT_LAND, TERRAINS } from './Landforms'
 import type { Land } from './Landforms'
@@ -93,7 +94,8 @@ export interface EstateView {
   arrivals: number
   boats: number
   slips: number
-  upkeep: { buildings: number; grounds: number }
+  upkeep: { buildings: number; grounds: number; shuttles: number }
+  shuttles: number
   memberships: number
   prices: Record<Category, number>
   today: DayRecord
@@ -1299,7 +1301,7 @@ export class GameEngine {
       if (waiting) continue
       this.operations.step(step)
       this.events.step()
-      if (this.economy.advance(step, { upkeep: buildings + grounds, wages: this.economy.wagesPerDay, perks: this.perks })) {
+      if (this.economy.advance(step, { upkeep: buildings + grounds + this.traffic.shuttles * SHUTTLE_COST, wages: this.economy.wagesPerDay, perks: this.perks })) {
         this.valueEstate()
         this.agents.endDay()
         this.operations.endDay()
@@ -2259,7 +2261,8 @@ export class GameEngine {
       arrivals: this.agents.demandPerDay,
       boats: this.marina.boats.length,
       slips: this.marina.slips.length,
-      upkeep: this.dailyUpkeep(),
+      upkeep: { ...this.dailyUpkeep(), shuttles: this.traffic.shuttles * SHUTTLE_COST },
+      shuttles: this.traffic.shuttles,
       memberships: this.marina.membershipPerDay,
       prices: { ...s.prices },
       today: { ...s.today, income: { ...s.today.income } },

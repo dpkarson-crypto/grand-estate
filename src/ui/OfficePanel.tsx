@@ -180,7 +180,7 @@ function Money({ engine, estate }: { engine: GameEngine; estate: EstateView }) {
         <Row name="Prizes and rewards">{money(day.rewards)}</Row>
       </dl>
       <p className="text-sm">
-        Due at midnight: {money(estate.upkeep.buildings)} for buildings, {money(estate.upkeep.grounds)} for grounds and {money(estate.wages)} in wages.
+        Due at midnight: {money(estate.upkeep.buildings)} for buildings, {money(estate.upkeep.grounds)} for grounds{estate.shuttles > 0 && `, ${money(estate.upkeep.shuttles)} for ${estate.shuttles === 1 ? 'a shuttle' : `${estate.shuttles} shuttles`}`} and {money(estate.wages)} in wages.
       </p>
       <div>
         <p className="text-sm"><span className="font-semibold">Bank loan</span> {money(estate.loan)} of {money(estate.credit)}, 0.3% a day. Credit grows with the value of the estate</p>

@@ -39,13 +39,17 @@ export interface Vehicle {
   held: number
   /** Guests still to be let out of a car. */
   party: Archetype[]
-  /** Where a car is in its visit: waiting to set off, bringing guests, going to its bay, parked, backing out, or driving off. */
-  stage: 'new' | 'drop' | 'bay' | 'parked' | 'back' | 'out'
+  /** Where a car is in its visit: waiting to set off, bringing guests, going to its bay, parked, backing out, being brought back by the valet, at the kerb for its guests, or driving off. */
+  stage: 'new' | 'drop' | 'bay' | 'parked' | 'back' | 'fetch' | 'door' | 'out'
   /** The bay it has. */
   lot: number
   bay: number
   /** The guests who came in it. It waits until they have all gone. */
   owners: number[]
+  /** The valet is bringing it back to its guests. */
+  called: boolean
+  /** Seconds at the kerb for them. */
+  stood: number
   /** Distances along the line between which it is off the road, going slowly. */
   yard: [number, number]
   /** How far it has climbed onto the paving of a car park. */
@@ -77,6 +81,10 @@ const SHUTTLE_STOPS = 3
 const SHUTTLE_ROAD = 24
 const WAITS = 2.6
 const VALET_FEE = 35
+/** The valet sets off once a whole party is this near to the stand. */
+const VALET_CALL = 14
+/** Longest a car stands at the kerb for its guests. */
+const VALET_STANDS = 10
 /** How far a road may be from a building it serves, with a bike lane and sidewalk between. */
 const KERB = 4
 /** Guests with less far to walk than this do not wait for a lift. */
@@ -97,6 +105,7 @@ export class Traffic {
   private stops: Stop[] = []
   private lots = new Map<number, Lot>()
   private valet = -1
+  private valetTile = -1
   private seen = ''
   private nextId = 1
   private readonly terrain: TerrainManager
@@ -165,6 +174,22 @@ export class Traffic {
     }
   }
 
+  /** The road tile nearest to a building's front door, or -1. */
+  private doorstep(o: PlacedObject): number {
+    const { crossing } = streetsOf(this.terrain)
+    const rect = this.course.rectOf(o)
+    const door = toWorld(o, 0, OBJECT_DEFS[o.type].size[1] / 2 + 0.5)
+    let tile = -1
+    let near = Infinity
+    for (const t of tilesIn({ x: rect.x - KERB, z: rect.z - KERB, w: rect.w + KERB * 2, d: rect.d + KERB * 2 })) {
+      if (!inMap(t.x, t.z) || !this.road[t.z * GRID + t.x]) continue
+      // Better not to stop on a crossing.
+      const far = Math.hypot(t.x + 0.5 - door.x, t.z + 0.5 - door.z) + (crossing[t.z * GRID + t.x] ? 2.5 : 0)
+      if (far < near) [tile, near] = [t.z * GRID + t.x, far]
+    }
+    return tile
+  }
+
   private findStops(): void {
     const { course, economy } = this
     const all: Stop[] = []
@@ -172,14 +197,7 @@ export class Traffic {
     for (const o of course.objects.values()) {
       if (!wantsPath(o.type) || o.type === 'tee' || economy.unfinished(o.id)) continue
       const rect = course.rectOf(o)
-      const door = toWorld(o, 0, OBJECT_DEFS[o.type].size[1] / 2 + 0.5)
-      let tile = -1
-      let near = Infinity
-      for (const t of tilesIn({ x: rect.x - KERB, z: rect.z - KERB, w: rect.w + KERB * 2, d: rect.d + KERB * 2 })) {
-        if (!inMap(t.x, t.z) || !this.road[t.z * GRID + t.x]) continue
-        const far = Math.hypot(t.x + 0.5 - door.x, t.z + 0.5 - door.z)
-        if (far < near) [tile, near] = [t.z * GRID + t.x, far]
-      }
+      const tile = this.doorstep(o)
       if (tile < 0) continue
       if (o.type === 'gate') gate = o
       all.push({ tile, rect, drop: o.type === 'clubhouse' ? 3 : isLodging(o.type) ? 1.5 : 0 })
@@ -211,7 +229,7 @@ export class Traffic {
   private findLots(): void {
     const { course, economy, terrain } = this
     this.lots.clear()
-    this.valet = -1
+    this.valet = this.valetTile = -1
     const main = this.stops.length ? this.piece[this.stops[0].tile] : 0
     const roadAt = (x: number, z: number) => {
       if (!inMap(x, z)) return -1
@@ -222,7 +240,11 @@ export class Traffic {
     }
     for (const o of course.objects.values()) {
       if (economy.unfinished(o.id)) continue
-      if (o.type === 'valetstand') this.valet = o.id
+      if (o.type === 'valetstand') {
+        this.valet = o.id
+        const tile = this.doorstep(o)
+        if (main && tile >= 0 && this.piece[tile] === main) this.valetTile = tile
+      }
       const lot = main ? lotOf(o, course.rectOf(o), roadAt) : null
       if (lot?.bays.length) this.lots.set(o.id, lot)
     }
@@ -262,6 +284,11 @@ export class Traffic {
     // A dear car park is a poor welcome.
     const over = this.economy.levelOf('leisure', id) - 1
     for (const g of this.agents.guests) if (v.owners.includes(g.id)) g.mood = Math.max(0, Math.min(100, g.mood - over * 12))
+  }
+
+  /** Shuttles in service. */
+  get shuttles(): number {
+    return this.vehicles.reduce((n, v) => n + (v.kind === 'shuttle' ? 1 : 0), 0)
   }
 
   private keepShuttles(): void {
@@ -353,7 +380,8 @@ export class Traffic {
   /** From its bay to the way out. */
   private depart(v: Vehicle): boolean {
     const bay = this.lots.get(v.lot)?.bays[v.bay]
-    const tiles = bay && this.entry >= 0 ? this.route(bay.tile, this.entry, null) : null
+    const to = v.called && this.valetTile >= 0 ? this.valetTile : this.entry
+    const tiles = bay && to >= 0 ? this.route(bay.tile, to, null) : null
     if (!bay || !tiles) return false
     const start = bay.out.length && v.stage === 'parked' ? bay.out[0] : { x: v.x, z: v.z }
     const lead = [start, ...(v.stage === 'parked' ? bay.out.slice(1) : bay.out)]
@@ -363,7 +391,9 @@ export class Traffic {
     let off = 0.8
     for (let i = 1; i < lead.length; i++) off += Math.hypot(lead[i].x - lead[i - 1].x, lead[i].z - lead[i - 1].z)
     v.yard = [0, off]
-    v.stage = 'out'
+    v.stage = v.called ? 'fetch' : 'out'
+    // Its bay is free for someone else.
+    if (v.called) v.lot = v.bay = -1
     return true
   }
 
@@ -386,7 +416,7 @@ export class Traffic {
 
   private vehicle(kind: VehicleKind, tile: number, color: string): Vehicle {
     const { x, z } = middle(tile)
-    return { id: this.nextId++, kind, color, x, z, heading: 0, speed: 0, shown: 0, line: [{ x, z }], along: [0], gone: 0, tiles: [tile], timer: 0, held: 0, party: [], stage: 'new', lot: -1, bay: -1, owners: [], yard: [Infinity, Infinity], raised: 0, waited: 0, riders: [], stop: 0 }
+    return { id: this.nextId++, kind, color, x, z, heading: 0, speed: 0, shown: 0, line: [{ x, z }], along: [0], gone: 0, tiles: [tile], timer: 0, held: 0, party: [], stage: 'new', lot: -1, bay: -1, owners: [], called: false, stood: 0, yard: [Infinity, Infinity], raised: 0, waited: 0, riders: [], stop: 0 }
   }
 
   // ---- Arrivals ----
@@ -426,7 +456,11 @@ export class Traffic {
   step(dt: number): void {
     this.refresh()
     if (this.vehicles.length) this.watchCrossings()
-    let here: Set<number> | null = null
+    let here: Map<number, Guest> | null = null
+    const ownersOf = (v: Vehicle) => {
+      here ??= new Map(this.agents.guests.map((g) => [g.id, g]))
+      return v.owners.flatMap((id) => here!.get(id) ?? [])
+    }
     const done = new Set<Vehicle>()
     for (const v of this.vehicles) {
       if (v.timer > 0) {
@@ -437,9 +471,19 @@ export class Traffic {
         continue
       }
       if (v.stage === 'parked') {
-        here ??= new Set(this.agents.guests.map((g) => g.id))
-        if (v.owners.some((id) => here!.has(id))) v.timer = 0.5
+        const owners = ownersOf(v)
+        if (owners.length && !this.callFor(v, owners)) v.timer = 0.5
         else if (!this.leaveBay(v)) done.add(v)
+        continue
+      }
+      if (v.stage === 'door') {
+        const owners = ownersOf(v)
+        v.stood += dt
+        for (const g of owners) if (g.waited !== undefined) g.car = { x: v.x, z: v.z }
+        if (owners.length && v.stood < VALET_STANDS) continue
+        for (const g of owners) g.car = undefined
+        if (this.entry >= 0 && this.send(v, this.entry)) v.stage = 'out'
+        else done.add(v)
         continue
       }
       if (v.stage === 'new') v.stage = v.lot >= 0 && this.valet < 0 ? 'bay' : 'drop'
@@ -450,6 +494,16 @@ export class Traffic {
       this.move(v, dt)
     }
     if (done.size) this.vehicles = this.vehicles.filter((v) => !done.has(v))
+  }
+
+  /** Whether the valet should bring a car round: its whole party is on the way out and close by. */
+  private callFor(v: Vehicle, owners: Guest[]): boolean {
+    const stand = this.course.objects.get(this.valet)
+    if (!stand || this.valetTile < 0 || !owners.every((g) => g.activity === 'leave' && g.valetId === stand.id)) return false
+    for (const g of owners) g.car ??= 'coming'
+    const { x, z } = centre(this.course.rectOf(stand))
+    v.called = owners.every((g) => Math.hypot(g.x - x, g.z - z) < VALET_CALL)
+    return v.called
   }
 
   /** Which crossings people are on or stepping onto, and which have a vehicle over them. */
@@ -532,7 +586,8 @@ export class Traffic {
       // Traffic coming the other way keeps to its own side.
       if (ahead > 0 && ahead < room + 1 && Math.abs(dz * hx - dx * hz) < 0.45 && Math.cos(other.heading - v.heading) > 0.2) {
         top = Math.min(top, Math.max(0, (ahead - room) * 2.5))
-        blocked ||= ahead < room + 0.1
+        // One at the kerb will be off again soon.
+        blocked ||= ahead < room + 0.1 && other.stage !== 'door' && !(other.timer > 0)
       }
     }
     // Nobody waits for ever behind something that will not move.
@@ -578,6 +633,10 @@ export class Traffic {
     if (v.kind !== 'shuttle') {
       if (v.stage === 'out') return false
       if (v.stage === 'back') return this.depart(v)
+      if (v.stage === 'fetch') {
+        v.stage = 'door'
+        return true
+      }
       const lot = this.lots.get(v.lot)
       const parked = v.stage === 'bay'
       // A garage lets people out in front, because nobody can walk through it.
@@ -587,6 +646,7 @@ export class Traffic {
         if (!g) continue
         g.mood += parked ? 1 : 2
         if (lot) g.lotId = lot.id
+        if (lot && !parked && this.valet >= 0) g.valetId = this.valet
         v.owners.push(g.id)
       }
       this.agents.enRoute -= v.party.length

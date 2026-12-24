@@ -81,6 +81,8 @@ export const EARTH_COST = 10
 export const DREDGE_COST = 20
 /** Daily running cost of places guests do not pay to visit. */
 export const WORK_UPKEEP: Partial<Record<ObjectType, number>> = { garden: 60, vineyard: 60, laundry: 90, storehouse: 30, ...listed((e) => e.upkeep) }
+/** Daily cost of a driver and fuel for each shuttle. */
+export const SHUTTLE_COST = 120
 /** Daily grounds-keeping cost per tile. */
 export const TILE_UPKEEP = { Fairway: 2, Green: 6, Bunker: 2, Path: 0.5, Pier: 1, CartPath: 0.8, Road: 1, Sidewalk: 0.5, BikeLane: 0.6 }
 

@@ -181,12 +181,59 @@ describe('parking', () => {
     const stand = put('valetstand', 104, 77)
     arrive()
     let out = 0
-    run(70, () => {
+    run(45, () => {
       if (!out && agents.guests.length) out = agents.guests[0].x
     })
     expect(out).toBeGreaterThan(100)
     expect(traffic.parkedAt(lot.id).cars).toBe(1)
     expect(agents.statsOf(stand.id).income).toBeGreaterThan(0)
+  })
+
+  it('has the valet bring the car back to the door', () => {
+    const { agents, traffic, put, run, arrive } = setup()
+    put('gate', 31, 78)
+    put('clubhouse', 110, 76)
+    const lot = put('parklot', 80, 76)
+    const stand = put('valetstand', 104, 77)
+    for (let i = 0; i < 3; i++) arrive()
+    run(45)
+    expect(traffic.parkedAt(lot.id).cars).toBe(1)
+    const party = [...agents.guests]
+    expect(party).toHaveLength(3)
+    // One goes early and does not take the car.
+    Object.assign(party[0], { activity: 'leave', visible: true })
+    for (let i = 0; i < 400 && agents.guests.includes(party[0]); i++) run(0.1)
+    expect(agents.guests).toHaveLength(2)
+    expect(traffic.parkedAt(lot.id).cars).toBe(1)
+    for (const g of party.slice(1)) Object.assign(g, { activity: 'leave', visible: true })
+    const stages = new Set<string>()
+    let last = Infinity
+    run(60, () => {
+      const car = traffic.vehicles.find((v) => v.kind !== 'shuttle')
+      if (!car) return
+      stages.add(car.stage)
+      if (car.stage === 'door') for (const g of agents.guests) last = Math.hypot(g.x - car.x, g.z - car.z)
+    })
+    expect([...stages]).toEqual(expect.arrayContaining(['fetch', 'door', 'out']))
+    expect(last).toBeLessThan(0.8)
+    expect(agents.guests).toHaveLength(0)
+    expect(traffic.vehicles.filter((v) => v.kind !== 'shuttle')).toHaveLength(0)
+    expect(stand.id).toBeGreaterThan(0)
+  })
+
+  it('lets guests leave when the valet stand has gone', () => {
+    const { course, agents, traffic, put, run, arrive } = setup()
+    put('gate', 31, 78)
+    put('clubhouse', 110, 76)
+    put('parklot', 80, 76)
+    const stand = put('valetstand', 104, 77)
+    arrive()
+    run(70)
+    course.clear(course.rectOf(stand))
+    Object.assign(agents.guests[0], { activity: 'leave', visible: true })
+    run(60)
+    expect(agents.guests).toHaveLength(0)
+    expect(traffic.vehicles.filter((v) => v.kind !== 'shuttle')).toHaveLength(0)
   })
 
   it('costs goodwill when it is dear', () => {
@@ -248,5 +295,35 @@ describe('whole streets', () => {
     layPaths(terrain, course, 'boulevard', grand.tiles, grand.sides)
     expect(count(Surface.BikeLane)).toBeGreaterThan(150)
     expect(count(Surface.Sidewalk)).toBeGreaterThan(150)
+  })
+})
+
+describe('bikes', () => {
+  it('keep a gap, waiting and riding, and all get there', () => {
+    const { agents, traffic, run } = setup({ lanes: true })
+    const crowd = Array.from({ length: 16 }, (_, i) => agents.admitAt('member', i % 2 ? 50.5 : 99.5, i % 2 ? 79.5 : 82.5)!)
+    for (const g of crowd) Object.assign(g, { activity: 'leave', slipId: -1, cycles: true })
+    // Half go each way, over the road.
+    const walk = (agents as unknown as { walk(g: unknown, r: unknown, dt: number): string }).walk.bind(agents)
+    const there = new Set<number>()
+    ;(agents as unknown as { leave(g: { id: number }, dt: number): void }).leave = (g, dt) => {
+      if (!there.has(g.id) && walk(g, { x: g.id % 2 === crowd[0].id % 2 ? 50 : 99, z: g.id % 2 === crowd[0].id % 2 ? 78 : 83, w: 1, d: 1 }, dt) === 'arrived') there.add(g.id)
+      if (there.has(g.id)) Object.assign(g, { riding: false, pose: 'stand' })
+    }
+    let close = 0
+    let seen = 0
+    let t = 0
+    run(70, () => {
+      if ((t += 0.1) < 6) return
+      const on = crowd.filter((g) => g.riding && g.pose === 'bike')
+      for (const [i, a] of on.entries()) for (const b of on.slice(i + 1)) {
+        seen++
+        if (Math.hypot(a.x - b.x, a.z - b.z) < 0.3) close++
+      }
+    })
+    expect(there.size).toBe(16)
+    expect(seen).toBeGreaterThan(500)
+    expect(close / seen).toBeLessThan(0.002)
+    expect(traffic.vehicles).toHaveLength(0)
   })
 })

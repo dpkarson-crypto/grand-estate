@@ -196,7 +196,7 @@ const NOTES: Partial<Record<ObjectType, string>> = {
 const SURFACE_NOTES: Partial<Record<Surface, string>> = {
   [Surface.Sidewalk]: 'Lay it along both sides of a road. Crossings appear by themselves, and cars stop for people on them.',
   [Surface.BikeLane]: 'Guests ride here at twice walking speed. Make it at least 6 tiles long, beside a road or on its own.',
-  [Surface.Road]: 'Make roads two tiles wide. Guests drive in from an Entrance Gate on the road, or from the edge of the map, and a shuttle runs once 3 places share a road.',
+  [Surface.Road]: 'Make roads two tiles wide. Guests drive in from an Entrance Gate on the road, or from the edge of the map, and a shuttle runs once 3 places share a road, for $120 a day.',
 }
 
 function DensityButton({ name, on, onClick }: { name: string; on: boolean; onClick: () => void }) {

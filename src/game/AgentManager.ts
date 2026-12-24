@@ -75,7 +75,9 @@ export class PathFinder {
       const off = s === Surface.BikeLane ? 0.24 : 0.12 + whim * 0.2
       return { x: 0.5 - ((to.z - from.z) / far) * off, z: 0.5 + ((to.x - from.x) / far) * off }
     }
-    if (s !== Surface.Road || streetsOf(this.terrain).crossing[to.z * GRID + to.x]) return null
+    if (s !== Surface.Road) return null
+    // Both ways keep right on a crossing too, so that they pass each other.
+    if (streetsOf(this.terrain).crossing[to.z * GRID + to.x]) return { x: 0.5 - ((to.z - from.z) / far) * (0.14 + whim * 0.24), z: 0.5 + ((to.x - from.x) / far) * (0.14 + whim * 0.24) }
     let [ex, ez] = [0, 0]
     for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) if (this.terrain.inBounds(to.x + dx, to.z + dz) && this.terrain.tileSurface(to.x + dx, to.z + dz) !== s) [ex, ez] = [ex + dx, ez + dz]
     return ex || ez ? { x: 0.5 + ex * 0.42, z: 0.5 + ez * 0.42 } : null
@@ -208,6 +210,10 @@ export type Prop = 'suitcase' | 'club' | 'racket' | 'mower' | 'broom' | 'gun' | 
 
 /** Anyone drawn on the estate: guests and staff alike. */
 export interface Person {
+  /** Seconds held up behind another bike. */
+  held?: number
+  /** When they, or whoever heads their queue, last had to wait for a car at a crossing. */
+  queued?: number
   id: number
   x: number
   z: number
@@ -238,6 +244,12 @@ export interface Person {
 }
 
 const TRIP_TIMEOUT = 150
+/** Longest wait for a valet to bring a car back. */
+const VALET_PATIENCE = 30
+/** Room to leave behind the bike in front, from middle to middle. */
+const BIKE_GAP = 0.8
+/** Seconds before a rider squeezes past others who are in each other's way. */
+const SQUEEZE = 2.5
 
 export function newPerson(id: number, x: number, z: number, shirt: string, hat: string): Person {
   return { id, x, z, shownX: x, shownZ: z, heading: Math.PI / 2, visible: true, moving: false, pose: 'stand', prop: null, shirt, hat, route: null, leg: 0, goal: '', tripTime: 0 }
@@ -354,6 +366,12 @@ export interface Guest extends Person {
   aboard?: boolean
   /** The car park their car is in, which is where they leave from. */
   lotId?: number
+  /** The valet stand that took their car, and where they wait to have it back. */
+  valetId?: number
+  /** Seconds spent waiting at the stand. */
+  waited?: number
+  /** Their car: on its way back to them, or at the kerb with its doors open. */
+  car?: 'coming' | { x: number; z: number }
   /** Out for a run. */
   jog?: boolean
   /** The bench they are heading for or sitting on. */
@@ -615,6 +633,8 @@ export class AgentManager {
       }
     }
     this.stepRallies(dt)
+    this.clock += dt
+    this.riders = this.guests.filter((g) => g.riding && g.pose === 'bike' && g.visible && !g.aboard)
     for (const g of this.guests) this.update(g, dt)
     this.guests = this.guests.filter((g) => g.activity !== 'gone')
   }
@@ -627,6 +647,9 @@ export class AgentManager {
     }
     return 'member'
   }
+
+  private riders: Guest[] = []
+  private clock = 0
 
   // ---- World lookups ----
 
@@ -887,21 +910,68 @@ export class AgentManager {
     g[need] = Math.max(0, Math.min(100, g[need] + points))
   }
 
+  /** The bike in the way of this one, if any. */
+  private inFront(g: Guest): Guest | undefined {
+    const [hx, hz] = [Math.cos(g.heading), Math.sin(g.heading)]
+    return this.riders.find((o) => {
+      if (o === g || o.pose !== 'bike') return false
+      const [dx, dz] = [o.x - g.x, o.z - g.z]
+      const far = Math.hypot(dx, dz)
+      if (far > BIKE_GAP) return false
+      const alike = Math.cos(o.heading - g.heading)
+      // Those coming the other way pass on the left.
+      if (alike < -0.5) return false
+      const ahead = dx * hx + dz * hz
+      if (Math.abs(dz * hx - dx * hz) > (alike > 0.95 ? 0.22 : 0.5)) return false
+      const behind = -(dx * Math.cos(o.heading) + dz * Math.sin(o.heading))
+      // Side by side, or each in the other's way: whoever came first goes first.
+      return far < 0.05 || (ahead > 0 && behind > 0) || (alike > 0.5 && Math.abs(ahead) < 0.1) ? o.id < g.id : ahead > 0
+    })
+  }
+
+  /** Whether to hold back for a bike. */
+  private holdBack(g: Guest, front: Guest | undefined, dt: number): boolean {
+    g.queued = front?.queued
+    if (!front) {
+      g.held = Math.max(0, (g.held ?? 0) - dt * 2)
+      return false
+    }
+    // A queue for a crossing moves off by itself. The time goes stale if riders only wait for each other.
+    if (this.clock - (g.queued ?? -Infinity) < 1) return true
+    g.held = (g.held ?? 0) + dt
+    if (g.held < SQUEEZE) return true
+    // Squeeze past, then keep a gap again.
+    if (g.held > SQUEEZE + 0.4) g.held = 0
+    return false
+  }
+
   private walk(g: Guest, rect: TileRect, dt: number): 'walking' | 'arrived' | 'stuck' {
     const [x, z] = [g.x, g.z]
     const next = g.route?.[g.leg]
     // Let a car clear the crossing first.
     if (next && this.finder.mustWait(Math.floor(x), Math.floor(z), next)) {
       if (g.pose !== 'bike') g.pose = 'stand'
+      g.queued = this.clock
       return 'walking'
     }
+    const { leg } = g
+    const riding = !!g.riding && g.pose === 'bike'
+    if (riding && this.holdBack(g, this.inFront(g), dt)) return 'walking'
     const progress = walkTo(g, rect, this.finder, dt, g.jog ? 1.6 : 1)
+    if (g.riding && !riding) {
+      // A party gets on one at a time, as there is room.
+      if (this.holdBack(g, this.riders.find((o) => o !== g && o.pose === 'bike' && Math.hypot(o.x - x, o.z - z) < BIKE_GAP), dt)) {
+        Object.assign(g, { x, z, shownX: x, shownZ: z, riding: false, moving: false, pose: 'stand', leg: g.leg > leg && leg ? leg : g.leg })
+        return 'walking'
+      }
+    }
     const tileX = Math.min(GRID - 1, Math.floor(g.x))
     const tileZ = Math.min(GRID - 1, Math.floor(g.z))
     const surface = this.terrain.tileSurface(tileX, tileZ)
     const paved = isPaved(surface)
     const driven = surface === Surface.CartPath || g.riding
     g.pose = !g.moving ? 'stand' : g.riding ? 'bike' : driven ? 'cart' : g.jog ? 'jog' : 'walk'
+    if (g.pose === 'bike' && !riding) this.riders.push(g)
     if (surface === Surface.Road && !g.riding && this.random() < dt * 0.006 && !streetsOf(this.terrain).kept[tileZ * GRID + tileX]) this.want('sidewalks beside the road')
     const moved = Math.hypot(g.x - x, g.z - z)
     if (!driven) g.energy = Math.max(0, g.energy - WALK_FATIGUE * dt)
@@ -1454,8 +1524,10 @@ export class AgentManager {
 
   private leave(g: Guest, dt: number): void {
     const slip = this.course.objects.get(g.slipId)
-    const exit = slip ?? this.course.objects.get(g.lotId ?? -1) ?? this.entrance()
-    if (exit && this.walk(g, this.course.rectOf(exit), dt) === 'walking') return
+    const stand = slip ? undefined : this.course.objects.get(g.valetId ?? -1)
+    if (stand && !this.collect(g, this.course.rectOf(stand), dt)) return
+    const exit = slip ?? stand ?? this.course.objects.get(g.lotId ?? -1) ?? this.entrance()
+    if (exit && !stand && this.walk(g, this.course.rectOf(exit), dt) === 'walking') return
     const room = this.stats.get(g.roomId)
     if (room) {
       room.inUse = Math.max(0, room.inUse - 1)
@@ -1463,6 +1535,39 @@ export class AgentManager {
     }
     this.economy.review(g.mood)
     g.activity = 'gone'
+  }
+
+  /** Go to the valet stand, wait for the car and get in. True once they are away. */
+  private collect(g: Guest, rect: TileRect, dt: number): boolean {
+    if (g.waited === undefined) {
+      const near = g.x > rect.x - 1 && g.z > rect.z - 1 && g.x < rect.x + rect.w + 1 && g.z < rect.z + rect.d + 1
+      if (!near) {
+        const progress = this.walk(g, rect, dt)
+        if (progress === 'walking') return false
+        if (progress === 'stuck') return true
+      }
+      g.waited = 0
+    }
+    g.waited += dt
+    if (typeof g.car === 'object') {
+      const [dx, dz] = [g.car.x - g.x, g.car.z - g.z]
+      const far = Math.hypot(dx, dz)
+      const step = WALK_SPEED.path * dt
+      if (far < 0.4 + step) {
+        g.mood = Math.min(100, g.mood + 2)
+        return true
+      }
+      g.x = g.shownX = g.x + (dx / far) * step
+      g.z = g.shownZ = g.z + (dz / far) * step
+      g.heading = Math.atan2(dz, dx)
+      g.pose = 'walk'
+      g.moving = true
+      return false
+    }
+    g.pose = 'stand'
+    g.moving = g.riding = false
+    // Without a car on the way, the others in their party are staying on.
+    return g.waited > (g.car ? VALET_PATIENCE : 2)
   }
 
   /** Let go of a held place and stand ready to choose again. */
