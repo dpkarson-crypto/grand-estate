@@ -96,6 +96,7 @@ export interface EstateView {
   slips: number
   upkeep: { buildings: number; grounds: number; shuttles: number }
   shuttles: number
+  shuttlesOn: boolean
   memberships: number
   prices: Record<Category, number>
   today: DayRecord
@@ -740,6 +741,13 @@ export class GameEngine {
 
   fire(role: Role): void {
     this.staff.fire(role)
+    this.publish()
+  }
+
+  /** Run the shuttles, or send them away. */
+  runShuttles(on: boolean): void {
+    this.economy.state.shuttles = on
+    this.traffic.sync()
     this.publish()
   }
 
@@ -2263,6 +2271,7 @@ export class GameEngine {
       slips: this.marina.slips.length,
       upkeep: { ...this.dailyUpkeep(), shuttles: this.traffic.shuttles * SHUTTLE_COST },
       shuttles: this.traffic.shuttles,
+      shuttlesOn: s.shuttles,
       memberships: this.marina.membershipPerDay,
       prices: { ...s.prices },
       today: { ...s.today, income: { ...s.today.income } },

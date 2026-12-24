@@ -327,3 +327,54 @@ describe('bikes', () => {
     expect(traffic.vehicles).toHaveLength(0)
   })
 })
+
+describe('traffic', () => {
+  /** A resort with a short street to the clubhouse, a car park and somewhere to stop on the way. */
+  function busy() {
+    const world = setup({ walks: false })
+    const { terrain, economy, put } = world
+    put('gate', 31, 78)
+    put('restaurant', 50, 77)
+    put('clubhouse', 90, 71)
+    put('hotel', 112, 76)
+    put('parklot', 68, 76)
+    for (let z = 74; z < 80; z++) for (const x of [90, 91]) terrain.surfaces[z * GRID + x] = Surface.Road
+    terrain.surfaceVersion++
+    economy.state.works = {}
+    return world
+  }
+
+  it('keeps vehicles apart and moving when it is busy', () => {
+    const { traffic, run, arrive } = busy()
+    let [t, near, seen, longest] = [0, 0, 0, 0]
+    const still = new Map<number, number>()
+    run(150, () => {
+      if (Math.round((t += 0.1) * 10) % 15 === 0) arrive()
+      const out = traffic.vehicles.filter((v) => v.shown > 0.5 && v.stage !== 'parked')
+      for (const [i, a] of out.entries()) {
+        still.set(a.id, a.speed < 0.05 && a.timer <= 0 ? (still.get(a.id) ?? 0) + 0.1 : 0)
+        longest = Math.max(longest, still.get(a.id)!)
+        for (const b of out.slice(i + 1)) {
+          seen++
+          if (Math.hypot(a.x - b.x, a.z - b.z) < 0.45) near++
+        }
+      }
+    })
+    expect(traffic.vehicles.filter((v) => v.stage === 'parked').length).toBeGreaterThan(5)
+    expect(seen).toBeGreaterThan(5000)
+    expect(near / seen).toBeLessThan(0.004)
+    expect(longest).toBeLessThan(20)
+  })
+
+  it('runs shuttles only while they are switched on', () => {
+    const { economy, traffic, run } = busy()
+    run(1)
+    expect(traffic.shuttles).toBeGreaterThan(0)
+    economy.state.shuttles = false
+    traffic.sync()
+    expect(traffic.shuttles).toBe(0)
+    economy.state.shuttles = true
+    run(1)
+    expect(traffic.shuttles).toBeGreaterThan(0)
+  })
+})

@@ -90,6 +90,8 @@ export interface EconomyState {
   party: Party | null
   /** Best star rating so far, which decides what may be built. */
   bestStars: number
+  /** Whether shuttles may run where the roads are long enough. */
+  shuttles: boolean
 }
 
 const perCategory = (n: number) => Object.fromEntries(CATEGORIES.map((c) => [c, n])) as Record<Category, number>
@@ -130,6 +132,7 @@ export function newEconomy(): EconomyState {
     news: [],
     party: null,
     bestStars: 0,
+    shuttles: true,
   }
 }
 

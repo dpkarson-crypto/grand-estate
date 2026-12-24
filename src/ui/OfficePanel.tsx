@@ -1,7 +1,7 @@
 import { Minus, Plus } from 'lucide-react'
 import { useState } from 'react'
 import { CATEGORIES, incomeOf, profitOf } from '../game/EconomyManager'
-import { CAMPAIGNS, DUES, JOINING_FEE, LOAN_STEP, MAX_PRICE, MIN_PRICE, WAGES } from '../game/GameBalanceConfig'
+import { CAMPAIGNS, DUES, JOINING_FEE, LOAN_STEP, SHUTTLE_COST, MAX_PRICE, MIN_PRICE, WAGES } from '../game/GameBalanceConfig'
 import { AUDIENCES } from '../game/Club'
 import type { Budget } from '../game/Club'
 import { ROLE_INFO } from '../game/StaffManager'
@@ -182,6 +182,18 @@ function Money({ engine, estate }: { engine: GameEngine; estate: EstateView }) {
       <p className="text-sm">
         Due at midnight: {money(estate.upkeep.buildings)} for buildings, {money(estate.upkeep.grounds)} for grounds{estate.shuttles > 0 && `, ${money(estate.upkeep.shuttles)} for ${estate.shuttles === 1 ? 'a shuttle' : `${estate.shuttles} shuttles`}`} and {money(estate.wages)} in wages.
       </p>
+      <div>
+        <p className="text-sm">
+          <span className="font-semibold">Shuttles</span> {money(SHUTTLE_COST)} a day each.{' '}
+          {!estate.shuttlesOn ? 'Off, so guests walk or cycle' : estate.shuttles ? `${estate.shuttles} running` : 'None yet. They start once 3 places share a long enough road'}
+        </p>
+        <div className="mt-1 flex gap-1.5" role="group" aria-label="Shuttles">
+          {['On', 'Off'].map((name, i) => {
+            const chosen = estate.shuttlesOn === (i === 0)
+            return <button key={name} type="button" aria-pressed={chosen} onClick={() => engine.runShuttles(i === 0)} className={`${button} ${chosen ? '!bg-gold' : ''}`}>{name}</button>
+          })}
+        </div>
+      </div>
       <div>
         <p className="text-sm"><span className="font-semibold">Bank loan</span> {money(estate.loan)} of {money(estate.credit)}, 0.3% a day. Credit grows with the value of the estate</p>
         <div className="mt-1 flex gap-1.5">

@@ -288,6 +288,7 @@ describe('WorldState', () => {
     const w = builtWorld()
     w.course.recordScore(w.course.holes[0].id, 4)
     w.economy.earn('golf', 123)
+    w.economy.state.shuttles = false
     const other = worldOf(new TerrainManager())
     const saved = parseWorld(serializeWorld(w.capture()))
     restoreWorld(saved, other)

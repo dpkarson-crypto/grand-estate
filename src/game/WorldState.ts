@@ -367,6 +367,7 @@ function parseEconomy(v: unknown): EconomyState {
     news: parseNews(v.news),
     party: parseParty(v.party),
     bestStars: number(v.bestStars, 0, 5, 0),
+    shuttles: v.shuttles !== false,
   }
 }
 
