@@ -1,10 +1,10 @@
 import { calendar, lift } from './Club'
-import type { Audience } from './GameBalanceConfig'
+import type { Audience, Good } from './GameBalanceConfig'
 import { tilesIn, toWorld } from './CourseManager'
 import type { CourseManager } from './CourseManager'
 import type { EconomyManager } from './EconomyManager'
 import {
-  CLINIC_FEE, DAY_SECONDS, GUIDED_FEE, MAX_GUESTS, NEED_DECAY, PAVILION_FEE, SHABBY, VIP_STARS, VISIT_WEAR, WALK_FATIGUE, WALK_SPEED, WALLETS, greenFee,
+  CLINIC_FEE, DAY_SECONDS, GOODS, GRADES, GUIDED_FEE, MAX_GUESTS, NEED_DECAY, PAVILION_FEE, SHABBY, VIP_STARS, VISIT_WEAR, WALK_FATIGUE, WALK_SPEED, WALLETS, greenFee,
 } from './GameBalanceConfig'
 import { Heap } from './Heap'
 import { rateHole } from './HoleRating'
@@ -12,6 +12,10 @@ import type { HoleRating } from './HoleRating'
 import type { TerrainManager } from './TerrainManager'
 import { GRID, OBJECT_DEFS, Surface, isCourt, isLodging } from './types'
 import type { Archetype, Category, Hole, Need, ObjectType, PlacedObject, Tile, TileRect } from './types'
+import { indoors, outdoors, turnout, weatherAt } from './Weather'
+import type { Weather } from './Weather'
+
+const FAIR = weatherAt(0)
 
 // ---- Routes ----
 
@@ -369,6 +373,10 @@ export class AgentManager {
   /** Wear multiplier, raised on tournament days. */
   wear = 1
 
+  /** Use up what a visit needs from the stores, or only look when `take` is false. */
+  serve: (type: ObjectType, take?: boolean) => { missing: Good | null; quality: number } = () => ({ missing: null, quality: 1 })
+  sky: () => Weather = () => FAIR
+
   onSale: (sale: Sale) => void = () => {}
   onTicket: (price: number) => void = () => {}
   /** A guest has fired from a stand or blind. */
@@ -427,7 +435,7 @@ export class AgentManager {
   get rooms(): { total: number; taken: number } {
     let total = 0
     let taken = 0
-    for (const o of this.course.objects.values()) {
+    for (const o of this.running()) {
       if (!isLodging(o.type)) continue
       total += OBJECT_DEFS[o.type].building!.capacity
       taken += this.statsOf(o.id).inUse
@@ -444,7 +452,7 @@ export class AgentManager {
     let vacationer = 1
     let outdoorsman = 0
     let lodge = false
-    for (const o of this.course.objects.values()) {
+    for (const o of this.running()) {
       const def = OBJECT_DEFS[o.type].building
       if (!def) continue
       if (def.category === 'hunting') {
@@ -458,7 +466,8 @@ export class AgentManager {
     const crowd = this.gathering
     const { club } = this.economy.state
     const now = calendar(this.economy.today)
-    const by = (a: Audience) => pull * now.week * now.pull[a] * lift(club, a)
+    const trip = turnout(this.sky())
+    const by = (a: Audience) => trip * pull * now.week * now.pull[a] * lift(club, a)
     // Members drop in every few days on top of the passing trade.
     member += club.members * 0.12
     return {
@@ -490,6 +499,7 @@ export class AgentManager {
       if (!room || --g.nights <= 0) continue
       const def = OBJECT_DEFS[room.type].building!
       this.take(g, room.id, def.category, this.economy.priceOf(def.category, def.price, room.id))
+      if (this.serve(room.type).missing) g.mood -= 6
     }
     for (const s of this.stats.values()) {
       s.lastVisits = s.visits
@@ -559,10 +569,15 @@ export class AgentManager {
     for (const id of this.stats.keys()) if (!this.course.objects.has(id) && !this.ratings.has(id)) this.stats.delete(id)
   }
 
+  /** Places that are finished, as against building sites. */
+  private *running(): Generator<PlacedObject> {
+    for (const o of this.course.objects.values()) if (!this.economy.unfinished(o.id)) yield o
+  }
+
   /** Guests come through the gate if there is one, or else by the Clubhouse door. */
   private entrance(): PlacedObject | undefined {
     let club: PlacedObject | undefined
-    for (const o of this.course.objects.values()) {
+    for (const o of this.running()) {
       if (o.type === 'gate') return o
       if (o.type === 'clubhouse') club ??= o
     }
@@ -570,7 +585,7 @@ export class AgentManager {
   }
 
   private has(type: ObjectType): boolean {
-    for (const o of this.course.objects.values()) if (o.type === type) return true
+    for (const o of this.running()) if (o.type === type) return true
     return false
   }
 
@@ -657,7 +672,7 @@ export class AgentManager {
       const { likes: l } = OBJECT_DEFS[o.type].building!
       return l[g.kind] ?? l.base
     }
-    const all = [...this.course.objects.values()].filter((o) => isLodging(o.type) && likes(o) > 0.15 && !this.closed.has(o.id))
+    const all = [...this.running()].filter((o) => isLodging(o.type) && likes(o) > 0.15 && !this.closed.has(o.id))
     if (!all.length) {
       if (g.kind === 'spectator' || g.kind === 'athlete' || g.kind === 'member') return
       g.mood -= 2
@@ -674,6 +689,12 @@ export class AgentManager {
       g.mood -= 6
       this.think(g, 'bad', 'This room needs cleaning')
     } else g.mood += 5
+    const linen = this.serve(room.type)
+    if (linen.missing) {
+      g.mood -= 8
+      this.think(g, 'bad', 'No clean sheets!')
+      this.want(`${GOODS[linen.missing].name.toLowerCase()} in stock`)
+    } else g.mood += (linen.quality - 1) * 3
     this.statsOf(room.id).inUse++
     g.roomId = room.id
     g.nights = 1 + Math.floor(this.random() * 2)
@@ -814,7 +835,7 @@ export class AgentManager {
       if (score > (best?.score ?? 0.16)) best = { id, score }
     }
     for (const h of this.course.holes) consider(h.id, this.golfAppeal(g, h))
-    for (const o of this.course.objects.values()) if (OBJECT_DEFS[o.type].building && !isLodging(o.type)) consider(o.id, this.appeal(g, o))
+    for (const o of this.running()) if (OBJECT_DEFS[o.type].building && !isLodging(o.type)) consider(o.id, this.appeal(g, o))
     this.noteGaps(g)
     const found = best as { id: number; score: number } | null
     if (!found) {
@@ -831,7 +852,7 @@ export class AgentManager {
     if (!like || g.visited.has(h.id) || this.closed.has(h.id) || this.statsOf(h.id).inUse >= GOLFERS_PER_HOLE) return 0
     const tee = this.course.objects.get(h.teeId)
     if (!tee) return 0
-    return this.weigh(g, tee, (like * 0.45 + (1 - g.fun / 100) * 0.6) * (0.6 + this.playingQuality(h.id) / 130))
+    return this.weigh(g, tee, (like * 0.45 + (1 - g.fun / 100) * 0.6) * (0.6 + this.playingQuality(h.id) / 130) * outdoors(this.sky()))
   }
 
   private appeal(g: Guest, o: PlacedObject): number {
@@ -851,7 +872,8 @@ export class AgentManager {
     for (const [n, points] of Object.entries(def.gives) as [Need, number][]) if (points > 0) need += (points / 100) * (1 - g[n] / 100) ** 1.4 * 2
     const novelty = g.visited.has(o.id) ? 0.4 : 1
     const shabby = this.economy.conditionOf(o.id) < SHABBY ? 0.65 : 1
-    return this.weigh(g, o, (need * (0.4 + like * 0.6) + like * 0.32 * novelty) * shabby)
+    const sky = def.openAir ? outdoors(this.sky()) : indoors(this.sky())
+    return this.weigh(g, o, sky * (need * (0.4 + like * 0.6) + like * 0.32 * novelty) * shabby)
   }
 
   /** Nearer is better, with some whim. */
@@ -863,7 +885,7 @@ export class AgentManager {
   /** Ask for whatever would have met a need. */
   private noteGaps(g: Guest): void {
     if (this.random() > 0.35) return
-    const food = [...this.course.objects.values()].filter((o) => OBJECT_DEFS[o.type].building?.category === 'food')
+    const food = [...this.running()].filter((o) => OBJECT_DEFS[o.type].building?.category === 'food')
     if (g.hunger < 40 && food.every((o) => o.type === 'clubhouse')) {
       this.want('a bar and grill')
       this.think(g, 'bad', 'Hungry')
@@ -876,7 +898,7 @@ export class AgentManager {
     } else if (g.kind === 'vacationer' && g.fun < 35) {
       this.want('a pool, a beach or a spa')
       g.mood -= 1.5
-    } else if (g.kind === 'outdoorsman' && ![...this.course.objects.values()].some((o) => o.type === 'treestand' || o.type === 'duckblind')) {
+    } else if (g.kind === 'outdoorsman' && ![...this.running()].some((o) => o.type === 'treestand' || o.type === 'duckblind')) {
       this.want('a hunting stand or blind')
       g.mood -= 2
     }
@@ -918,12 +940,30 @@ export class AgentManager {
     const def = OBJECT_DEFS[place.type].building!
     g.guided = false
     if (place.type === 'treestand' || place.type === 'duckblind') g.guided = this.callGuide(g)
-    if (!this.pay(g, place.id, def.category, def.price * (g.guided ? GUIDED_FEE : 1))) return this.free(g)
+    if (this.soldOut(g, place) || !this.pay(g, place.id, def.category, def.price * (g.guided ? GUIDED_FEE : 1))) return this.free(g)
+    this.provide(g, place)
     this.wearOut(place.id, def.category === 'hunting' ? VISIT_WEAR.hunting : VISIT_WEAR.other)
     g.activity = 'use'
     g.timer = def.stay * (0.8 + this.random() * 0.4)
     if (place.type === 'watershack') return this.startRide(g, place)
     this.settle(g, place)
+  }
+
+  /** Without stock there is no sale. */
+  private soldOut(g: Guest, place: PlacedObject): boolean {
+    const { missing } = this.serve(place.type, false)
+    if (!missing) return false
+    g.mood -= 5
+    this.think(g, 'bad', missing === 'food' || missing === 'wine' ? 'Nothing left to serve!' : 'Out of stock!')
+    this.want(`${GOODS[missing].name.toLowerCase()} in stock`)
+    return true
+  }
+
+  /** Serve a paying guest from the stores. */
+  private provide(g: Guest, place: PlacedObject): void {
+    const { quality } = this.serve(place.type)
+    g.mood += quality < 1 ? GRADES[0].mood * (1 - quality) : GRADES[2].mood * (quality - 1)
+    if (quality > 1.5 && OBJECT_DEFS[place.type].building!.category === 'food' && this.random() < 0.25) this.think(g, 'good', 'Superb ingredients!')
   }
 
   /** Take a seat, a lounger or a shooting position, or go indoors. */
@@ -989,7 +1029,8 @@ export class AgentManager {
 
   private teeOff(g: Guest, hole: Hole, tee: PlacedObject): void {
     if (!this.pay(g, hole.id, 'golf', greenFee(this.playingQuality(hole.id)))) return this.free(g)
-    this.wearOut(hole.id, VISIT_WEAR.hole)
+    // Without seed and sand, divots stay unrepaired. Rain does some of the work.
+    this.wearOut(hole.id, VISIT_WEAR.hole * (this.serve('tee').missing ? 2.5 : 1) * (1 - this.sky().rain * 0.4))
     const c = this.course.centerOf(tee)
     const pin = this.course.objects.get(hole.pinId)
     if (pin) g.heading = Math.atan2(pin.z - tee.z, pin.x - tee.x)
@@ -1056,6 +1097,8 @@ export class AgentManager {
           this.free(g)
           continue
         }
+        // Balls and grips. A match goes ahead without them.
+        this.serve(court.type)
         const match = this.rallies.get(id) ?? { id, time: 0, players: [] }
         this.rallies.set(id, match)
         match.players.push(g.id)

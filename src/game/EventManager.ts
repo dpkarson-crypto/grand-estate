@@ -116,7 +116,7 @@ export class EventManager {
   // ---- Booking ----
 
   private objects(test: (o: PlacedObject) => boolean): PlacedObject[] {
-    return [...this.course.objects.values()].filter(test)
+    return [...this.course.objects.values()].filter((o) => !this.economy.unfinished(o.id) && test(o))
   }
 
   private average(ids: number[]): number {

@@ -12,6 +12,7 @@ export const ROLE_INFO: Record<Role, { name: string; duty: string; needs: Object
   groundskeeper: { name: 'Groundskeeper', duty: 'Mows golf holes, sweeps clay and tends courts', needs: null },
   housekeeper: { name: 'Housekeeper', duty: 'Cleans rooms after check-out, then the other buildings', needs: null },
   dockhand: { name: 'Dockhand', duty: 'Turns boats around faster and lifts marina prestige', needs: null },
+  grower: { name: 'Estate Hand', duty: 'Tends the Kitchen Garden and the Vineyard', needs: null },
   pro: { name: 'Tennis and Padel Pro', duty: 'Runs paid clinics on your courts', needs: 'racketclub' },
   guide: { name: 'Hunting Guide', duty: 'Leads guests on hunts, fills feeders and mends blinds', needs: 'lodge' },
 }
@@ -20,6 +21,7 @@ const UNIFORM: Record<Role, { shirt: string; hat: string }> = {
   groundskeeper: { shirt: '#4c9a3c', hat: '#c89f45' },
   housekeeper: { shirt: '#7fa8c9', hat: '#ffffff' },
   dockhand: { shirt: '#f4ecd8', hat: '#d8463c' },
+  grower: { shirt: '#6b7f4a', hat: '#d9b36a' },
   pro: { shirt: '#ffffff', hat: '#ffe14d' },
   guide: { shirt: '#5a4a2a', hat: '#ff6b1f' },
 }
@@ -113,7 +115,7 @@ export class StaffManager {
   }
 
   private find(type: ObjectType): PlacedObject | undefined {
-    for (const o of this.course.objects.values()) if (o.type === type) return o
+    for (const o of this.course.objects.values()) if (o.type === type && !this.economy.unfinished(o.id)) return o
     return undefined
   }
 
@@ -138,7 +140,7 @@ export class StaffManager {
     const share = (seconds / DAY_SECONDS) * this.agents.wear
     for (const o of this.course.objects.values()) {
       const { care } = OBJECT_DEFS[o.type]
-      if (care) this.economy.changeCondition(o.id, -DAILY_WEAR[care] * share)
+      if (care && !this.economy.unfinished(o.id)) this.economy.changeCondition(o.id, -DAILY_WEAR[care] * share)
     }
     for (const h of this.course.holes) this.economy.changeCondition(h.id, -DAILY_WEAR.groundskeeper * share)
   }
@@ -234,7 +236,7 @@ export class StaffManager {
   private nextJob(m: StaffMember): Job | null {
     for (const [id, until] of m.skip) if (until < this.clock) m.skip.delete(id)
     const taken = new Set(this.members.flatMap((o) => (o.job ? [o.job.id] : [])))
-    const free = (id: number) => !taken.has(id) && !m.skip.has(id) && !this.agents.closed.has(id)
+    const free = (id: number) => !taken.has(id) && !m.skip.has(id) && !this.agents.closed.has(id) && !this.economy.unfinished(id)
     if (m.role === 'pro') return this.coaching(free)
     let best: Job | null = null
     let most = 0

@@ -1,4 +1,4 @@
-import { Play, Sailboat, Shovel } from 'lucide-react'
+import { Hammer, Play, Sailboat, Shovel } from 'lucide-react'
 import type { GameEngine, SelectedView } from '../game/GameEngine'
 import { TIERS } from '../game/EconomyManager'
 import { money } from './format'
@@ -22,11 +22,19 @@ const TIER_NOTES = {
 
 /** Facts and actions for the building or slip the player clicked. */
 export function Inspector({ engine, selected, onOpen }: { engine: GameEngine; selected: SelectedView; onOpen: (name: WindowName) => void }) {
-  const { slip, tier, condition, profit, hole } = selected
+  const { slip, tier, condition, profit, hole, site, trouble } = selected
   const place = hole?.id ?? selected.id
   const primary = 'flex items-center justify-center gap-1.5 rounded-lg py-1.5 font-medium compact:h-11'
   return (
     <>
+      {site && (
+        <div>
+          <p className="flex justify-between text-sm"><span>Under construction</span><span className="font-semibold tabular-nums">{site.hours} {site.hours === 1 ? 'hour' : 'hours'} left</span></p>
+          <div className="mt-0.5 h-2 overflow-hidden rounded bg-parchment" aria-hidden="true"><div className="h-full bg-gold" style={{ width: `${site.progress * 100}%` }} /></div>
+          <button type="button" onClick={() => engine.rushWork(selected.id)} className={`${primary} mt-2 w-full bg-gold hover:brightness-105`}><Hammer size={17} /> Finish now for {money(site.rush)}</button>
+        </div>
+      )}
+      {trouble && <p className="text-sm font-medium text-flag">{trouble}</p>}
       {slip && <p className={`text-sm ${slip.status === 'cut off' ? 'font-medium text-flag' : ''}`}>{STATUS[slip.status]}</p>}
       {slip?.note && <p className="text-sm font-medium text-flag">{slip.note}</p>}
       {condition !== null && (

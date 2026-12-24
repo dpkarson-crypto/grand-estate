@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { weathered } from './air'
 import { PHOTO_PARS, clock, layer, photoMeans, photos } from './photos'
 
 /** Building blocks for low-poly models. Each part is a geometry with one baked vertex colour. */
@@ -128,13 +129,15 @@ export function modelMaterial(building = false): THREE.MeshStandardMaterial {
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, { uNight: night, uPhotos: photos, uMeans: photoMeans, uTime: clock })
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vLocal; attribute float aKind; varying float vKind; varying vec2 vPane;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLocal = position; vKind = aKind; vPane = uv;')
+      .replace('#include <common>', '#include <common>\nvarying vec3 vLocal; attribute float aKind; varying float vKind; varying vec2 vPane; attribute float aCut; varying float vCut;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLocal = position; vKind = aKind; vPane = uv; vCut = aCut;')
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\nuniform float uNight;\nvarying vec3 vLocal; varying float vKind; varying vec2 vPane; uniform float uTime;\nfloat pane; float pond; float bulb;\n${PHOTO_PARS}`)
+      .replace('#include <common>', `#include <common>\nuniform float uNight;\nvarying vec3 vLocal; varying float vKind; varying vec2 vPane; varying float vCut; uniform float uTime;\nfloat pane; float pond; float bulb;\n${PHOTO_PARS}`)
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
+// A building site has only risen this far. Zero means finished.
+if (vCut > 0.0 && vLocal.y > vCut + sin(vLocal.x * 7.0) * sin(vLocal.z * 6.0) * 0.05) discard;
 pane = 1.0 - smoothstep(0.01, 0.03, distance(vColor.rgb, vec3(${rgb(GLASS)})));
 bulb = 1.0 - smoothstep(0.01, 0.03, distance(vColor.rgb, vec3(${rgb(LAMP)})));
 {
@@ -202,6 +205,7 @@ bulb = 1.0 - smoothstep(0.01, 0.03, distance(vColor.rgb, vec3(${rgb(LAMP)})));
 }
 totalEmissiveRadiance += uNight * (pane * vec3(1.0, 0.62, 0.22) * 1.6 + bulb * vec3(2.0, 1.5, 0.8));`,
       )
+    weathered(shader, 0.6)
   }
   return material
 }

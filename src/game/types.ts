@@ -64,8 +64,8 @@ export type Archetype = 'member' | 'yachter' | 'vacationer' | 'outdoorsman' | 's
 export const ARCHETYPE_NAMES: Record<Archetype, string> = { member: 'Country Club Member', yachter: 'Yachting VIP', vacationer: 'Weekend Vacationer', outdoorsman: 'Outdoorsman', spectator: 'Tournament Spectator', athlete: 'Visiting Athlete' }
 
 /** Jobs the player can hire for. */
-export type Role = 'groundskeeper' | 'housekeeper' | 'dockhand' | 'pro' | 'guide'
-export const ROLES: Role[] = ['groundskeeper', 'housekeeper', 'dockhand', 'pro', 'guide']
+export type Role = 'groundskeeper' | 'housekeeper' | 'dockhand' | 'pro' | 'guide' | 'grower'
+export const ROLES: Role[] = ['groundskeeper', 'housekeeper', 'grower', 'dockhand', 'pro', 'guide']
 
 /** What a visit restores. 100 is fully satisfied, so a hunger of 100 means well fed. */
 export type Need = 'energy' | 'hunger' | 'fun'
@@ -76,6 +76,7 @@ export type ObjectType =
   | 'yachtclub' | 'slipsmall' | 'slipmedium' | 'slipsuper' | 'fueldock' | 'buoy'
   | 'tennis' | 'tennisgrass' | 'tennisclay' | 'padel' | 'racketclub' | 'cabana' | 'volleyball' | 'watershack' | 'slalom' | 'ramp'
   | 'lodge' | 'treestand' | 'duckblind' | 'clays' | 'feeder'
+  | 'garden' | 'vineyard' | 'winery' | 'laundry' | 'storehouse'
 
 /** Quarter turns clockwise, seen from above. */
 export type Turn = 0 | 1 | 2 | 3
@@ -181,6 +182,11 @@ export const OBJECT_DEFS: Record<ObjectType, ObjectDef> = {
   slipmedium: { ...small, care: 'dockhand', name: 'Medium Slip', size: [2, 3], cost: COST.slipmedium, protected: true, marina: { kind: 'slip', minDepth: 0.8, onPier: true } },
   slipsuper: { ...small, care: 'dockhand', name: 'Superyacht Slip', size: [3, 6], cost: COST.slipsuper, protected: true, marina: { kind: 'slip', minDepth: 1.8, onPier: true } },
   fueldock: { ...small, care: 'dockhand', name: 'Fuel Dock', size: [2, 2], cost: COST.fueldock, protected: true, marina: { kind: 'fuel', minDepth: 0.4, onPier: true } },
+  garden: { ...large, name: 'Kitchen Garden', size: [3, 3], cost: COST.garden, height: 0, scenery: 3, standing: STANDING.garden, care: 'grower' },
+  vineyard: { ...large, name: 'Vineyard', size: [4, 4], cost: COST.vineyard, height: 0, scenery: 4, standing: STANDING.vineyard, care: 'grower' },
+  winery: { ...large, name: 'Winery & Cellar Door', size: [3, 3], cost: COST.winery, height: 1.5, standing: STANDING.winery, care: 'housekeeper', building: { category: 'food', gives: { hunger: 20, fun: 40 }, likes: { base: 0.8, yachter: 1.7, member: 1.1 }, ...TRADE.winery } },
+  laundry: { ...large, name: 'Laundry', size: [2, 2], cost: COST.laundry, height: 1.1, care: 'housekeeper' },
+  storehouse: { ...large, name: 'Storehouse', size: [3, 2], cost: COST.storehouse, height: 1.3 },
   buoy: { ...small, name: 'Regatta Buoy', cost: COST.buoy, protected: true, marina: { kind: 'buoy', minDepth: 0.4, onPier: false } },
 }
 

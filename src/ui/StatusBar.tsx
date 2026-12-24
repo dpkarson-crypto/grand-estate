@@ -1,7 +1,8 @@
-import { FastForward, Moon, Pause, Play, Star, Sun, Users } from 'lucide-react'
+import { FastForward, Pause, Play, Star, Users } from 'lucide-react'
 import type { GameEngine, GameView, Speed } from '../game/GameEngine'
 import { money } from './format'
 import { SoundControl } from './SoundControl'
+import { SkyIcon } from './Supplies'
 import { CLUB_WINDOWS } from './windows'
 import type { WindowName } from './windows'
 
@@ -48,7 +49,7 @@ export function StatusBar({ engine, view, onOpen }: { engine: GameEngine; view: 
       <span className="snug:hidden compact:hidden"><Stars value={estate.stars} /></span>
       <span className="hidden items-center gap-0.5 tabular-nums snug:flex compact:flex" title="Club Prestige out of 5"><Star size={15} className="fill-gold" aria-label="Club Prestige" /> {estate.stars.toFixed(1)}</span>
       <span className="flex items-center gap-1.5 text-sm leading-tight whitespace-nowrap tabular-nums compact:text-xs">
-        {estate.hour >= 6 && estate.hour < 20 ? <Sun size={17} className="text-gold compact:hidden" aria-hidden="true" /> : <Moon size={17} className="text-club compact:hidden" aria-hidden="true" />}
+        <span title={estate.weather.name}><SkyIcon sky={estate.weather.sky} night={estate.hour < 6 || estate.hour >= 20} className="text-club" /><span className="sr-only">{estate.weather.name}</span></span>
         <span className="w-18 compact:w-16">
           <span className="block font-semibold" title={estate.season.name}>{estate.weekday}, day {estate.day}</span>
           {timeOfDay(estate.hour)}

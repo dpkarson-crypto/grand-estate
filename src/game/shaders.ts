@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { CLOUD_PARS, air as weather, weathered } from './air'
 import { PHOTO_PARS, layer, photoMeans, photos } from './photos'
 import { GRID, SURFACES, Surface, VERTS } from './types'
 
@@ -126,6 +127,7 @@ vec3 surfaceColor(vec2 p, float h, float steep, float broad, float patchy, inout
   normal = normalize(abs(det) * normal - slope * near);
 }`,
       )
+    weathered(shader)
   }
   return material
 }
@@ -142,13 +144,14 @@ export function waterMaterial(heights: THREE.Texture, chart: { value: number }, 
   return new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
-    uniforms: { uHeights: { value: heights }, uTime: { value: 0 }, uChart: chart, uLight: light, uAir: air, uSun: sun, uGlow: glow },
+    uniforms: { uHeights: { value: heights }, uTime: { value: 0 }, uChart: chart, uLight: light, uAir: air, uSun: sun, uGlow: glow, uCover: weather.uCover, uDrift: weather.uDrift, uRain: weather.uRain, uGust: weather.uGust },
     vertexShader: /* glsl */ `
 varying vec3 vWorld;
 void main() { vec4 w = modelMatrix * vec4(position, 1.0); vWorld = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
     fragmentShader: /* glsl */ `
-varying vec3 vWorld; uniform sampler2D uHeights; uniform float uTime; uniform float uChart; uniform vec3 uLight; uniform vec3 uAir; uniform vec3 uSun; uniform vec3 uGlow;
+varying vec3 vWorld; uniform sampler2D uHeights; uniform float uTime; uniform float uChart; uniform vec3 uLight; uniform vec3 uAir; uniform vec3 uSun; uniform vec3 uGlow; uniform float uRain; uniform float uGust;
 ${NOISE}
+${CLOUD_PARS}
 /** Slope of a wave train and its height. */
 vec3 wave(vec2 p, vec2 dir, float freq, float speed, float size) {
   float a = dot(p, dir) * freq + uTime * speed + vnoise(p * freq * 0.23 + dir * 9.0) * 5.0;
@@ -171,16 +174,32 @@ void main() {
   vec3 w = wave(vPos, vec2(0.8, 0.6), 0.55, 0.7, 0.035) + wave(vPos, vec2(-0.45, 0.89), 0.9, -0.9, 0.02);
   w += (wave(vPos, vec2(0.95, -0.3), 2.3, 1.5, 0.008) + wave(vPos, vec2(0.2, 0.98), 3.4, -1.9, 0.0055)) * smoothstep(0.7, 0.15, grain);
   w += (wave(vPos, vec2(-0.7, -0.7), 7.5, 3.1, 0.0018) + wave(vPos, vec2(0.6, -0.8), 11.0, 3.9, 0.0011)) * smoothstep(0.22, 0.04, grain);
-  float calm = mix(0.35, 1.0, smoothstep(0.0, 0.8, deep));
+  // Wind raises the sea, and rain pits it with rings.
+  float calm = mix(0.35, 1.0, smoothstep(0.0, 0.8, deep)) * (0.75 + uGust * 0.75);
+  float patter = 0.0;
+  if (uRain > 0.01 && grain < 0.14) {
+    for (int i = 0; i < 2; i++) {
+      vec2 q = vPos * (3.2 + float(i) * 1.7) + float(i) * 5.3;
+      vec2 cell = floor(q);
+      float beat = uTime * 1.3 + hash21(cell) * 9.0, t = fract(beat);
+      vec2 off = fract(q) - 0.5 - (vec2(hash21(cell + floor(beat)), hash21(cell - floor(beat))) - 0.5) * 0.5;
+      patter += smoothstep(0.05, 0.0, abs(length(off) - t * 0.3)) * (1.0 - t);
+    }
+    patter *= uRain * smoothstep(0.14, 0.05, grain);
+  }
+  float sunlit = cloudShade(vPos);
   vec3 n = normalize(vec3(-w.x * calm, 1.0, -w.y * calm));
   vec3 eye = normalize(cameraPosition - vWorld);
   float fresnel = 0.03 + 0.97 * pow(1.0 - max(0.0, dot(n, eye)), 5.0);
   vec3 bounce = reflect(-eye, n);
   vec3 sky = mix(mix(uAir, vec3(1.0), 0.25), uAir * vec3(0.42, 0.66, 0.95), pow(clamp(bounce.y, 0.0, 1.0), 0.5));
-  c = c * uLight * 1.15 + c * w.z * 5.0;
+  // Bright shallows need sun. Under heavy cloud the sea turns slate.
+  c = mix(c, vec3(dot(c, vec3(0.3, 0.55, 0.15))) * vec3(0.8, 1.0, 1.1), smoothstep(0.55, 1.0, uCover) * 0.85);
+  c = c * uLight * 1.15 * mix(0.72, 1.0, sunlit) + c * w.z * 5.0;
   c = mix(c, sky, clamp(fresnel * 1.5, 0.0, 0.85));
   float shine = max(0.0, dot(bounce, uSun));
-  c += uGlow * (pow(shine, 420.0) * 1.6 + pow(shine, 60.0) * 0.07);
+  c += uGlow * (pow(shine, 420.0) * 1.6 + pow(shine, 60.0) * 0.07) * smoothstep(0.5, 1.0, sunlit) * (1.0 - uRain * 0.8);
+  c += uAir * patter * 0.35;
   alpha = max(alpha, fresnel);
 
   // Two lines of surf that roll in and thin out.
@@ -236,12 +255,12 @@ export function skyMaterial(air: { value: THREE.Color }, sun: { value: THREE.Vec
     side: THREE.BackSide,
     depthWrite: false,
     depthTest: false,
-    uniforms: { uAir: air, uSun: sun, uGlow: glow, uTime: time },
+    uniforms: { uAir: air, uSun: sun, uGlow: glow, uTime: time, uCover: weather.uCover },
     vertexShader: /* glsl */ `
 varying vec3 vDir;
 void main() { vDir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
     fragmentShader: /* glsl */ `
-varying vec3 vDir; uniform vec3 uAir; uniform vec3 uSun; uniform vec3 uGlow; uniform float uTime;
+varying vec3 vDir; uniform vec3 uAir; uniform vec3 uSun; uniform vec3 uGlow; uniform float uTime; uniform float uCover;
 ${NOISE}
 float cloud(vec2 p) {
   float f = 0.0, a = 0.5;
@@ -254,10 +273,12 @@ void main() {
   vec3 c = mix(mix(uAir, vec3(1.0), 0.3), uAir * vec3(0.30, 0.55, 0.92), pow(up, 0.5));
   float toward = max(0.0, dot(d, uSun));
   vec2 p = d.xz / (up + 0.12) * 0.9 + uTime * 0.004;
-  float body = smoothstep(0.5, 0.78, cloud(p)) * smoothstep(0.02, 0.22, up);
+  float thin = mix(0.66, 0.12, uCover);
+  float body = smoothstep(thin, thin + 0.28, cloud(p)) * smoothstep(0.02, 0.22 - uCover * 0.12, up);
   float lit = 0.75 + 0.35 * smoothstep(0.0, 0.25, cloud(p) - cloud(p + uSun.xz * 0.12));
-  c = mix(c, mix(uAir, vec3(1.0), 0.75) * lit * 1.05, body * 0.85);
-  c += uGlow * (pow(toward, 900.0) * 6.0 + pow(toward, 12.0) * 0.09) * (1.0 - body * 0.7);
+  vec3 puff = mix(mix(uAir, vec3(1.0), 0.75) * 1.05, uAir * 0.8, smoothstep(0.6, 1.0, uCover));
+  c = mix(c, puff * lit, body * mix(0.85, 0.97, uCover));
+  c += uGlow * (pow(toward, 900.0) * 6.0 + pow(toward, 12.0) * 0.09) * (1.0 - body * 0.7) * (1.0 - smoothstep(0.6, 0.95, uCover));
   gl_FragColor = vec4(c, 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>

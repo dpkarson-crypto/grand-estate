@@ -7,13 +7,17 @@ import type { TerrainManager } from './TerrainManager'
 import type { Guest, Person, Rally } from './AgentManager'
 import { COURT_HALF, newPerson, rallyBall } from './AgentManager'
 import { Daylight } from './Daylight'
+import { Post } from './Post'
+import { Sky, air, rainMesh } from './air'
+import { scaffoldGeometry } from './scaffold'
+import type { Weather } from './Weather'
 import { SLIP_TERMS } from './GameBalanceConfig'
 import type { BoatKind, MarinaManager } from './MarinaManager'
 import type { SailingSimulator } from './SailingSimulator'
 import { MIN_BUOYS } from './SailingSimulator'
 import { LAMP, box, cylinder, modelMaterial, night, part } from './modelParts'
 import { clock, loadPhotos } from './photos'
-import { foliageMaterial, foliageShadow, tuftGeometry } from './foliage'
+import { bushGeometry, foliageMaterial, foliageShadow, tuftGeometry } from './foliage'
 import { BoatYard, MODELS, pierGeometry, pinModel } from './meshes'
 import type { BoatModel } from './meshes'
 import type { MiniScene } from './MiniGames'
@@ -39,6 +43,9 @@ const BALL_RADIUS = 0.085
 const MAX_CURSOR_TILES = 40
 const MAX_FLOATERS = 14
 const MAX_TUFTS = 14000
+const MAX_REEDS = 5000
+const MAX_BUSHES = 2600
+const MAX_ROCKS = 1600
 /** The golfer in a round is drawn larger, to suit the size of the ball. */
 const GOLFER_SCALE = 2
 const FLOATER_SECONDS = 1.4
@@ -64,6 +71,9 @@ export interface Frame {
   /** Time of day in hours. */
   hour: number
   mini: MiniScene | null
+  weather: Weather
+  /** How far along each building site is, 0 to 1, by object id. */
+  sites: ReadonlyMap<number, number>
 }
 
 /** A close perspective view for the mini-games. The camera eases between this and the map. */
@@ -162,6 +172,17 @@ export class WorldRenderer {
   private readonly sunward = { value: new THREE.Vector3(0, 1, 0) }
   private readonly preview: THREE.Line
   private readonly tufts: THREE.InstancedMesh
+  private readonly bushes: THREE.InstancedMesh
+  private readonly reeds: THREE.InstancedMesh
+  private readonly rocks: THREE.InstancedMesh
+  readonly clouds = new Sky()
+  private readonly rain = rainMesh()
+  private readonly post: Post
+  /** Draw the finishing passes. Given up first when a device is slow. */
+  rich = true
+  private readonly scaffolds = new THREE.Group()
+  private readonly scaffoldMaterial = modelMaterial(true)
+  private sitesDrawn = ''
   private chartGoal = 0
   private savedView: { focus: THREE.Vector3; zoom: number } | null = null
   private readonly pinGroup = new THREE.Group()
@@ -194,6 +215,8 @@ export class WorldRenderer {
     this.gl.toneMappingExposure = 0.92
     this.gl.shadowMap.enabled = true
     loadPhotos()
+    const coarse = window.matchMedia('(pointer: coarse)').matches
+    this.post = new Post(this.gl, coarse ? 2 : 4)
     this.gl.shadowMap.type = THREE.PCFShadowMap
     this.gl.shadowMap.autoUpdate = false
     this.canvas = this.gl.domElement
@@ -201,7 +224,7 @@ export class WorldRenderer {
     this.canvas.style.touchAction = 'none'
     container.appendChild(this.canvas)
     // Phones have less graphics memory, and their small screens hide the difference.
-    this.daylight = new Daylight(this.scene, window.matchMedia('(pointer: coarse)').matches ? 2048 : 4096)
+    this.daylight = new Daylight(this.scene, coarse ? 2048 : 4096)
     this.sky = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 16), skyMaterial({ value: this.daylight.air }, this.sunward, { value: this.daylight.sun.color }, clock))
     this.sky.renderOrder = -10
     this.sky.frustumCulled = false
@@ -234,7 +257,10 @@ export class WorldRenderer {
     this.instanced = Object.fromEntries(
       Object.entries(MODELS).map(([type, build]) => {
         const [w, d] = OBJECT_DEFS[type as ModelType].size
-        return [type, this.addInstanced(build(), Math.ceil((GRID * GRID) / (w * d)))]
+        const most = Math.ceil((GRID * GRID) / (w * d))
+        const mesh = this.addInstanced(build(), most)
+        mesh.geometry.setAttribute('aCut', new THREE.InstancedBufferAttribute(new Float32Array(most), 1))
+        return [type, mesh]
       }),
     ) as Record<ModelType, THREE.InstancedMesh>
     this.piers = this.addInstanced(pierGeometry(), GRID * GRID)
@@ -246,6 +272,14 @@ export class WorldRenderer {
     this.tufts = this.addInstanced(tuftGeometry(), MAX_TUFTS)
     this.tufts.material = leafy
     this.tufts.castShadow = false
+    this.reeds = this.addInstanced(tuftGeometry(), MAX_REEDS)
+    this.reeds.material = leafy
+    this.reeds.castShadow = false
+    this.bushes = this.addInstanced(bushGeometry(), MAX_BUSHES)
+    this.bushes.material = leafy
+    this.bushes.customDepthMaterial = leafyShadow
+    this.rocks = this.addInstanced(rockGeometry(), MAX_ROCKS)
+    this.scene.add(this.rain, this.scaffolds)
     this.scene.add(this.pinGroup, this.linkGroup, this.boatGroup, this.regatta, this.gates, this.foam.mesh)
 
     this.people = new PeopleRenderer(container, (x, z) => terrain.groundAt(x, z) + courtLift(course, x, z))
@@ -557,7 +591,11 @@ export class WorldRenderer {
     if (p.seconds < 1.5 || p.frames < 6) return
     const each = p.seconds / p.frames
     p.frames = p.seconds = 0
-    if (each > 1 / 34 && this.sharpness > 0.5) {
+    if (each > 1 / 34 && this.rich) {
+      // The finishing passes go before any sharpness does.
+      this.rich = false
+      this.post.dispose()
+    } else if (each > 1 / 34 && this.sharpness > 0.5) {
       this.tooSharp = this.sharpness
       this.setSharpness(this.sharpness * 0.8)
     } else if (each < 1 / 55 && this.sharpness < 1 && this.sharpness * 1.25 < this.tooSharp * 0.99 && ++p.smooth > 6) {
@@ -571,7 +609,7 @@ export class WorldRenderer {
     this.gl.setPixelRatio(Math.min(window.devicePixelRatio, 2) * this.sharpness)
   }
 
-  render({ round, sail, guests, staff, rallies, animals, hour, mini }: Frame): void {
+  render({ round, sail, guests, staff, rallies, animals, hour, mini, weather, sites }: Frame): void {
     this.timer.update()
     const dt = Math.min(this.timer.getDelta(), 0.1)
     if (this.adaptive) this.keepPace(this.timer.getDelta())
@@ -580,7 +618,9 @@ export class WorldRenderer {
     this.updatePlay(round, dt)
     const shot = mini?.shot ?? (round && this.golfClose ? this.golfShot(round) : null)
     this.shot = shot
-    if (this.daylight.update(hour)) this.gl.shadowMap.needsUpdate = true
+    this.clouds.update(weather, dt, this.daylight.air)
+    if (this.daylight.update(hour, weather, this.clouds.flash)) this.gl.shadowMap.needsUpdate = true
+    this.updateSites(sites)
     ;(this.scene.background as THREE.Color).copy(this.daylight.sea).multiply(DEEP)
     this.sunward.value.copy(this.daylight.sun.position).sub(this.daylight.sun.target.position).normalize()
     clock.value = time
@@ -619,7 +659,47 @@ export class WorldRenderer {
     // Keep hole labels the same size on screen at every zoom level.
     for (const { label } of this.links) label.scale.set(this.zoom * 0.4, this.zoom * 0.1, 1)
     if (round?.phase === 'flight') this.gl.shadowMap.needsUpdate = true
-    this.gl.render(this.scene, this.view)
+    const falling = air.uRain.value > 0.02
+    this.rain.visible = falling
+    if (falling) {
+      const { uniforms } = this.rain.material
+      const at = this.closeness > 0.5 ? this.eye.position : this.focus
+      uniforms.uTime.value = time
+      uniforms.uSize.value = THREE.MathUtils.lerp(this.zoom, 5, this.closeness)
+      uniforms.uMiddle.value.copy(at)
+    }
+    if (this.rich) this.post.render(this.scene, this.eye, { mist: weather.mist, haze: this.closeness, flash: this.clouds.flash * 0.5, air: this.daylight.air, night: night.value })
+    else {
+      this.gl.setRenderTarget(null)
+      this.gl.render(this.scene, this.view)
+    }
+  }
+
+  /** Raise buildings behind their scaffolding. */
+  private updateSites(sites: ReadonlyMap<number, number>): void {
+    // Twenty steps are enough to see it grow.
+    const key = [...sites].map(([id, p]) => `${id}:${Math.floor(p * 20)}`).join() + (sites.size || this.sitesDrawn ? `/${this.course.version}` : '')
+    if (key === this.sitesDrawn) return
+    this.sitesDrawn = key
+    for (const child of this.scaffolds.children) (child as THREE.Mesh).geometry.dispose()
+    this.scaffolds.clear()
+    for (const [mesh, ids] of this.instanceIds) {
+      const cut = (mesh as THREE.InstancedMesh).geometry.getAttribute('aCut') as THREE.InstancedBufferAttribute | undefined
+      if (!cut) continue
+      ids.forEach((id, i) => cut.setX(i, sites.has(id) ? 0.08 + sites.get(id)! * (modelHeight((mesh as THREE.InstancedMesh).geometry) + 0.1) : 0))
+      cut.needsUpdate = true
+    }
+    for (const id of sites.keys()) {
+      const o = this.course.objects.get(id)
+      if (!o || o.type === 'pin') continue
+      const [w, d] = OBJECT_DEFS[o.type].size
+      const mesh = new THREE.Mesh(scaffoldGeometry(w, d, Math.max(0.4, modelHeight(this.instanced[o.type].geometry) - 0.25)), this.scaffoldMaterial)
+      mesh.position.copy(this.positionOf(o))
+      mesh.rotation.y = (-o.turn * Math.PI) / 2
+      mesh.castShadow = mesh.receiveShadow = true
+      this.scaffolds.add(mesh)
+    }
+    this.gl.shadowMap.needsUpdate = true
   }
 
   dispose(): void {
@@ -641,6 +721,7 @@ export class WorldRenderer {
     this.surfaceTexture.dispose()
     this.heightTexture.dispose()
     this.timer.dispose()
+    this.post.dispose()
     this.gl.dispose()
     this.canvas.remove()
   }
@@ -662,6 +743,7 @@ export class WorldRenderer {
     const surfacesChanged = this.seenSurfaces !== this.terrain.surfaceVersion
     const courseChanged = this.seenCourse !== this.course.version
     if (!heightsChanged && !surfacesChanged && !courseChanged) return
+    this.syncWild()
     this.syncTufts()
     if (heightsChanged) this.syncHeights()
     if (surfacesChanged) this.syncSurfaces()
@@ -741,6 +823,68 @@ export class WorldRenderer {
     this.tufts.count = n
     this.tufts.instanceMatrix.needsUpdate = true
     if (this.tufts.instanceColor) this.tufts.instanceColor.needsUpdate = true
+  }
+
+  /** Bushes under the trees, reeds at the water's edge and rocks on the steeper slopes. */
+  private syncWild(): void {
+    const m = new THREE.Matrix4()
+    const q = new THREE.Quaternion()
+    const up = new THREE.Vector3(0, 1, 0)
+    const tint = new THREE.Color()
+    const counts = { bushes: 0, reeds: 0, rocks: 0 }
+    const meshes = { bushes: this.bushes, reeds: this.reeds, rocks: this.rocks }
+    const limits = { bushes: MAX_BUSHES, reeds: MAX_REEDS, rocks: MAX_ROCKS }
+    const add = (kind: keyof typeof counts, x: number, z: number, w: number, h: number, turn: number, color: THREE.Color, sink = 0) => {
+      if (counts[kind] >= limits[kind]) return
+      q.setFromAxisAngle(up, turn * 6.28)
+      meshes[kind].setMatrixAt(counts[kind], m.compose(new THREE.Vector3(x, this.terrain.heightAt(x, z) - sink, z), q, new THREE.Vector3(w, h, w)))
+      meshes[kind].setColorAt(counts[kind]++, color)
+    }
+    for (let z = 1; z < GRID - 1; z++) {
+      for (let x = 1; x < GRID - 1; x++) {
+        const s = this.terrain.tileSurface(x, z)
+        if ((s !== Surface.Grass && s !== Surface.Rough && s !== Surface.Beach) || this.course.objectAt({ x, z })) continue
+        const roll = (k: number) => {
+          const v = Math.sin(x * 269.5 + z * 183.3 + k * 91.7) * 43758.5453
+          return v - Math.floor(v)
+        }
+        const corners = this.terrain.corners(x, z)
+        const [low, high] = [Math.min(...corners), Math.max(...corners)]
+        if (high - low > 0.42 || (s === Surface.Beach && low < 0.15 && low > -0.4 && roll(1) < 0.05)) {
+          const n = roll(2) < 0.35 ? 1 + Math.floor(roll(3) * 3) : 0
+          for (let i = 0; i < n; i++) {
+            const size = 0.1 + roll(i + 4) ** 2 * 0.3
+            const grey = 0.8 + roll(i + 40) * 0.5
+            add('rocks', x + 0.15 + roll(i + 8) * 0.7, z + 0.15 + roll(i + 12) * 0.7, size, size * (0.6 + roll(i + 16) * 0.4), roll(i + 20), tint.setRGB(grey, grey * 0.97, grey * 0.92), size * 0.25)
+          }
+        }
+        if (s === Surface.Beach) continue
+        // Reeds stand in clumps where the ground is barely above the water.
+        if (low < 0.16 && low > -0.12 && roll(50) < 0.6) {
+          for (let i = 0; i < 5; i++) {
+            const dry = roll(i + 51)
+            const size = 0.3 + roll(i + 56) * 0.24
+            add('reeds', x + roll(i + 61), z + roll(i + 66), size * 0.75, size, roll(i + 71), tint.setRGB(0.5 + dry * 0.3, 0.48 + dry * 0.12, 0.34))
+          }
+        }
+        if (low < 0.4) continue
+        let trees = 0
+        for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
+          const type = this.course.objectAt({ x: x + dx, z: z + dz })?.type
+          if (type === 'pine' || type === 'palm') trees++
+        }
+        if (roll(80) > trees * 0.16) continue
+        const size = 0.55 + roll(81) * 0.65
+        const warm = roll(82)
+        add('bushes', x + 0.25 + roll(83) * 0.5, z + 0.25 + roll(84) * 0.5, size, size * (0.75 + roll(85) * 0.35), roll(86), tint.setRGB(0.62 + warm * 0.35, 0.72 + warm * 0.12, 0.5))
+      }
+    }
+    for (const kind of ['bushes', 'reeds', 'rocks'] as const) {
+      const mesh = meshes[kind]
+      mesh.count = counts[kind]
+      mesh.instanceMatrix.needsUpdate = true
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true
+    }
   }
 
   private syncPiers(): void {
@@ -1216,8 +1360,28 @@ export class WorldRenderer {
   }
 }
 
+/** Height of a model above its floor, found once. */
+function modelHeight(g: THREE.BufferGeometry): number {
+  if (!g.boundingBox) g.computeBoundingBox()
+  return g.boundingBox!.max.y
+}
+
+/** A weathered boulder, about one unit across. */
+function rockGeometry(): THREE.BufferGeometry {
+  const g = new THREE.IcosahedronGeometry(0.5, 2)
+  const p = g.getAttribute('position')
+  const at = new THREE.Vector3()
+  for (let i = 0; i < p.count; i++) {
+    at.fromBufferAttribute(p, i)
+    const lump = Math.sin(at.x * 7 + 1) * Math.sin(at.y * 6) * Math.sin(at.z * 8 + 2) * 0.35 + Math.sin(at.x * 15 + at.z * 11) * 0.06
+    at.multiplyScalar(1 + lump)
+    p.setXYZ(i, at.x * 1.15, at.y * 0.85, at.z)
+  }
+  return part(g, '#726c62')
+}
+
 /** Things worth clicking on. Trees and flowers are not. */
-const inspectable = (t: PlacedObject['type']) => OBJECT_DEFS[t].building !== undefined || OBJECT_DEFS[t].marina !== undefined || ['tee', 'pin', 'shed', 'gate', 'feeder'].includes(t)
+const inspectable = (t: PlacedObject['type']) => OBJECT_DEFS[t].building !== undefined || OBJECT_DEFS[t].marina !== undefined || ['tee', 'pin', 'shed', 'gate', 'feeder', 'garden', 'vineyard', 'laundry', 'storehouse'].includes(t)
 
 /** Courts and decks sit a little above the ground they stand on. */
 function courtLift(course: CourseManager, x: number, z: number): number {

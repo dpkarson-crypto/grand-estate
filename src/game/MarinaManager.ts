@@ -149,6 +149,8 @@ export class MarinaManager {
   onSale: (sale: Sale, slipId: number) => void = () => {}
   /** A boat has tied up with a party aboard. */
   onBerth: (slip: PlacedObject, party: number) => void = () => {}
+  /** Draw fuel for one boat. False when the tanks are empty. */
+  refuel: () => boolean = () => true
   /** Dockhands on duty. */
   hands = 0
   private readonly terrain: TerrainManager
@@ -315,7 +317,7 @@ export class MarinaManager {
   }
 
   private has(type: ObjectType): boolean {
-    for (const o of this.course.objects.values()) if (o.type === type) return true
+    for (const o of this.course.objects.values()) if (o.type === type && !this.economy.unfinished(o.id)) return true
     return false
   }
 
@@ -405,8 +407,10 @@ export class MarinaManager {
 
   private castOff(boat: Boat, slip: PlacedObject): void {
     const terms = SLIP_TERMS[slip.type as SlipType]
-    if (terms.fuel && boat.kind !== 'sailboat' && this.has('fueldock')) this.charge(slip, terms.fuel)
-    else if (this.has('fueldock')) this.charge(slip, 45)
+    if (this.has('fueldock')) {
+      const big = terms.fuel > 0 && boat.kind !== 'sailboat'
+      if (this.refuel()) this.charge(slip, big ? terms.fuel : 45)
+    }
     // With the channel closed the boat waits for it to be cleared.
     const route = this.routeToSea(slip)
     if (!route) {

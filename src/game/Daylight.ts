@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { night } from './modelParts'
 import { GRID } from './types'
+import type { Weather } from './Weather'
 
 const SUNRISE = 5.5
 const SUNSET = 20.5
@@ -14,12 +15,14 @@ const SHADOW_STEP = 0.012
 const HOURS: { at: number; sun: string; power: number; sky: string; ground: string; fill: number; air: string; sea: string }[] = [
   { at: 0, sun: '#9db8ff', power: 0.94, sky: '#5570a8', ground: '#26384a', fill: 0.68, air: '#0f2440', sea: '#33466b' },
   { at: 5, sun: '#9db8ff', power: 0.75, sky: '#5a75ac', ground: '#2a3c4c', fill: 0.68, air: '#17304f', sea: '#3c5078' },
-  { at: 6.4, sun: '#ffb07a', power: 1.88, sky: '#ffd6b8', ground: '#7d7a62', fill: 0.76, air: '#e2a184', sea: '#c7a596' },
-  { at: 8, sun: '#ffe7c0', power: 3.38, sky: '#f4f8ee', ground: '#a8b780', fill: 0.97, air: '#8ccbe2', sea: '#f3efe4' },
+  { at: 6.4, sun: '#ffc096', power: 3.8, sky: '#ffe8d6', ground: '#949680', fill: 1.6, air: '#e2a184', sea: '#c7a596' },
+  { at: 8, sun: '#ffe7c0', power: 4.3, sky: '#f4f8ee', ground: '#a8b780', fill: 1.2, air: '#8ccbe2', sea: '#f3efe4' },
   { at: 12, sun: '#fff1d2', power: 3.88, sky: '#f4f8ee', ground: '#a8b780', fill: 1.04, air: '#7cc6e6', sea: '#ffffff' },
-  { at: 16.5, sun: '#ffeac2', power: 3.75, sky: '#f8f4e6', ground: '#a8b780', fill: 0.97, air: '#86c8e0', sea: '#fffaf0' },
-  { at: 18.6, sun: '#ffb765', power: 3.25, sky: '#ffe0bd', ground: '#97946c', fill: 0.79, air: '#f0b07c', sea: '#eec4a0' },
-  { at: 20, sun: '#ff8a55', power: 1.25, sky: '#c9a0b4', ground: '#5a5a66', fill: 0.68, air: '#8d6588', sea: '#8f7a94' },
+  { at: 16.5, sun: '#ffeac2', power: 4.1, sky: '#f8f4e6', ground: '#a8b780', fill: 1.08, air: '#86c8e0', sea: '#fffaf0' },
+  // Kept blue until late, or the blend to peach passes through grey.
+  { at: 17.8, sun: '#ffdca8', power: 4.4, sky: '#fcf0dc', ground: '#a3a778', fill: 1.15, air: '#a5c6d4', sea: '#fbeedd' },
+  { at: 18.6, sun: '#ffc683', power: 4.6, sky: '#ffe6cb', ground: '#9c9a78', fill: 1.2, air: '#f0b07c', sea: '#eec4a0' },
+  { at: 20, sun: '#ff8a55', power: 2.2, sky: '#cfaebf', ground: '#66667a', fill: 1.05, air: '#8d6588', sea: '#8f7a94' },
   { at: 21.3, sun: '#9db8ff', power: 0.75, sky: '#5a75ac', ground: '#2a3c4c', fill: 0.68, air: '#17304f', sea: '#3c5078' },
   { at: 24, sun: '#9db8ff', power: 0.94, sky: '#5570a8', ground: '#26384a', fill: 0.68, air: '#0f2440', sea: '#33466b' },
 ]
@@ -48,7 +51,7 @@ export class Daylight {
   }
 
   /** Returns true when shadows have moved enough to need drawing again. */
-  update(hour: number): boolean {
+  update(hour: number, weather: Weather, flash = 0): boolean {
     const i = Math.max(1, HOURS.findIndex((h) => h.at >= hour))
     const [a, b] = [HOURS[i - 1], HOURS[i]]
     const t = (hour - a.at) / (b.at - a.at)
@@ -66,6 +69,21 @@ export class Daylight {
     const handover = Math.min(1, Math.min(Math.abs(hour - SUNRISE), Math.abs(hour - SUNSET)) / 0.5)
     this.sun.intensity = (a.power + (b.power - a.power) * t) * handover
     night.value = up ? THREE.MathUtils.clamp(Math.max((6.8 - hour) / 1.3, (hour - 18.4) / 1.4), 0, 1) : 1
+
+    // Cloud dims the sun and greys the sky, and spreads what light there is.
+    const dull = THREE.MathUtils.smoothstep(weather.cloud, 0.5, 1)
+    const grey = (c: THREE.Color, amount: number, dim: number) => {
+      const level = (c.r * 0.3 + c.g * 0.59 + c.b * 0.11) * dim
+      c.lerp(this.mix.setRGB(level * 0.96, level, level * 1.05), amount * dull)
+    }
+    this.sun.intensity *= 1 - dull * (0.74 + weather.storm * 0.14)
+    this.fill.intensity *= 1 + dull * 0.12 - weather.storm * 0.3
+    this.fill.intensity += flash * 2.2
+    grey(this.air, 0.85, 0.82 - weather.storm * 0.3)
+    grey(this.sea, 0.75, 0.68 - weather.storm * 0.2)
+    grey(this.fill.color, 0.6, 0.95)
+    grey(this.sun.color, 0.5, 1)
+    night.value = Math.max(night.value, dull * weather.storm * 0.55)
 
     // East to west across the south side of the sky.
     const angle = up ? day * Math.PI : 1.1

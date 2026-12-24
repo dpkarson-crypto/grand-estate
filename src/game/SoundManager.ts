@@ -2,7 +2,7 @@
 
 export type SoundName =
   | 'coin' | 'thud' | 'knock' | 'pop' | 'happy' | 'buzz' | 'whoosh' | 'strike' | 'putt' | 'cup' | 'splash'
-  | 'horn' | 'flap' | 'thwack' | 'bounce' | 'glass' | 'net' | 'whistle' | 'applause' | 'clack' | 'rifle' | 'shotgun' | 'shatter' | 'fanfare' | 'gate'
+  | 'horn' | 'flap' | 'thwack' | 'bounce' | 'glass' | 'net' | 'whistle' | 'applause' | 'clack' | 'rifle' | 'shotgun' | 'shatter' | 'fanfare' | 'gate' | 'thunder'
 
 export interface Ambience {
   /** Each 0 to 1. */
@@ -11,6 +11,7 @@ export interface Ambience {
   birds: number
   lapping: number
   crickets: number
+  rain: number
   /** Jet ski engine, or null when there is none. */
   engine: number | null
 }
@@ -33,7 +34,7 @@ export class SoundManager {
   private echo!: GainNode
   private white!: AudioBuffer
   private pink!: AudioBuffer
-  private loops: Record<'waves' | 'wind' | 'lapping' | 'engine', Loop> | null = null
+  private loops: Record<'waves' | 'wind' | 'lapping' | 'rain' | 'engine', Loop> | null = null
   private motor: { a: OscillatorNode; b: OscillatorNode; filter: BiquadFilterNode } | null = null
   private readonly last = new Map<SoundName, number>()
   private voices = 0
@@ -135,7 +136,7 @@ export class SoundManager {
     a.start()
     b.start()
     this.motor = { a, b, filter }
-    this.loops = { waves: loop('lowpass', 620, 0.11, 0.45), wind: loop('bandpass', 480, 0.07, 0.4), lapping: loop('bandpass', 900, 0.6, 0.45), engine: { gain: engine, level: 0 } }
+    this.loops = { waves: loop('lowpass', 620, 0.11, 0.45), wind: loop('bandpass', 480, 0.07, 0.4), lapping: loop('bandpass', 900, 0.6, 0.45), rain: loop('highpass', 1500, 0.05, 0.15), engine: { gain: engine, level: 0 } }
   }
 
   setVolume(volume: number): void {
@@ -297,6 +298,10 @@ export class SoundManager {
         this.hiss('lowpass', 1500, 90, 0, 0.55, 0.8 * v, 0.5, 0.001, true)
         this.tone(170, 42, 0, 0.3, 0.6 * v, 'sine', 0.001)
         break
+      case 'thunder':
+        this.hiss('lowpass', 900, 60, 0, 0.5, 0.5 * v, 0.4, 0.01, true)
+        this.hiss('lowpass', 260, 45, 0.15, 3.2, 0.9 * v, 0.5, 0.25, true)
+        break
       case 'shotgun':
         this.hiss('lowpass', 2600, 70, 0, 0.75, 1 * v, 0.4, 0.001, true)
         this.tone(105, 32, 0, 0.5, 0.85 * v, 'sine', 0.001)
@@ -330,6 +335,7 @@ export class SoundManager {
     set(this.loops.waves, mix.waves * 0.5)
     set(this.loops.wind, mix.wind * 0.3)
     set(this.loops.lapping, mix.lapping * 0.3)
+    set(this.loops.rain, mix.rain * 0.4)
     const speed = mix.engine
     if (this.motor && speed !== null) {
       this.motor.a.frequency.setTargetAtTime(46 + speed * 74, now, 0.08)

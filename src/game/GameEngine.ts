@@ -1,5 +1,5 @@
 import { CourseManager, tilesIn } from './CourseManager'
-import { EconomyManager, GOALS, demolitionRefund, newEconomy, profitOf, surfaceCost, upkeepPerDay } from './EconomyManager'
+import { EconomyManager, GOALS, demolitionRefund, incomeOf, newEconomy, profitOf, surfaceCost, upkeepPerDay } from './EconomyManager'
 import type { DayRecord, EconomyState, GoalFacts, Tier } from './EconomyManager'
 import { calendar, creditLimit, duesPerDay, enterpriseValue, marketingPerDay, memberTarget, perksOf } from './Club'
 import type { Budget, ClubState } from './Club'
@@ -7,8 +7,8 @@ import { AgentManager } from './AgentManager'
 import { StaffManager } from './StaffManager'
 import { EventManager, placeName } from './EventManager'
 import type { ClubEvent, EventKind, FinalResult } from './EventManager'
-import type { Audience, EventTier } from './GameBalanceConfig'
-import { DREDGE_COST, EARTH_COST, EVENT_TIERS, MAX_PRICE, MEDAL_SHARE, MIN_PRICE, PRIZES, PAVILION_FEE, PRIZE_PER_STAR, REGATTA_MAX_TILES, REGATTA_PER_TILE, REGATTA_PRESTIGE, SLIP_TERMS, greenFee } from './GameBalanceConfig'
+import type { Audience, EventTier, Good } from './GameBalanceConfig'
+import { DREDGE_COST, EARTH_COST, EVENT_TIERS, GOODS, MAKES, MAX_PRICE, MEDAL_SHARE, MIN_PRICE, PARTIES, PRIZES, PAVILION_FEE, PRIZE_PER_STAR, RANKS, REGATTA_MAX_TILES, REGATTA_PER_TILE, REGATTA_PRESTIGE, SLIP_TERMS, USES, WORK_UPKEEP, greenFee } from './GameBalanceConfig'
 import { BOATS, MarinaManager, connectedPiers, fitTurn, tDockTiles } from './MarinaManager'
 import type { SlipStatus } from './MarinaManager'
 import { SailingSimulator, Wind, bestBoom, pointOfSail, raceLength } from './SailingSimulator'
@@ -25,6 +25,12 @@ import { HuntGame, isHuntPlace } from './HuntGame'
 import { CLAYS } from './HuntingSimulator'
 import { SoundManager } from './SoundManager'
 import type { SoundName } from './SoundManager'
+import { Operations, rankOf, starsFor } from './Operations'
+import type { News } from './Operations'
+import { GOOD_LIST, expectedUse, marketPrice, outputOf, storageOf } from './Supplies'
+import type { Cover, Grade } from './Supplies'
+import { SKY_NAMES, forecast } from './Weather'
+import type { Sky } from './Weather'
 import { PreserveManager } from './PreserveManager'
 import { trophyDef } from './Trophies'
 import type { TrophyShape } from './Trophies'
@@ -78,7 +84,6 @@ export interface EstateView {
   prices: Record<Category, number>
   today: DayRecord
   yesterday: DayRecord | null
-  profits: number[]
   wants: string[]
   goals: { id: string; text: string; reward: number }[]
   goalsDone: number
@@ -89,6 +94,37 @@ export interface EstateView {
   value: number
   credit: number
   report: VenueReport[]
+  weather: { sky: Sky; name: string }
+  forecast: { weekday: string; sky: Sky; name: string }[]
+  supplies: SupplyView[]
+  storage: number
+  /** The morning truck has yet to come today. */
+  truckDue: boolean
+  party: { name: string; day: number; fee: number; accepted: boolean; goods: { name: string; have: number; need: number }[] } | null
+  news: { day: number; time: string; text: string; tone: News['tone'] }[]
+  rank: { name: string; next: { name: string; stars: number } | null }
+  bestStars: number
+  /** Up to 60 finished days, oldest first. */
+  history: { profit: number; income: number; arrivals: number; supplies: number }[]
+}
+
+export interface SupplyView {
+  good: Good
+  name: string
+  unit: string
+  stock: number
+  cover: Cover
+  grade: Grade
+  quality: number
+  /** Price of a standard unit today, and how that compares with usual. */
+  price: number
+  swing: number
+  use: number
+  made: number
+  sell: boolean
+  short: boolean
+  /** Nothing on the estate uses or makes it yet. */
+  idle: boolean
 }
 
 /** One place's trading for the last full day. */
@@ -141,6 +177,10 @@ export interface SelectedView {
   /** What the player can do here. */
   play: { label: string; block: string | null } | null
   slip: { status: SlipStatus; boat: string; cost: number; note: string | null } | null
+  /** Set while it is being built. */
+  site: { progress: number; hours: number; rush: number } | null
+  /** Why it is not working as it should, or null. */
+  trouble: string | null
 }
 
 export interface SailView {
@@ -224,6 +264,7 @@ export class GameEngine {
   readonly staff: StaffManager
   readonly events: EventManager
   readonly preserve: PreserveManager
+  readonly operations: Operations
   /** Set while a full-screen room hides the map, so it is not drawn for nothing. */
   private covered = false
   readonly sound = new SoundManager()
@@ -282,6 +323,16 @@ export class GameEngine {
     this.staff = new StaffManager(this.course, this.economy, this.agents, this.marina)
     this.events = new EventManager(this.course, this.economy, this.agents, this.staff)
     this.preserve = new PreserveManager(this.terrain, this.course, this.economy)
+    this.operations = new Operations(this.course, this.economy, this.agents, this.marina)
+    this.operations.onNews = (news, loud) => {
+      if (loud) this.say(news.text)
+      if (loud && this.building) this.sound.play(news.tone === 'good' ? 'happy' : news.tone === 'bad' ? 'buzz' : 'coin', 0.6)
+      this.scheduleSave()
+    }
+    this.operations.onOpen = (o) => {
+      const c = this.course.centerOf(o)
+      this.renderer.celebrate(c.x, c.z)
+    }
     this.agents.onHunt = (place) => this.preserve.alarm(place.x, place.z, 8)
     this.staff.onMow = (x, z) => this.renderer.particles.burst(x, Math.max(0, this.terrain.groundAt(x, z)) + 0.08, z, '#7fae4a', 3, 0.7)
     this.agents.onThought = (tone, g) => {
@@ -298,6 +349,9 @@ export class GameEngine {
     const resumed = this.resume()
     if (!resumed.ok) this.plantTrees(42)
     this.renderer = new WorldRenderer(container, this.terrain, this.course, this.marina)
+    this.renderer.clouds.onStrike = (delay) => {
+      window.setTimeout(() => this.sound.play('thunder', 1 - delay / 6), delay * 1000)
+    }
     this.agents.onSale = ({ x, z, amount }) => {
       this.renderer.floatMoney(x, z, amount)
       if (this.building) this.sound.play('coin', this.loudness(x, z) * 0.6)
@@ -594,6 +648,7 @@ export class GameEngine {
 
   /** Why the game at a building cannot start, or null when it can. */
   private playBlock(place: PlacedObject): string | null {
+    if (this.economy.unfinished(place.id)) return 'The builders are still at work here'
     if (place.type === 'watershack' && !skiLaunch(this.world, place)) return 'There is no open water near this Shack'
     if (place.type === 'treestand' && this.preserve.habitat.rating < 8) return 'There is no game here yet. Plant more trees and add a feeder'
     return null
@@ -872,9 +927,16 @@ export class GameEngine {
       animals: this.preserve.animals,
       hour: this.economy.hour,
       mini: this.mini?.scene() ?? null,
+      weather: this.operations.weather,
+      sites: this.sites(),
     })
     if (now - this.publishedAt > (this.sail || this.mini ? SAIL_VIEW_MS : VIEW_MS)) this.publish()
     if (now - this.savedAt > AUTOSAVE_EVERY_MS && !this.stroke) this.saveNow()
+  }
+
+  private sites(): Map<number, number> {
+    const { works, time } = this.economy.state
+    return new Map(Object.entries(works).filter(([id]) => this.course.objects.has(Number(id))).map(([id, w]) => [Number(id), Math.max(0, Math.min(1, (time - w.start) / (w.done - w.start)))]))
   }
 
   /** The estate keeps running in every mode. */
@@ -897,10 +959,12 @@ export class GameEngine {
       this.marina.step(step)
       if (!hunting) this.preserve.step(step, people)
       if (waiting) continue
+      this.operations.step(step)
       this.events.step()
       if (this.economy.advance(step, { upkeep: buildings + grounds, wages: this.economy.wagesPerDay, perks: this.perks })) {
         this.valueEstate()
         this.agents.endDay()
+        this.operations.endDay()
         if (this.economy.state.cash < 0) this.say('You are in debt. Raise income, take a loan or demolish something')
       }
     }
@@ -918,12 +982,12 @@ export class GameEngine {
   }
 
   private dailyUpkeep(): { buildings: number; grounds: number } {
-    const key = `${this.course.version}/${this.terrain.surfaceVersion}`
+    const key = `${this.course.version}/${this.terrain.surfaceVersion}/${Object.keys(this.economy.state.works).length}`
     if (key !== this.upkeep.key) {
-      this.upkeep = { key, ...upkeepPerDay(this.course.objects.values(), this.terrain.surfaces) }
-      this.perks = perksOf([...this.course.objects.values()].map((o) => o.type), this.course.holes.length)
+      this.upkeep = { key, ...upkeepPerDay(this.course.objects.values(), this.terrain.surfaces, (id) => this.economy.unfinished(id)) }
+      this.perks = perksOf(this.operations.open, this.course.holes.length)
       this.valueEstate()
-      this.economy.standing = [...this.course.objects.values()].reduce((sum, o) => sum + (OBJECT_DEFS[o.type].standing ?? 0), 0)
+      this.economy.standing = this.operations.open.reduce((sum, t) => sum + (OBJECT_DEFS[t].standing ?? 0), 0)
     }
     return this.upkeep
   }
@@ -950,6 +1014,54 @@ export class GameEngine {
     this.publish()
   }
 
+  setSupply(good: Good, change: Partial<{ cover: Cover; grade: Grade; sell: boolean }>): void {
+    Object.assign(this.economy.state.supplies.lines[good], change)
+    this.scheduleSave()
+    this.publish()
+  }
+
+  /** Have what is running low brought over at once. */
+  orderNow(): void {
+    const cost = this.operations.express()
+    this.say(cost ? `A van is unloading $${Math.round(cost).toLocaleString('en-US')} of supplies` : 'The stores are as full as you asked for')
+    if (cost) this.sound.play('thud', 0.6)
+    this.scheduleSave()
+  }
+
+  answerParty(yes: boolean): void {
+    this.operations.answerParty(yes)
+    if (yes) this.say('Booked. The morning truck will bring what they need the day before')
+    this.scheduleSave()
+    this.publish()
+  }
+
+  rushWork(id: number): void {
+    const o = this.course.objects.get(id)
+    if (!o) return
+    const cost = this.operations.rushCost(o)
+    if (!this.afford(cost)) return
+    this.economy.build(cost)
+    this.operations.finishNow(o)
+    this.scheduleSave()
+    this.publish()
+  }
+
+  private supplyViews(): SupplyView[] {
+    const { lines } = this.economy.state.supplies
+    const { open } = this.operations
+    const day = this.economy.today
+    return GOOD_LIST.map((good) => {
+      const line = lines[good]
+      const price = marketPrice(good, day)
+      const wanted = open.some((t) => USES[t]?.[good] || MAKES[t]?.good === good || MAKES[t]?.from === good)
+      const use = expectedUse(line, good, open)
+      return {
+        good, name: GOODS[good].name, unit: GOODS[good].unit, stock: line.stock, cover: line.cover, grade: line.grade, quality: line.quality, price, swing: price / GOODS[good].price - 1, use,
+        made: line.yesterday.made, sell: line.sell, short: line.short > 0 || (wanted && use > 0 && line.stock < use * 0.25), idle: !wanted,
+      }
+    })
+  }
+
   /** Yesterday's trading for every place that earns, best first. */
   private report(): VenueReport[] {
     const rows: VenueReport[] = this.course.holes.map((h, i) => {
@@ -958,7 +1070,7 @@ export class GameEngine {
     })
     for (const o of this.course.objects.values()) {
       const def = OBJECT_DEFS[o.type]
-      if (!def.building && !isSlip(o.type)) continue
+      if ((!def.building && !isSlip(o.type)) || this.economy.unfinished(o.id)) continue
       const s = this.agents.statsOf(o.id)
       const cost = def.building?.upkeep ?? 0
       const profit = s.lastIncome - cost
@@ -972,7 +1084,7 @@ export class GameEngine {
     const buildings = new Set<string>()
     let slips = 0
     for (const o of this.course.objects.values()) {
-      if (OBJECT_DEFS[o.type].building) buildings.add(o.type)
+      if (OBJECT_DEFS[o.type].building && !this.economy.unfinished(o.id)) buildings.add(o.type)
       if (isSlip(o.type)) slips++
     }
     const facts: GoalFacts = {
@@ -994,6 +1106,8 @@ export class GameEngine {
       bestProfit: Math.max(0, ...state.past.map(profitOf)),
       boatVisits: state.boatVisits,
       raced: state.regatta !== null,
+      made: Object.values(state.supplies.lines).reduce((sum, l) => sum + l.yesterday.made, 0),
+      parties: state.records.parties ?? 0,
     }
     const goal = GOALS.find((g) => !state.goalsDone.includes(g.id) && g.met(facts))
     if (!goal) return
@@ -1030,12 +1144,13 @@ export class GameEngine {
       this.around = this.renderer.surroundings()
     }
     const { coast, woods, near } = this.around
+    const { rain, wind } = this.operations.weather
     const night = this.economy.hour < 6 || this.economy.hour > 20 ? 1 : 0
     const ski = this.mini instanceof SkiGame && !this.mini.view().result ? this.mini.sim : null
     const afloat = this.sail !== null || ski !== null
     this.sound.ambience({
-      waves: afloat ? 0.5 : coast, wind: Math.max(woods, this.sail ? 0.7 : near * 0.15), birds: night ? 0 : Math.max(woods, near * 0.2), lapping: this.sail ? Math.min(1, 0.35 + this.sail.boat.speed * 0.08) : 0,
-      crickets: night * near, engine: ski ? Math.min(1, Math.abs(ski.speed) / 9 + (ski.boosting ? 0.2 : 0)) : null,
+      waves: afloat ? 0.5 : coast, wind: Math.min(1, Math.max(woods, this.sail ? 0.7 : near * 0.15) + wind * wind * 0.6), birds: night ? 0 : Math.max(woods, near * 0.2) * (1 - rain), lapping: this.sail ? Math.min(1, 0.35 + this.sail.boat.speed * 0.08) : 0,
+      crickets: night * near * (1 - rain), rain: rain * (0.5 + near * 0.5), engine: ski ? Math.min(1, Math.abs(ski.speed) / 9 + (ski.boosting ? 0.2 : 0)) : null,
     })
   }
 
@@ -1222,9 +1337,13 @@ export class GameEngine {
       result = this.course.canPlace(tool.object, tile, turn)
       if (!result.ok && !first) return
       if (result.ok) {
+        const stars = starsFor(tool.object)
+        if (this.economy.state.bestStars < stars) return this.say(`The ${def.name} opens at ${stars} stars of Club Prestige. Raise reviews and add amenities`)
         if (!this.afford(def.cost)) return
         result = this.course.place(tool.object, tile, turn)
         if (result.ok) {
+          const placed = this.course.objectAt(tile)
+          if (placed) this.operations.startWork(placed)
           this.economy.build(def.cost)
           this.sound.play(def.marina ? 'knock' : 'pop')
         }
@@ -1232,7 +1351,7 @@ export class GameEngine {
       if (result.ok && tool.object === 'pin' && this.terrain.tileSurface(tile.x, tile.z) !== Surface.Green) {
         this.say('Paint a Putting Green around the pin so putts roll true')
       }
-      if (result.ok && tool.object === 'clubhouse') this.say('The Clubhouse is open. Guests arrive from 6 in the morning until 8 at night')
+      if (result.ok && tool.object === 'clubhouse') this.say('The builders are on site. Guests arrive once the Clubhouse is finished, from 6 in the morning until 8 at night')
     }
     if (!result.ok) this.say(result.reason)
     this.publish()
@@ -1729,7 +1848,6 @@ export class GameEngine {
       prices: { ...s.prices },
       today: { ...s.today, income: { ...s.today.income } },
       yesterday: s.past.at(-1) ?? null,
-      profits: s.past.slice(-14).map(profitOf),
       wants: [...this.agents.wants].filter(([, n]) => n >= 2).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([want]) => want),
       goals: GOALS.filter((g) => !s.goalsDone.includes(g.id)).slice(0, 3).map(({ id, text, reward }) => ({ id, text, reward })),
       goalsDone: s.goalsDone.length,
@@ -1739,6 +1857,22 @@ export class GameEngine {
       value: this.value,
       credit: this.economy.credit,
       report: s.past.length ? this.report() : [],
+      weather: { sky: this.operations.weather.sky, name: SKY_NAMES[this.operations.weather.sky] },
+      forecast: [1, 2, 3, 4].map((n) => {
+        const sky = forecast(this.economy.today + n)
+        return { weekday: calendar(this.economy.today + n).weekday, sky, name: SKY_NAMES[sky] }
+      }),
+      supplies: this.supplyViews(),
+      storage: storageOf(this.operations.open),
+      truckDue: s.supplies.delivered < this.economy.today,
+      party: s.party && {
+        name: PARTIES[s.party.kind].name, day: s.party.day + 1, fee: s.party.fee, accepted: s.party.accepted,
+        goods: Object.entries(PARTIES[s.party.kind].goods).map(([g, need]) => ({ name: GOODS[g as Good].name, have: Math.floor(s.supplies.lines[g as Good].stock), need })),
+      },
+      news: s.news.map((n) => ({ day: Math.floor(n.time) + 1, time: clockTime((n.time % 1) * 24), text: n.text, tone: n.tone })),
+      rank: { name: RANKS[rankOf(s.bestStars)].name, next: RANKS[rankOf(s.bestStars) + 1] ?? null },
+      bestStars: s.bestStars,
+      history: s.past.map((d) => ({ profit: profitOf(d), income: incomeOf(d), arrivals: d.arrivals, supplies: d.supplies })),
     }
   }
 
@@ -1757,7 +1891,10 @@ export class GameEngine {
     // Prices, wear and takings belong to the hole, not to its tee.
     const place = hole?.id ?? o.id
     const s = this.agents.statsOf(place)
-    const base = { id: o.id, name: hole ? `Hole ${index + 1}, Par ${hole.par}` : def.name, facts, refund: this.refundOf(o), hole: hole ? { id: hole.id, number: index + 1 } : null, play: this.playOffer(o), clubhouse: o.type === 'clubhouse' }
+    const work = this.economy.state.works[o.id]
+    const site = work ? { progress: Math.min(1, (this.economy.state.time - work.start) / (work.done - work.start)), hours: Math.max(1, Math.ceil((work.done - this.economy.state.time) * 24)), rush: this.operations.rushCost(o) } : null
+    const base = { site, trouble: site ? null : this.operations.trouble(o), id: o.id, name: hole ? `Hole ${index + 1}, Par ${hole.par}` : def.name, facts, refund: this.refundOf(o), hole: hole ? { id: hole.id, number: index + 1 } : null, play: site ? null : this.playOffer(o), clubhouse: o.type === 'clubhouse' }
+    if (site) return { ...base, condition: null, tier: null, profit: null, slip: null }
     const tier = this.economy.state.tiers[place] ?? 'fair'
     const condition = hole || def.care ? Math.round(this.economy.conditionOf(place)) : null
     if (hole) {
@@ -1787,6 +1924,14 @@ export class GameEngine {
     }
     if (o.type === 'fueldock') facts.push(['Fuels', 'Visiting boats as they leave'])
     if (o.type === 'feeder') facts.push(['Habitat Rating', `${this.preserve.habitat.rating} of 100`], ['Animals about', String(this.preserve.animals.length)])
+    const recipe = MAKES[o.type]
+    if (recipe) {
+      const { unit, price } = GOODS[recipe.good]
+      const output = outputOf({ type: o.type, health: this.economy.conditionOf(o.id) / 100 }, this.economy.today, this.operations.weather.rain)
+      facts.push(['Makes', `${Math.round(output)} ${unit} a day`], ['Worth', `${usd(output * price)} a day`], ['In store', `${Math.round(this.economy.state.supplies.lines[recipe.good].stock)} ${unit}`])
+    }
+    if (o.type === 'storehouse') facts.push(['Room for each good', String(storageOf(this.operations.open))], ['Food lost each night', 'Two thirds less'])
+    if (WORK_UPKEEP[o.type]) facts.push(['Running cost', `${usd(WORK_UPKEEP[o.type]!)} a day`])
     if (o.type === 'gate') facts.push(['Guests arrive', 'Here, on foot'])
     if (o.type === 'shed') facts.push(['Team', `${this.staff.members.length} on duty`], ['Wages', `${usd(this.economy.wagesPerDay)} a day`])
     return { ...base, condition, tier: null, profit: null, slip: null }
@@ -1833,6 +1978,9 @@ export class GameEngine {
     }
   }
 }
+
+/** For the news, such as 2 pm. */
+const clockTime = (hour: number) => `${Math.floor(hour) % 12 || 12} ${hour < 12 ? 'am' : 'pm'}`
 
 const medalName = (medal: Exclude<Medal, null>) => medal[0].toUpperCase() + medal.slice(1)
 

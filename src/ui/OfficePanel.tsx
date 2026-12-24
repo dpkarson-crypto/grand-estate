@@ -8,14 +8,17 @@ import { ROLE_INFO } from '../game/StaffManager'
 import type { EstateView, GameEngine } from '../game/GameEngine'
 import { CATEGORY_NAMES } from '../game/types'
 import { money } from './format'
+import { NewsTab, SuppliesTab } from './Supplies'
 
-type Tab = 'goals' | 'staff' | 'money' | 'prices' | 'club' | 'report'
+type Tab = 'goals' | 'staff' | 'money' | 'prices' | 'club' | 'supplies' | 'news' | 'report'
 const TABS: { id: Tab; name: string }[] = [
   { id: 'goals', name: 'Goals' },
   { id: 'staff', name: 'Staff' },
   { id: 'money', name: 'Money' },
   { id: 'prices', name: 'Prices' },
   { id: 'club', name: 'Club' },
+  { id: 'supplies', name: 'Supplies' },
+  { id: 'news', name: 'News' },
   { id: 'report', name: 'Report' },
 ]
 
@@ -57,6 +60,8 @@ function Goals({ estate }: { estate: EstateView }) {
         <Row name="Rooms taken">{estate.rooms.taken} of {estate.rooms.total}</Row>
         <Row name="Boats visiting">{estate.boats} for {estate.slips} slips</Row>
         <Row name="Guest reviews">{(estate.rating / 20).toFixed(1)} of 5</Row>
+        <Row name="Standing">{estate.rank.name}</Row>
+        {estate.rank.next && <Row name={`${estate.rank.next.name} at`}>{estate.rank.next.stars} stars</Row>}
         <Row name="Reputation points">{Math.floor(estate.prestige)}</Row>
       </dl>
     </>
@@ -91,20 +96,38 @@ function Staff({ engine, estate }: { engine: GameEngine; estate: EstateView }) {
   )
 }
 
-function Profits({ values }: { values: number[] }) {
-  const most = Math.max(1, ...values.map(Math.abs))
+const MEASURES = [
+  { id: 'profit', name: 'Profit', show: money },
+  { id: 'income', name: 'Income', show: money },
+  { id: 'supplies', name: 'Supplies', show: money },
+  { id: 'arrivals', name: 'Arrivals', show: (n: number) => String(Math.round(n)) },
+] as const
+
+/** One bar for each finished day, up to 60, with zero at the base unless there were losses. */
+function History({ days, lastDay }: { days: EstateView['history']; lastDay: number }) {
+  const [at, setAt] = useState(0)
+  const [picked, setPicked] = useState<number | null>(null)
+  const { id, name, show } = MEASURES[at]
+  const values = days.map((d) => d[id])
+  const top = Math.max(0, ...values)
+  const low = Math.min(0, ...values)
+  const span = Math.max(1, top - low)
+  const shown = Math.min(picked ?? values.length - 1, values.length - 1)
   return (
     <figure>
-      <figcaption className="text-sm font-semibold">Daily profit</figcaption>
-      <div className="mt-1 flex h-14 items-center gap-0.5" role="img" aria-label={`Daily profit, latest ${money(values.at(-1) ?? 0)}`}>
+      <div className="flex gap-1" role="group" aria-label="Measure">
+        {MEASURES.map((m, i) => (
+          <button key={m.id} type="button" aria-pressed={i === at} onClick={() => setAt(i)} className={`flex-1 rounded-md py-1 text-xs font-medium compact:h-9 ${i === at ? 'bg-gold' : 'bg-parchment hover:brightness-95'}`}>{m.name}</button>
+        ))}
+      </div>
+      <figcaption className="mt-1.5 flex justify-between text-sm"><span className="font-semibold">{name}, day {lastDay - values.length + 1 + shown}</span><span className="tabular-nums">{show(values[shown])}</span></figcaption>
+      <div className="relative mt-1 flex h-20 gap-px" role="img" aria-label={`${name} for ${values.length} days, latest ${show(values.at(-1) ?? 0)}`} onPointerLeave={() => setPicked(null)}>
         {values.map((v, i) => (
-          <span key={i} title={money(v)} className="relative h-full flex-1">
-            <span
-              className={`absolute inset-x-0 rounded-sm ${v < 0 ? 'top-1/2 bg-flag' : 'bottom-1/2 bg-club'}`}
-              style={{ height: `${Math.max(3, (Math.abs(v) / most) * 50)}%` }}
-            />
+          <span key={i} className="relative h-full flex-1" onPointerEnter={() => setPicked(i)} onPointerDown={() => setPicked(i)}>
+            <span className={`absolute inset-x-0 rounded-sm ${v < 0 ? 'bg-flag' : 'bg-club'} ${i === shown ? '' : 'opacity-60'}`} style={{ bottom: `${((Math.min(0, v) - low) / span) * 100}%`, height: `${Math.max(1.5, (Math.abs(v) / span) * 100)}%` }} />
           </span>
         ))}
+        <span className="pointer-events-none absolute inset-x-0 border-t border-pine/50" style={{ bottom: `${(-low / span) * 100}%` }} />
       </div>
     </figure>
   )
@@ -128,8 +151,10 @@ function Money({ engine, estate }: { engine: GameEngine; estate: EstateView }) {
           <Row key={c} name={CATEGORY_NAMES[c]}>{money(day.income[c])}</Row>
         ))}
         <Row name="Member dues">{money(day.dues)}</Row>
+        <Row name="Produce and parties">{money(day.trade)}</Row>
         <Row name="Income" strong>{money(incomeOf(day))}</Row>
         <Row name="Running costs">{money(-day.upkeep)}</Row>
+        <Row name="Supplies">{money(-day.supplies)}</Row>
         <Row name="Wages">{money(-day.wages)}</Row>
         <Row name="Advertising">{money(-day.marketing)}</Row>
         <Row name="Loan interest">{money(-day.interest)}</Row>
@@ -140,7 +165,6 @@ function Money({ engine, estate }: { engine: GameEngine; estate: EstateView }) {
       <p className="text-sm">
         Due at midnight: {money(estate.upkeep.buildings)} for buildings, {money(estate.upkeep.grounds)} for grounds and {money(estate.wages)} in wages.
       </p>
-      {estate.profits.length > 1 && <Profits values={estate.profits} />}
       <div>
         <p className="text-sm"><span className="font-semibold">Bank loan</span> {money(estate.loan)} of {money(estate.credit)}, 0.3% a day. Credit grows with the value of the estate</p>
         <div className="mt-1 flex gap-1.5">
@@ -232,6 +256,7 @@ function Report({ engine, estate }: { engine: GameEngine; estate: EstateView }) 
         <Row name="Owner's equity" strong>{money(estate.value - estate.loan + estate.cash)}</Row>
       </dl>
       <p className="text-xs">Value is buildings at resale plus 30 days of average profit. Equity includes cash.</p>
+      {estate.history.length > 1 && <History days={estate.history} lastDay={estate.day - 1} />}
       {!day && <p className="text-sm">Trading figures appear after the first full day.</p>}
       {day && (
         <>
@@ -239,7 +264,8 @@ function Report({ engine, estate }: { engine: GameEngine; estate: EstateView }) 
           <dl className="flex flex-col gap-0.5 text-sm">
             <Row name="Profit margin">{income > 0 ? `${Math.round((profitOf(day) / income) * 100)}%` : 'No income'}</Row>
             <Row name="Arrivals">{day.arrivals}</Row>
-            {day.arrivals > 0 && <Row name="Income per arrival">{money((income - day.dues) / day.arrivals)}</Row>}
+            {day.arrivals > 0 && <Row name="Income per arrival">{money((income - day.dues - day.trade) / day.arrivals)}</Row>}
+            {income > 0 && <Row name="Supplies, share of income">{Math.round((day.supplies / income) * 100)}%</Row>}
             {rooms.total > 0 && <Row name="Income per room">{money(day.income.rooms / rooms.total)}</Row>}
             {income > 0 && <Row name="Wages, share of income">{Math.round((day.wages / income) * 100)}%</Row>}
           </dl>
@@ -264,14 +290,15 @@ export function OfficePanel({ engine, estate }: { engine: GameEngine; estate: Es
   const [tab, setTab] = useState<Tab>('goals')
   return (
     <>
-      <div className="grid grid-cols-3 gap-1" role="tablist" aria-label="Staff and finances">
+      <div className="grid grid-cols-4 gap-1" role="tablist" aria-label="Staff and finances">
         {TABS.map(({ id, name }) => (
-          <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => setTab(id)} className={`flex-1 rounded-lg py-1 text-sm font-medium compact:h-10 ${tab === id ? 'bg-club text-cream' : 'hover:bg-parchment'}`}>
+          <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => setTab(id)} className={`relative rounded-lg py-1 text-sm font-medium compact:h-10 short:!text-xs ${tab === id ? 'bg-club text-cream' : 'hover:bg-parchment'}`}>
             {name}
+            {((id === 'supplies' && estate.supplies.some((l) => l.short)) || (id === 'news' && estate.party && !estate.party.accepted)) && <span className="absolute top-0.5 right-0.5 size-2 rounded-full bg-flag" title="Needs attention" />}
           </button>
         ))}
       </div>
-      {tab === 'goals' ? <Goals estate={estate} /> : tab === 'staff' ? <Staff engine={engine} estate={estate} /> : tab === 'money' ? <Money engine={engine} estate={estate} /> : tab === 'prices' ? <Prices engine={engine} estate={estate} /> : tab === 'club' ? <Club engine={engine} estate={estate} /> : <Report engine={engine} estate={estate} />}
+      {tab === 'goals' ? <Goals estate={estate} /> : tab === 'staff' ? <Staff engine={engine} estate={estate} /> : tab === 'money' ? <Money engine={engine} estate={estate} /> : tab === 'prices' ? <Prices engine={engine} estate={estate} /> : tab === 'club' ? <Club engine={engine} estate={estate} /> : tab === 'supplies' ? <SuppliesTab engine={engine} estate={estate} /> : tab === 'news' ? <NewsTab engine={engine} estate={estate} /> : <Report engine={engine} estate={estate} />}
     </>
   )
 }

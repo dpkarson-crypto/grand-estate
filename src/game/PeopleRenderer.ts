@@ -25,6 +25,7 @@ const LOOKS: Record<Archetype | Role, Character[]> = {
   housekeeper: ['f3', 'f1'],
   dockhand: ['m2', 'm1'],
   pro: ['m1', 'f2'],
+  grower: ['m1', 'f3', 'm5'],
   guide: ['m5', 'm4'],
 }
 const SUITS = new Set<Character>(['m6', 'f7'])

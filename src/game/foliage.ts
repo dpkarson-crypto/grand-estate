@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import { air, weathered } from './air'
 import { PHOTO_PARS, clock, layer, leafTexture, photoMeans, photos } from './photos'
 
 /**
@@ -135,16 +136,33 @@ export function tuftGeometry(): THREE.BufferGeometry {
   return mergeGeometries(parts)
 }
 
+/** A low, loose bush of broad leaves. */
+export function bushGeometry(): THREE.BufferGeometry {
+  const roll = dice(53)
+  const parts: THREE.BufferGeometry[] = []
+  for (let i = 0; i < 16; i++) {
+    const a = i * 2.39996
+    const out = 0.25 + 0.75 * Math.sqrt(i / 16)
+    const dir = v(Math.cos(a), 0, Math.sin(a))
+    const rise = 1.15 - out * 0.75
+    const points = [0, 0.5, 1].map((s) => dir.clone().multiplyScalar(0.42 * out * s).setY(0.02 + rise * 0.42 * (1.5 * s - 0.6 * s * s)))
+    const shade = 0.72 + roll() * 0.4
+    parts.push(card('leaves', points, v(-dir.z, (roll() - 0.5) * 0.9, dir.x).normalize(), 0.36, new THREE.Color(shade, shade, shade * 0.9), v(0, -0.1, 0), 0.5))
+  }
+  return mergeGeometries(parts)
+}
+
 const SWAY = /* glsl */ `
 vec3 swayed(vec3 p, vec3 root) {
   float gust = sin(uTime * 1.3 + root.x * 0.35 + root.z * 0.5) * 0.6 + sin(uTime * 2.9 + root.x * 1.7 + p.y * 3.0) * 0.4;
-  return p + vec3(gust, -abs(gust) * 0.3, gust * 0.6) * aSway * 0.035;
+  return p + vec3(gust, -abs(gust) * 0.3, gust * 0.6) * aSway * (0.02 + uGust * 0.045);
 }`
 
 function bend(shader: { uniforms: Record<string, { value: unknown }>; vertexShader: string }): void {
   shader.uniforms.uTime = clock
+  shader.uniforms.uGust = air.uGust
   shader.vertexShader = shader.vertexShader
-    .replace('#include <common>', `#include <common>\nattribute float aBark;\nattribute float aSway;\nuniform float uTime;\nvarying float vBark;\nvarying vec3 vWood;${SWAY}`)
+    .replace('#include <common>', `#include <common>\nattribute float aBark;\nattribute float aSway;\nuniform float uTime;\nuniform float uGust;\nvarying float vBark;\nvarying vec3 vWood;${SWAY}`)
     .replace('#include <begin_vertex>', 'vec3 transformed = swayed(position, instanceMatrix[3].xyz);\nvBark = aBark;\nvWood = position;')
 }
 
@@ -160,6 +178,7 @@ if (vBark > 0.5) diffuseColor.rgb *= photo(${layer('wood')}, vec2(vWood.y * 1.5,
 else diffuseColor *= leaf;`)
       // The far side of a leaf is lit like the near side.
       .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal = normalize(vNormal);')
+    weathered(shader, 0.4)
   }
   return material
 }

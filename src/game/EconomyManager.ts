@@ -1,15 +1,18 @@
 import {
-  DAY_SECONDS, LOAN_RATE, LOAN_STEP, MAX_PRICE, MIN_PRICE, OPENING_HOUR, PERFECT, PRESTIGE_SCALE, PRIZE_PER_STAR, START_CASH, TIER_LEVEL, TILE_UPKEEP, TROPHY_STANDING, WAGES, WORN_OUT,
+  DAY_SECONDS, LOAN_RATE, LOAN_STEP, MAX_PRICE, MIN_PRICE, OPENING_HOUR, PERFECT, PRESTIGE_SCALE, PRIZE_PER_STAR, START_CASH, TIER_LEVEL, TILE_UPKEEP, TROPHY_STANDING, WAGES, WORK_UPKEEP, WORN_OUT,
 } from './GameBalanceConfig'
 import { clubDay, duesPerDay, marketingPerDay, newClub } from './Club'
 import type { ClubState } from './Club'
 import { newEvents } from './EventManager'
 import type { EventState } from './EventManager'
+import type { News, Party, Work } from './Operations'
+import { newSupplies } from './Supplies'
+import type { SupplyState } from './Supplies'
 import { OBJECT_DEFS, SURFACES, Surface } from './types'
 import type { Category, PlacedObject, Role } from './types'
 
 const SURGING: Category[] = ['food', 'shop', 'beach', 'rooms']
-const HISTORY_DAYS = 30
+export const HISTORY_DAYS = 60
 
 export const CATEGORIES: Category[] = ['golf', 'food', 'shop', 'leisure', 'rooms', 'marina', 'racket', 'beach', 'hunting']
 
@@ -29,6 +32,10 @@ export interface DayRecord {
   /** Membership dues and joining fees. */
   dues: number
   marketing: number
+  /** Food, linen, fuel and other stock bought in. */
+  supplies: number
+  /** Produce sold on, and private parties. */
+  trade: number
   /** People who arrived. */
   arrivals: number
 }
@@ -73,14 +80,22 @@ export interface EconomyState {
   engraved: Record<string, string>
   events: EventState
   club: ClubState
+  supplies: SupplyState
+  /** Building sites by object id. */
+  works: Record<number, Work>
+  /** Newest first. */
+  news: News[]
+  party: Party | null
+  /** Best star rating so far, which decides what may be built. */
+  bestStars: number
 }
 
 const perCategory = (n: number) => Object.fromEntries(CATEGORIES.map((c) => [c, n])) as Record<Category, number>
 
-export const emptyDay = (): DayRecord => ({ income: perCategory(0), upkeep: 0, wages: 0, interest: 0, build: 0, rewards: 0, dues: 0, marketing: 0, arrivals: 0 })
-export const incomeOf = (d: DayRecord) => CATEGORIES.reduce((sum, c) => sum + d.income[c], d.dues)
-/** Operating profit: income less running costs, wages, advertising and interest, before building. */
-export const profitOf = (d: DayRecord) => incomeOf(d) - d.upkeep - d.wages - d.marketing - d.interest
+export const emptyDay = (): DayRecord => ({ income: perCategory(0), upkeep: 0, wages: 0, interest: 0, build: 0, rewards: 0, dues: 0, marketing: 0, supplies: 0, trade: 0, arrivals: 0 })
+export const incomeOf = (d: DayRecord) => CATEGORIES.reduce((sum, c) => sum + d.income[c], d.dues + d.trade)
+/** Operating profit: income less running costs, supplies, wages, advertising and interest, before building. */
+export const profitOf = (d: DayRecord) => incomeOf(d) - d.upkeep - d.wages - d.marketing - d.supplies - d.interest
 
 export function newEconomy(): EconomyState {
   return {
@@ -98,7 +113,7 @@ export function newEconomy(): EconomyState {
     today: emptyDay(),
     past: [],
     goalsDone: [],
-    staff: { groundskeeper: 0, housekeeper: 0, dockhand: 0, pro: 0, guide: 0 },
+    staff: { groundskeeper: 0, housekeeper: 0, grower: 0, dockhand: 0, pro: 0, guide: 0 },
     condition: {},
     tiers: {},
     trophies: {},
@@ -108,14 +123,19 @@ export function newEconomy(): EconomyState {
     engraved: {},
     events: newEvents(),
     club: newClub(),
+    supplies: newSupplies(),
+    works: {},
+    news: [],
+    party: null,
+    bestStars: 0,
   }
 }
 
 const UPKEEP_OF = new Map(Object.entries(TILE_UPKEEP).map(([name, cost]) => [Surface[name as keyof typeof TILE_UPKEEP] as number, cost]))
 
-export function upkeepPerDay(objects: Iterable<PlacedObject>, surfaces: Uint8Array): { buildings: number; grounds: number } {
+export function upkeepPerDay(objects: Iterable<PlacedObject>, surfaces: Uint8Array, unfinished: (id: number) => boolean = () => false): { buildings: number; grounds: number } {
   let buildings = 0
-  for (const o of objects) buildings += OBJECT_DEFS[o.type].building?.upkeep ?? 0
+  for (const o of objects) if (!unfinished(o.id)) buildings += OBJECT_DEFS[o.type].building?.upkeep ?? WORK_UPKEEP[o.type] ?? 0
   let grounds = 0
   for (const s of surfaces) grounds += UPKEEP_OF.get(s) ?? 0
   return { buildings, grounds }
@@ -194,6 +214,22 @@ export class EconomyManager {
     this.state.cash += amount
     this.state.today.income[category] += amount
     if (SURGING.includes(category)) this.surgeTakings += amount * (1 - 1 / this.surge)
+  }
+
+  /** Money in from the trade and private parties, or back out again. */
+  trade(amount: number): void {
+    this.state.cash += amount
+    this.state.today.trade += amount
+  }
+
+  spend(on: 'supplies', amount: number): void {
+    this.state.cash -= amount
+    this.state.today[on] += amount
+  }
+
+  /** Still a building site. */
+  unfinished(id: number): boolean {
+    return this.state.works[id] !== undefined
   }
 
   reward(amount: number): void {
@@ -325,6 +361,9 @@ export interface GoalFacts {
   eventsHeld: number
   members: number
   value: number
+  /** Units the estate made yesterday. */
+  made: number
+  parties: number
 }
 
 export interface Goal {
@@ -351,6 +390,8 @@ export const GOALS: Goal[] = [
   { id: 'hunt', text: 'Build a stand or a blind and bring home game', reward: 12_000, met: (f) => f.hunts >= 1 },
   { id: 'trophies', text: 'Put 3 trophies on show in the Trophy Room', reward: 20_000, met: (f) => f.shown >= 3 },
   { id: 'members', text: 'Sign up 25 club members', reward: 15_000, met: (f) => f.members >= 25 },
+  { id: 'made', text: 'Grow or make 50 units of your own supplies in a day', reward: 15_000, met: (f) => f.made >= 50 },
+  { id: 'party', text: 'Host a private party', reward: 12_000, met: (f) => f.parties >= 1 },
   { id: 'guests60', text: 'Have 60 guests on the estate at once', reward: 30_000, met: (f) => f.guests >= 60 },
   { id: 'stars4', text: 'Reach 4 stars of Club Prestige', reward: 30_000, met: (f) => f.stars >= 4 && f.reviews >= 50 },
   { id: 'holes9', text: 'Open a 9-hole course', reward: 60_000, met: (f) => f.holes >= 9 },

@@ -68,48 +68,55 @@ export const SURFACE_COST = { Grass: 10, Fairway: 40, Green: 120, Rough: 15, Bun
 /** Moving one tile of earth by one unit of height. */
 export const EARTH_COST = 10
 export const DREDGE_COST = 20
+/** Daily running cost of places guests do not pay to visit. */
+export const WORK_UPKEEP: Partial<Record<ObjectType, number>> = { garden: 60, vineyard: 60, laundry: 90, storehouse: 30 }
 /** Daily grounds-keeping cost per tile. */
 export const TILE_UPKEEP = { Fairway: 2, Green: 6, Bunker: 2, Path: 0.5, Pier: 1, CartPath: 0.8 }
 
 export const COST: Record<ObjectType, number> = {
-  tee: 500,
-  pin: 500,
+  tee: 2_500,
+  pin: 1_500,
   pine: 60,
   palm: 80,
   flowers: 150,
-  fountain: 4_000,
+  fountain: 5_000,
   gate: 3_000,
   shed: 6_000,
-  clubhouse: 22_000,
-  proshop: 12_000,
-  restaurant: 20_000,
-  beachbar: 11_000,
-  hotel: 80_000,
-  cottage: 20_000,
-  villa: 75_000,
-  pool: 20_000,
-  spa: 34_000,
-  yachtclub: 48_000,
-  tennis: 10_000,
-  tennisgrass: 20_000,
-  tennisclay: 14_000,
-  padel: 12_000,
-  racketclub: 20_000,
-  cabana: 3_500,
-  volleyball: 6_000,
-  watershack: 16_000,
+  clubhouse: 28_000,
+  proshop: 17_000,
+  restaurant: 30_000,
+  beachbar: 15_000,
+  hotel: 130_000,
+  cottage: 28_000,
+  villa: 110_000,
+  pool: 30_000,
+  spa: 52_000,
+  yachtclub: 70_000,
+  tennis: 14_000,
+  tennisgrass: 30_000,
+  tennisclay: 20_000,
+  padel: 17_000,
+  racketclub: 28_000,
+  cabana: 4_500,
+  volleyball: 8_000,
+  watershack: 24_000,
   slalom: 400,
   ramp: 1_500,
-  lodge: 50_000,
-  treestand: 4_000,
-  duckblind: 4_500,
-  clays: 14_000,
+  lodge: 75_000,
+  treestand: 7_000,
+  duckblind: 7_500,
+  clays: 20_000,
   feeder: 800,
-  slipsmall: 3_000,
-  slipmedium: 9_000,
-  slipsuper: 40_000,
-  fueldock: 10_000,
+  slipsmall: 4_500,
+  slipmedium: 13_000,
+  slipsuper: 65_000,
+  fueldock: 14_000,
   buoy: 200,
+  garden: 9_000,
+  vineyard: 12_000,
+  winery: 26_000,
+  laundry: 12_000,
+  storehouse: 8_000,
 }
 
 /** Club Prestige points each building is worth while it stands. */
@@ -137,6 +144,9 @@ export const STANDING = {
   treestand: 1,
   duckblind: 1,
   clays: 5,
+  garden: 2,
+  vineyard: 5,
+  winery: 10,
 }
 
 /**
@@ -166,13 +176,14 @@ export const TRADE = {
   treestand: { price: 360, upkeep: 20, capacity: 1, stay: 18, draw: 0 },
   duckblind: { price: 290, upkeep: 20, capacity: 2, stay: 18, draw: 0 },
   clays: { price: 70, upkeep: 90, capacity: 3, stay: 12, draw: 0 },
+  winery: { price: 38, upkeep: 160, capacity: 8, stay: 10, draw: 3 },
 }
 
 /** Price settings for a single building, tee or slip. */
 export const TIER_LEVEL = { low: 0.7, fair: 1, luxury: 1.45 }
 
 /** Green fee for a hole of this quality, 0 to 100, in perfect condition. */
-export const greenFee = (quality: number) => 38 + quality * 0.95
+export const greenFee = (quality: number) => 30 + quality * 0.75
 /** Court fees with a Racket Club Pavilion open, against without. */
 export const PAVILION_FEE = 1.5
 export const CLINIC_FEE = 35
@@ -181,7 +192,7 @@ export const GUIDED_FEE = 1.4
 
 // ---- Staff ----
 
-export const WAGES: Record<Role, number> = { groundskeeper: 130, housekeeper: 120, dockhand: 140, pro: 220, guide: 200 }
+export const WAGES: Record<Role, number> = { groundskeeper: 130, housekeeper: 120, dockhand: 140, pro: 220, guide: 200, grower: 120 }
 export const MAX_PER_ROLE = 12
 
 // ---- Wear and care. Condition runs from 100 down to WORN_OUT. ----
@@ -189,7 +200,7 @@ export const MAX_PER_ROLE = 12
 export const PERFECT = 100
 export const WORN_OUT = 20
 /** Points lost per day with no use, by who looks after it. */
-export const DAILY_WEAR: Record<Role, number> = { groundskeeper: 16, housekeeper: 9, dockhand: 8, pro: 0, guide: 14 }
+export const DAILY_WEAR: Record<Role, number> = { groundskeeper: 16, housekeeper: 9, dockhand: 8, pro: 0, guide: 14, grower: 22 }
 /** Points lost per visit. */
 export const VISIT_WEAR = { hole: 0.5, court: 1.6, grassCourt: 3, clayCourt: 2.4, checkout: 5, other: 0.25, hunting: 4 }
 /** Guests notice below this. */
@@ -296,3 +307,97 @@ export const PURSE_SHARE = [1, 0.4, 0.2]
 export const PLACE_PRESTIGE = [1, 0.5, 0.25]
 /** Prestige lost by an event that averages below EVENT_CONDITION. */
 export const SHABBY_EVENT_PENALTY = 5
+
+// ---- Supplies ----
+
+export type Good = 'food' | 'wine' | 'grapes' | 'linen' | 'gear' | 'turf' | 'fuel'
+/** Price of a standard unit, and how it moves in spring, summer, autumn and winter. */
+export const GOODS: Record<Good, { name: string; unit: string; price: number; season: [number, number, number, number] }> = {
+  food: { name: 'Fresh food', unit: 'crates', price: 7, season: [1.02, 0.9, 0.95, 1.2] },
+  wine: { name: 'Wine and bar', unit: 'cases', price: 15, season: [1, 1.08, 0.94, 1.04] },
+  grapes: { name: 'Grapes', unit: 'baskets', price: 5, season: [1.2, 1.05, 0.75, 1.4] },
+  linen: { name: 'Linen and toiletries', unit: 'bundles', price: 6, season: [1, 1.06, 1, 0.96] },
+  gear: { name: 'Shop stock', unit: 'boxes', price: 18, season: [1.04, 1.04, 0.98, 0.94] },
+  turf: { name: 'Seed, sand and feed', unit: 'sacks', price: 8, season: [1.12, 1.05, 0.95, 0.85] },
+  fuel: { name: 'Fuel', unit: 'drums', price: 24, season: [1, 1.12, 0.98, 1.06] },
+}
+/** Supplier grades: what they cost, and what a guest makes of them. */
+export const GRADES: { name: string; cost: number; mood: number }[] = [
+  { name: 'Basic', cost: 0.85, mood: -3 }, { name: 'Standard', cost: 1, mood: 0 }, { name: 'Fine', cost: 1.3, mood: 4 },
+]
+/** Used by one visit, one night, one round of golf or one refuelling. */
+export const USES: Partial<Record<ObjectType, Partial<Record<Good, number>>>> = {
+  clubhouse: { food: 0.4, wine: 0.15 },
+  restaurant: { food: 1.1, wine: 0.45 },
+  beachbar: { food: 0.35, wine: 0.3 },
+  yachtclub: { food: 1, wine: 0.8 },
+  racketclub: { food: 0.5 },
+  winery: { wine: 0.5, food: 0.3 },
+  hotel: { linen: 2.5, food: 1 },
+  cottage: { linen: 3, food: 1 },
+  villa: { linen: 6, food: 3, wine: 2 },
+  lodge: { linen: 2.5, food: 2, wine: 0.5 },
+  spa: { linen: 2, gear: 0.4 },
+  pool: { linen: 0.7 },
+  cabana: { linen: 0.7 },
+  proshop: { gear: 1 },
+  tennis: { gear: 0.2 }, tennisclay: { gear: 0.2 }, tennisgrass: { gear: 0.2, turf: 0.5 }, padel: { gear: 0.25 },
+  clays: { gear: 0.6 },
+  tee: { turf: 0.7 },
+  watershack: { fuel: 0.35 },
+  fueldock: { fuel: 2.2 },
+}
+export const STARTING_STOCK: Record<Good, number> = { food: 40, wine: 15, grapes: 0, linen: 25, gear: 10, turf: 40, fuel: 6 }
+/** A new building comes with supplies for this many visits. */
+export const OPENING_VISITS = 10
+/** Units of each good the estate can hold without a Storehouse, and what each Storehouse adds. */
+export const STORAGE = 150
+export const STOREHOUSE_ROOM = 350
+/** Share lost each night. */
+export const SPOILAGE: Record<Good, number> = { food: 0.14, wine: 0, grapes: 0.06, linen: 0.02, gear: 0, turf: 0, fuel: 0 }
+export const STOREHOUSE_SPOILAGE = 0.35
+/** Share of the market price paid for what the estate sells on. */
+export const TRADE_PRICE = 0.75
+/** What the estate can grow and make, in units a day in perfect condition. */
+export const MAKES: Partial<Record<ObjectType, { good: Good; rate: number; from?: Good; outdoors?: boolean }>> = {
+  garden: { good: 'food', rate: 70, outdoors: true },
+  vineyard: { good: 'grapes', rate: 55, outdoors: true },
+  winery: { good: 'wine', rate: 60, from: 'grapes' },
+  laundry: { good: 'linen', rate: 90 },
+}
+/** Growth in spring, summer, autumn and winter. */
+export const HARVEST = [1, 1.2, 1.35, 0.35]
+/** The delivery truck comes at this hour. */
+export const DELIVERY_HOUR = 6
+/** Price of a special delivery, against the morning truck. */
+export const EXPRESS = 1.25
+
+// ---- Building work ----
+
+/** Hours on site: a fixed start plus an hour for every so many dollars, up to a limit. */
+export const WORKS = { cheapest: 2_500, start: 2, dollarsPerHour: 7_000, longest: 30 }
+/** Extra share of the price to have a crew finish today. */
+export const RUSH = 0.25
+
+// ---- Standing of the club ----
+
+/** Best star rating ever reached decides what may be built. It is never lost. */
+export const RANKS: { name: string; stars: number; opens: ObjectType[] }[] = [
+  { name: 'Country Club', stars: 0, opens: [] },
+  { name: 'Resort', stars: 2.1, opens: ['hotel', 'spa', 'yachtclub', 'lodge', 'winery', 'racketclub'] },
+  { name: 'Grand Resort', stars: 2.7, opens: ['villa', 'slipsuper', 'tennisgrass'] },
+  { name: 'Grand Estate', stars: 4, opens: [] },
+]
+
+// ---- Bookings ----
+
+export type PartyKind = 'wedding' | 'retreat' | 'dinner' | 'wine'
+/** Private parties. Goods are needed on the day, and the fee is paid then. */
+export const PARTIES: Record<PartyKind, { name: string; needs: ObjectType[]; goods: Partial<Record<Good, number>>; fee: number; prestige: number; stars: number }> = {
+  dinner: { name: 'Charity dinner', needs: ['restaurant'], goods: { food: 45, wine: 18 }, fee: 2_200, prestige: 3, stars: 1 },
+  retreat: { name: 'Company retreat', needs: ['clubhouse', 'hotel'], goods: { food: 60, linen: 60, wine: 15 }, fee: 4_200, prestige: 4, stars: 2.2 },
+  wedding: { name: 'Wedding party', needs: ['restaurant', 'fountain'], goods: { food: 80, wine: 45, linen: 40 }, fee: 6_500, prestige: 8, stars: 2.4 },
+  wine: { name: 'Hotel group wine order', needs: ['winery'], goods: { wine: 80 }, fee: 2_100, prestige: 2, stars: 1 },
+}
+/** Share of the fee paid back for letting a party down. */
+export const PARTY_PENALTY = 0.3

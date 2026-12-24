@@ -3,6 +3,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import type { BoatKind } from './MarinaManager'
 import { CREAM, GLASS, WHITE, WOOD, ball, base, box, cone, cylinder, hipRoof, lounger, modelMaterial, part, post, table, umbrella, windows, shrub, pool } from './modelParts'
 import type { Parts } from './modelParts'
+import * as farm from './farmMeshes'
 import * as sport from './sportMeshes'
 import { palmGeometry, pineGeometry } from './foliage'
 import type { ObjectType } from './types'
@@ -329,6 +330,11 @@ export const MODELS: Record<Exclude<ObjectType, 'pin'>, () => THREE.BufferGeomet
   slipsuper: () => slipGeometry(3, 6),
   fueldock: fueldockGeometry,
   buoy: buoyGeometry,
+  garden: farm.gardenGeometry,
+  vineyard: farm.vineyardGeometry,
+  winery: farm.wineryGeometry,
+  laundry: farm.laundryGeometry,
+  storehouse: farm.storehouseGeometry,
 }
 
 // ---- Boats. The bow points along +x and the waterline is y = 0. ----

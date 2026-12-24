@@ -44,9 +44,19 @@ With no tool in hand, click a building or slip to see how it earns.
 - **Club** sets member dues and advertising. Members join and leave over several days. Advertising builds awareness slowly, and it fades when you stop
 - **Report** shows the value of the estate, margin, income per guest and per room, and the profit and payback of every venue
 - The week and the season change demand. Weekends are busiest. Summer suits holidays and golf, and autumn suits hunting
+- Buildings take hours or days to go up. Click one to see how long is left, or pay the builders to finish at once
+- Better places unlock with Club Prestige: Resort at 2.1 stars, Grand Resort at 2.7
 - The bank lends $200,000 at first, and more as the estate gains value
 - A hole's quality sets its green fee. The Holes panel says what would improve it
 - Demolishing pays back half. Undo gives a full refund and keeps money earned since
+
+## Supplies, weather and news
+
+- Every visit uses goods: food, wine, linen, sports gear, turf care or fuel. A truck comes at 6 am and brings what **Supplies** asks for. If something runs out, guests are turned away
+- Prices move from day to day. Each good comes in three grades, and finer goods please guests more. Food spoils overnight, and less so with a Storehouse
+- The Farm tab has a Kitchen Garden, Vineyard, Winery, Laundry and Storehouse. Grapes become wine, and what the estate cannot use can be sold
+- Rain and storms keep guests off courses, courts and beaches, and fill dining rooms and the spa. Storms can close the road and damage buildings. **News** has a four-day forecast
+- **News** also lists offers of private parties. Accept one, and have the goods in store on the day, or pay part of the fee back
 
 ## Marina
 
@@ -85,7 +95,7 @@ The estate autosaves in the browser after every edit and every 10 seconds, and r
 
 ## Look and performance
 
-People, trees, water and materials are drawn with photo textures and real daylight. If a device cannot hold about 34 frames a second, the game lowers its resolution step by step until it can.
+People, trees, water and materials are drawn with photo textures and real daylight. If a device cannot hold about 34 frames a second, the game first drops the finishing passes (contact shade, glow, mist and grading), then lowers its resolution step by step until it can.
 
 ## Credits
 
@@ -104,6 +114,9 @@ People, trees, water and materials are drawn with photo textures and real daylig
 | `GolfRound.ts` | One playthrough: strokes, clubs, swing meter and penalties |
 | `GameBalanceConfig.ts` | Every price, wage, prize and rate |
 | `EconomyManager.ts` | Cash, daily books, loans, prices, prestige, trophies and goals |
+| `Supplies.ts` | Goods in store, prices, orders, production and spoilage |
+| `Operations.ts` | Building sites, deliveries, parties, incidents and news |
+| `Weather.ts` | Weather for any time, and the forecast |
 | `Club.ts` | Members, advertising, the calendar and estate value |
 | `AgentManager.ts` | Guests: what they want, where they go, what they pay |
 | `StaffManager.ts` | Staff, wear and upkeep |
@@ -118,7 +131,8 @@ People, trees, water and materials are drawn with photo textures and real daylig
 | `PeopleRenderer.ts`, `WildlifeRenderer.ts` | People and what they hold, and animals |
 | `TrophyRoom.ts`, `trophyModels.ts`, `bunting.ts` | The trophy hall and event decorations |
 | `SoundManager.ts` | Synthesised effects and ambience |
-| `meshes.ts`, `shaders.ts` | Building models, terrain and water materials |
+| `meshes.ts`, `farmMeshes.ts`, `scaffold.ts` | Building models and building sites |
+| `shaders.ts`, `air.ts`, `Post.ts` | Terrain, water and sky, cloud shadows and rain, and the finishing passes |
 | `GameEngine.ts` | Connects input, simulation and renderer, and publishes state to React |
 
 The simulation files do not import Three.js or React, so they can be tested without a browser.

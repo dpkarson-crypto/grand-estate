@@ -1,17 +1,18 @@
 import {
-  Anchor, ArrowDownToLine, ArrowUpToLine, Bath, BedDouble, Bird, Building2, CircleDot, Crosshair, DoorOpen, ChevronDown, ChevronUp, Droplets, Fence, Flag, Flower2, Fuel, Hammer, Hotel, House, Layers, LifeBuoy,
+  Anchor, Carrot, Grape, Lock, Shirt, Wine, ArrowDownToLine, ArrowUpToLine, Bath, BedDouble, Bird, Building2, CircleDot, Crosshair, DoorOpen, ChevronDown, ChevronUp, Droplets, Fence, Flag, Flower2, Fuel, Hammer, Hotel, House, Layers, LifeBuoy,
   Martini, Mountain, Paintbrush, RectangleHorizontal, RotateCw, Sailboat, Ship, ShoppingBag, Shovel, Sparkles, Spline, Sprout, SquareDashed, Tent,
   TreePalm, TreePine, Trees, TriangleRight, Trophy, Umbrella, UnfoldVertical, Utensils, Volleyball, Warehouse, Waves, WavesLadder, Wheat,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { useState } from 'react'
 import type { GameEngine, GameView } from '../game/GameEngine'
+import { starsFor } from '../game/Operations'
 import { OBJECT_DEFS, SURFACES, Surface } from '../game/types'
 import type { BrushSize, ObjectType, SculptOp, Tool } from '../game/types'
 import { money } from './format'
 import { TOUCH, useMediaQuery } from './useMediaQuery'
 
-type Category = 'sculpt' | 'paint' | 'golf' | 'resort' | 'marina' | 'racket' | 'woods'
+type Category = 'sculpt' | 'paint' | 'golf' | 'resort' | 'marina' | 'racket' | 'woods' | 'farm'
 
 const CATEGORIES: { id: Category; name: string; short: string; icon: LucideIcon }[] = [
   { id: 'sculpt', name: 'Land', short: 'Land', icon: Mountain },
@@ -21,6 +22,7 @@ const CATEGORIES: { id: Category; name: string; short: string; icon: LucideIcon 
   { id: 'marina', name: 'Marina & Docks', short: 'Marina', icon: Anchor },
   { id: 'racket', name: 'Racket & Beach', short: 'Racket', icon: Volleyball },
   { id: 'woods', name: 'Hunting & Woods', short: 'Woods', icon: Trees },
+  { id: 'farm', name: 'Farm & Stores', short: 'Farm', icon: Carrot },
 ]
 
 interface Item {
@@ -61,6 +63,7 @@ const ITEMS: Record<Category, Item[]> = {
   woods: [
     place('lodge', Tent), place('treestand', Trees), place('duckblind', Bird), place('clays', Crosshair), place('feeder', Wheat), place('pine', TreePine), place('palm', TreePalm), BULLDOZE,
   ],
+  farm: [place('garden', Carrot), place('vineyard', Grape), place('winery', Wine), place('laundry', Shirt), place('storehouse', Warehouse), BULLDOZE],
 }
 
 const LEGEND = [
@@ -78,6 +81,7 @@ const HINTS: Record<Category, string> = {
   resort: 'Start with a Clubhouse. Click a building later to see how it earns and set its price.',
   marina: 'Start a pier from the shore, then attach slips to it.',
   racket: 'Courts need level ground. Use Flatten Land first.',
+  farm: 'Make your own supplies, or buy them in. See Supplies in Staff & Finances.',
   woods: 'Animals live where trees are thick, water is close and feeders are full.',
 }
 
@@ -108,6 +112,11 @@ const NOTES: Partial<Record<ObjectType, string>> = {
   treestand: 'Needs 4 trees within 4 tiles. For deer and turkey.',
   duckblind: 'Low ground within 2 tiles of the water. For ducks and pheasants.',
   clays: 'Guests pay to shoot clays here, and so can you.',
+  garden: 'Grows fine food for every kitchen. An Estate Hand tends it. Little grows in winter.',
+  vineyard: 'Grows grapes for the Winery. Best in autumn. An Estate Hand tends it.',
+  winery: 'Turns grapes into fine wine and pours it for visitors. Grapes can be bought in too.',
+  laundry: 'Washes linen here, so far less is bought in.',
+  storehouse: 'More room for every good, and cold rooms that keep food fresh.',
   feeder: 'Draws game. A Hunting Guide keeps it full.',
 }
 
@@ -204,6 +213,8 @@ export function BuildToolbar({ engine, view }: { engine: GameEngine; view: GameV
       <div className="mt-2 flex gap-1.5 overflow-x-auto p-1 compact:mt-0.5">
         {ITEMS[category].map(({ tool, name, face, cost }) => {
           const active = sameTool(view.tool, tool)
+          const stars = tool.kind === 'place' ? starsFor(tool.object) : 0
+          const locked = view.estate.bestStars < stars
           return (
             <button
               key={name}
@@ -214,9 +225,9 @@ export function BuildToolbar({ engine, view }: { engine: GameEngine; view: GameV
                 active ? 'border-pine bg-gold' : 'border-transparent bg-parchment/70 hover:border-pine/40'
               }`}
             >
-              <span className="grid h-7 place-items-center">{face}</span>
+              <span className={`grid h-7 place-items-center ${locked ? 'opacity-40' : ''}`}>{face}</span>
               <span className="whitespace-nowrap">{name}</span>
-              {cost !== undefined && <span className={`tabular-nums ${cost > view.estate.cash ? 'font-semibold text-flag' : 'opacity-75'}`}>{money(cost)}</span>}
+              {locked ? <span className="flex items-center gap-1 font-semibold"><Lock size={12} aria-label="Locked until" /> {stars} stars</span> : cost !== undefined && <span className={`tabular-nums ${cost > view.estate.cash ? 'font-semibold text-flag' : 'opacity-75'}`}>{money(cost)}</span>}
             </button>
           )
         })}

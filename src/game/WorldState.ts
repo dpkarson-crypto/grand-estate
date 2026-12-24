@@ -2,11 +2,14 @@ import { AUDIENCES, newClub } from './Club'
 import type { Budget, ClubState } from './Club'
 import { sizeOf } from './CourseManager'
 import type { CourseManager } from './CourseManager'
-import { CATEGORIES, SHELF_SIZE, TIERS, emptyDay, newEconomy } from './EconomyManager'
+import { CATEGORIES, HISTORY_DAYS, SHELF_SIZE, TIERS, emptyDay, newEconomy } from './EconomyManager'
 import type { DayRecord, EconomyManager, EconomyState } from './EconomyManager'
 import { parseEvents } from './EventManager'
-import { MAX_LOAN, MAX_PER_ROLE, MAX_PRICE, MIN_PRICE, PERFECT, WORN_OUT } from './GameBalanceConfig'
+import { MAX_LOAN, MAX_PER_ROLE, MAX_PRICE, MIN_PRICE, PARTIES, PERFECT, WORN_OUT } from './GameBalanceConfig'
 import type { MarinaManager } from './MarinaManager'
+import type { News, Party, Work } from './Operations'
+import { GOOD_LIST, newSupplies } from './Supplies'
+import type { Cover, Grade, SupplyState } from './Supplies'
 import { MAX_HEIGHT, MIN_HEIGHT, TerrainManager } from './TerrainManager'
 import { GRID, OBJECT_DEFS, ROLES, SURFACES, Surface, VERTS, isSlip } from './types'
 import type { Category, Hole, ObjectType, PlacedObject, Turn } from './types'
@@ -229,7 +232,7 @@ function parseEconomy(v: unknown): EconomyState {
   }
   const day = (d: unknown): DayRecord => {
     if (!isRecord(d)) throw damaged()
-    return { ...emptyDay(), income: perCategory(d.income, 0, money), upkeep: money(d.upkeep), wages: money(d.wages ?? 0), interest: money(d.interest), build: money(d.build), rewards: money(d.rewards), dues: money(d.dues ?? 0), marketing: money(d.marketing ?? 0), arrivals: money(d.arrivals ?? 0) }
+    return { ...emptyDay(), income: perCategory(d.income, 0, money), upkeep: money(d.upkeep), wages: money(d.wages ?? 0), interest: money(d.interest), build: money(d.build), rewards: money(d.rewards), dues: money(d.dues ?? 0), marketing: money(d.marketing ?? 0), supplies: money(d.supplies ?? 0), trade: money(d.trade ?? 0), arrivals: money(d.arrivals ?? 0) }
   }
   const table = <T>(r: unknown, read: (value: unknown) => T): Record<string, T> => {
     if (r === undefined) return {}
@@ -255,7 +258,7 @@ function parseEconomy(v: unknown): EconomyState {
     regatta: isRecord(regatta) ? { course: String(regatta.course), best: within(regatta.best, 0, 1e6), prizeDay: money(regatta.prizeDay) } : null,
     prices: perCategory(v.prices, 1, (n) => within(n, MIN_PRICE, MAX_PRICE)),
     today: day(v.today),
-    past: listOf(v.past, isRecord).slice(-30).map(day),
+    past: listOf(v.past, isRecord).slice(-HISTORY_DAYS).map(day),
     goalsDone: listOf(v.goalsDone, (g): g is string => typeof g === 'string'),
     staff: Object.fromEntries(ROLES.map((r) => [r, Math.round(within(staff[r] ?? 0, 0, MAX_PER_ROLE))])) as EconomyState['staff'],
     condition: table(v.condition, (n) => within(n, WORN_OUT, PERFECT)),
@@ -273,18 +276,58 @@ function parseEconomy(v: unknown): EconomyState {
     engraved: table(v.engraved, (name) => String(name).slice(0, 60)),
     events: parseEvents(v.events),
     club: parseClub(v.club),
+    supplies: parseSupplies(v.supplies),
+    works: parseWorks(v.works),
+    news: parseNews(v.news),
+    party: parseParty(v.party),
+    bestStars: number(v.bestStars, 0, 5, 0),
   }
+}
+
+/** A number within limits, or a default for anything else. */
+const number = (value: unknown, min: number, max: number, missing: number) => (typeof value === 'number' && Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : missing)
+
+/** Saves from before supplies open with the starting stock. */
+function parseSupplies(v: unknown): SupplyState {
+  const fresh = newSupplies()
+  if (!isRecord(v) || !isRecord(v.lines)) return fresh
+  for (const good of GOOD_LIST) {
+    const r = v.lines[good]
+    if (!isRecord(r)) continue
+    const line = fresh.lines[good]
+    const flow = (f: unknown) => Object.fromEntries(Object.keys(line.today).map((k) => [k, number(isRecord(f) ? f[k] : 0, 0, 1e6, 0)])) as unknown as typeof line.today
+    fresh.lines[good] = {
+      stock: number(r.stock, 0, 1e6, line.stock), cover: Math.round(number(r.cover, 0, 3, 2)) as Cover, grade: Math.round(number(r.grade, 0, 2, 1)) as Grade, quality: number(r.quality, 0, 2, 1),
+      pace: number(r.pace, 0, 1e6, 0), sell: r.sell !== false, today: flow(r.today), yesterday: flow(r.yesterday), short: number(r.short, 0, 1e6, 0),
+    }
+  }
+  fresh.delivered = number(v.delivered, 0, 1e9, 0)
+  return fresh
+}
+
+function parseWorks(v: unknown): Record<number, Work> {
+  if (!isRecord(v)) return {}
+  return Object.fromEntries(Object.entries(v).slice(0, 5000).flatMap(([id, w]) => (isRecord(w) ? [[id, { start: number(w.start, 0, 1e9, 0), done: number(w.done, 0, 1e9, 0) }]] : [])))
+}
+
+function parseNews(v: unknown): News[] {
+  if (!Array.isArray(v)) return []
+  return v.filter(isRecord).slice(0, 40).map((n) => ({ time: number(n.time, 0, 1e9, 0), text: String(n.text).slice(0, 240), tone: n.tone === 'good' || n.tone === 'bad' ? n.tone : 'info' }))
+}
+
+function parseParty(v: unknown): Party | null {
+  if (!isRecord(v) || typeof v.kind !== 'string' || !Object.hasOwn(PARTIES, v.kind)) return null
+  return { id: number(v.id, 0, 1e12, 0), kind: v.kind as Party['kind'], day: number(v.day, 0, 1e9, 0), fee: number(v.fee, 0, 1e6, 0), accepted: v.accepted === true }
 }
 
 /** Saves from before memberships and advertising start both fresh. */
 function parseClub(v: unknown): ClubState {
   const fresh = newClub()
   if (!isRecord(v)) return fresh
-  const n = (value: unknown, min: number, max: number, missing: number) => (typeof value === 'number' && Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : missing)
-  const each = (r: unknown, max: number) => Object.fromEntries(AUDIENCES.map((a) => [a, n(isRecord(r) ? r[a] : 0, 0, max, 0)])) as ClubState['awareness']
+  const each = (r: unknown, max: number) => Object.fromEntries(AUDIENCES.map((a) => [a, number(isRecord(r) ? r[a] : 0, 0, max, 0)])) as ClubState['awareness']
   const budget = each(v.budget, 2)
   for (const a of AUDIENCES) fresh.budget[a] = Math.round(budget[a]) as Budget
-  return { ...fresh, members: n(v.members, 0, 1e5, 0), peak: n(v.peak, 0, 1e5, 0), dues: n(v.dues, MIN_PRICE, MAX_PRICE, 1), awareness: each(v.awareness, 1) }
+  return { ...fresh, members: number(v.members, 0, 1e5, 0), peak: number(v.peak, 0, 1e5, 0), dues: number(v.dues, MIN_PRICE, MAX_PRICE, 1), awareness: each(v.awareness, 1) }
 }
 
 const damaged = () => new Error('That save is damaged and cannot be loaded')

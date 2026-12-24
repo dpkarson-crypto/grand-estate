@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { weathered } from './air'
 import { BONES, rigOf, solve, type Rig, type Stance } from './humanPose'
 
 /**
@@ -138,6 +139,7 @@ export class Humans {
       shader.fragmentShader = shader.fragmentShader
         .replace('#include <common>', '#include <common>\nvarying vec3 vTint;')
         .replace('#include <map_fragment>', '#include <map_fragment>\ndiffuseColor.rgb *= vTint;')
+      weathered(shader, 0.15)
     }
     return material
   }
