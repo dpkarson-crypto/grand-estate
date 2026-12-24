@@ -19,7 +19,7 @@ npm run dev
 | Drag with no tool, or right-drag | Move the map | |
 | Mouse wheel | Zoom | Zoom |
 | Q / E | Rotate 90 degrees | Rotate 90 degrees |
-| 1 to 4 | Brush size (1 to 3) | Choose a club |
+| 1 to 4 | Brush size (1 to 4) | Choose a club |
 | Left / Right or A / D | | Fine-tune the aim |
 | Space | | Set power, then accuracy |
 | Ctrl or Cmd + Z | Undo | |
@@ -30,6 +30,10 @@ npm run dev
 | F | Full screen on or off | Full screen on or off |
 
 Buildings, slips and docks wait for you to press **Build**. Until then you can move, turn or cancel them, and nothing is paid. Land, paint, piers, trees and flowers go down as you drag.
+
+**Auto-Connect** (Paint and Resort tabs) works out the cheapest sensible paths from the Clubhouse to every building and pier, and shows them in yellow with the price. Choose a walkway, a cart path or a two-tile Estate Road, then press Build. Click one building or spot first to connect only that. Routes start at front doors, share branches, reuse what is already paved, and go round water, cliffs, buildings and golf turf where they can. New buildings offer the same thing with **Connect with a path**.
+
+**Scatter** (Nature tab) plants an area as you drag. Pick a mix (woodland, shrub, meadow, rock garden or garden decor) or any one plant, then Sparse, Normal or Dense. **One** goes back to planting one at a time. Paths, piers, fairways, greens, bunkers and buildings are kept clear.
 
 With no tool in hand, click a building or slip to see how it earns.
 
@@ -146,6 +150,8 @@ People, trees, water and materials are drawn with photo textures and real daylig
 | --- | --- |
 | `types.ts` | Shared types and tuning tables for surfaces, objects and clubs |
 | `TerrainManager.ts` | Heightmap, sculpting, slope limit and painted surfaces |
+| `PathPlanner.ts` | Auto-Connect: which paths to propose, and laying them |
+| `Scatter.ts` | What to plant over an area, and how densely |
 | `Landforms.ts`, `noise.ts` | The five kinds of land: shape, climate, colors, trees and demand |
 | `CourseManager.ts` | Placed objects, placement rules and golf holes |
 | `GolfSimulator.ts` | Ball flight, bounce, roll and collisions |

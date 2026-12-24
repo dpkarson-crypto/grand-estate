@@ -7,7 +7,8 @@ import { CREAM, GLASS, WHITE, WOOD, ball, base, box, cone, cylinder, hipRoof, lo
 import type { Parts } from './modelParts'
 import * as farm from './farmMeshes'
 import * as sport from './sportMeshes'
-import type { CoreType, ObjectType, TreeType } from './types'
+import { bench, bush, drum, blooms, lamp, statue, topiary } from './buildKit'
+import type { CoreType, ObjectType, TreeType, WildType } from './types'
 
 /** Low-poly model builders. Each static model is one geometry with baked vertex colours. */
 export function pierGeometry(): THREE.BufferGeometry {
@@ -292,10 +293,39 @@ const buoyGeometry = () =>
     part(box(0.22, 0.14, 0.02), '#ffe14d', { at: [0.11, 1.02, 0] }),
   ])
 
+/** One piece of garden decor, made with the same kit as the buildings. */
+const decor = (make: (p: Parts) => void) => (): THREE.BufferGeometry => {
+  const parts: Parts = []
+  make(parts)
+  return mergeGeometries(parts)
+}
+
 /** Models of the first buildings, except the pin, which is animated. The catalogue has its own. */
-const MODELS: Record<Exclude<CoreType, 'pin' | TreeType>, () => THREE.BufferGeometry> = {
+const MODELS: Record<Exclude<CoreType, 'pin' | TreeType | WildType>, () => THREE.BufferGeometry> = {
   tee: teeGeometry,
   flowers: flowersGeometry,
+  wildflowers: decor((p) => {
+    const colors = ['#e8c545', '#f4f0e4', '#b46fc4', '#d9594c', '#6f86d6']
+    for (let i = 0; i < 22; i++) {
+      const [a, r] = [i * 2.4, 0.46 * Math.sqrt((i + 0.5) / 22)]
+      const [x, z, h] = [Math.cos(a) * r, Math.sin(a) * r, 0.05 + ((i * 7) % 5) * 0.016]
+      p.push(part(new THREE.ConeGeometry(0.075, h * 1.5, 4, 1, true), i % 2 ? '#7f9a4c' : '#90a856', { at: [x, h / 2, z] }))
+      if (i % 3) p.push(part(new THREE.ConeGeometry(0.052, 0.035, 6), colors[(i * 3) % 5], { at: [x, h + 0.01, z] }))
+    }
+  }),
+  bench: decor((p) => bench(p, 0, 0, 0.7)),
+  lantern: decor((p) => lamp(p, 0, 0, 0.7)),
+  topiary: decor((p) => topiary(p, 0, 0, 0.62)),
+  urn: decor((p) => {
+    drum(p, 0.13, 0.06, '#e3dccb', 0, 0.05, 0, 0.13, 14)
+    drum(p, 0.05, 0.12, '#e3dccb', 0, 0.13, 0, 0.05, 12)
+    drum(p, 0.09, 0.2, '#e9e2d2', 0, 0.28, 0, 0.19, 16)
+    bush(p, 0, 0, 0.15, 0.3)
+    const top: Parts = []
+    blooms(top, 0, 0, 0.24, 0.24, 9)
+    p.push(...top.map((g) => g.translate(0, 0.42, 0)))
+  }),
+  statue: decor((p) => statue(p, 0, 0, 0.75)),
   fountain: fountainGeometry,
   clubhouse: clubhouseGeometry,
   proshop: proshopGeometry,
@@ -336,7 +366,7 @@ const MODELS: Record<Exclude<CoreType, 'pin' | TreeType>, () => THREE.BufferGeom
   storehouse: farm.storehouseGeometry,
 }
 
-export type ModelType = Exclude<ObjectType, 'pin' | TreeType>
+export type ModelType = Exclude<ObjectType, 'pin' | TreeType | WildType>
 
 /** Build the model of a type at a level. */
 export function modelGeometry(type: ModelType, level: number): THREE.BufferGeometry {

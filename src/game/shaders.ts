@@ -94,7 +94,7 @@ vec3 surfaceColor(vec2 p, float h, float steep, float broad, float patchy, inout
     c = mix(c, c * vec3(1.16, 1.13, 1.05), patchy);
     c = mix(c, uPalette[5], smoothstep(0.36, 0.08, h + (broad - 0.5) * 0.2));
     kind.y += 1.0; wild += 1.0;
-  } else if (s == 8) {
+  } else if (s == 8 || s == 10) {
     kind.w += 1.0;
   }
   // Wet sand at the waterline, then a darker bed below it.
@@ -165,6 +165,7 @@ vec3 surfaceColor(vec2 p, float h, float steep, float broad, float patchy, inout
 const DAYLIGHT: Record<Surface, string> = {
   [Surface.Grass]: '#627642', [Surface.Fairway]: '#74924b', [Surface.Green]: '#7aa056', [Surface.Rough]: '#4d6034', [Surface.Bunker]: '#dccba6',
   [Surface.Beach]: '#d9c4a0', [Surface.Path]: '#b3a998', [Surface.Pier]: '#8d6d4a', [Surface.CartPath]: '#7f7f80', [Surface.Dirt]: '#a98a62',
+  [Surface.Road]: '#66686c',
 }
 export const surfaceColor = (kind: TerrainKind, s: Surface) => TERRAINS[kind].colors[s] ?? DAYLIGHT[s]
 export const surfacePalette = (kind: TerrainKind) => Object.keys(SURFACES).map((s) => new THREE.Color(surfaceColor(kind, Number(s) as Surface)))

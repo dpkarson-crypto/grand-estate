@@ -1,5 +1,5 @@
 import {
-  Anchor, Carrot, Check, Grape, Lock, Shirt, Wine, ArrowDownToLine, ArrowUpToLine, Bath, BedDouble, Bird, Building2, CircleDot, Crosshair, DoorOpen, ChevronDown, ChevronUp, Droplets, Fence, Flag, Flower2, Fuel, Hammer, Hotel, House, Layers, LifeBuoy,
+  Armchair, Flower as FlowerIcon, Gem, LampFloor, Leaf, PersonStanding, Waypoints, Anchor, Carrot, Check, Grape, Lock, Shirt, Wine, ArrowDownToLine, ArrowUpToLine, Bath, BedDouble, Bird, Building2, CircleDot, Crosshair, DoorOpen, ChevronDown, ChevronUp, Droplets, Fence, Flag, Flower2, Fuel, Hammer, Hotel, House, Layers, LifeBuoy,
   Martini, Mountain, Paintbrush, RectangleHorizontal, RotateCw, Sailboat, Ship, ShoppingBag, Shovel, Sparkles, Spline, Sprout, SquareDashed, Tent,
   TreeDeciduous, TreePalm, TreePine, Trees, TriangleRight, Trophy, Umbrella, UnfoldVertical, Utensils, Volleyball, Warehouse, Waves, WavesLadder, Wheat,
 } from 'lucide-react'
@@ -7,6 +7,8 @@ import type { LucideIcon } from 'lucide-react'
 import { useState } from 'react'
 import type { ComponentType } from 'react'
 import type { GameEngine, GameView } from '../game/GameEngine'
+import { MIXES, canScatter } from '../game/Scatter'
+import type { Density, Mix } from '../game/Scatter'
 import { starsFor } from '../game/Operations'
 import { CATALOG_TYPES, DEPT_NAMES, PARTS, catalogEntry } from '../game/catalog'
 import type { Dept, Part } from '../game/catalog'
@@ -18,7 +20,7 @@ import { ICONS } from './buildingIcons'
 import { money } from './format'
 import { TOUCH, useMediaQuery } from './useMediaQuery'
 
-type Category = 'sculpt' | 'paint' | Dept
+type Category = 'sculpt' | 'paint' | 'nature' | Dept
 type Side = 'all' | 'grounds' | Part
 
 const SIDES: { id: Side; name: string }[] = [
@@ -28,7 +30,8 @@ const SIDES: { id: Side; name: string }[] = [
 const CATEGORIES: { id: Category; name: string; short: string; icon: LucideIcon }[] = [
   { id: 'sculpt', name: 'Land', short: 'Land', icon: Mountain },
   { id: 'paint', name: 'Paint', short: 'Paint', icon: Paintbrush },
-  { id: 'golf', name: 'Golf & Nature', short: 'Golf', icon: Flag },
+  { id: 'nature', name: 'Nature & Decor', short: 'Nature', icon: Sprout },
+  { id: 'golf', name: 'Golf Course', short: 'Golf', icon: Flag },
   { id: 'resort', name: 'Resort & Villas', short: 'Resort', icon: Hammer },
   { id: 'marina', name: 'Marina & Docks', short: 'Marina', icon: Anchor },
   { id: 'racket', name: 'Racket Club', short: 'Racket', icon: Volleyball },
@@ -62,12 +65,19 @@ function CactusIcon({ size = 24 }: { size?: number }) {
 }
 const BULLDOZE: Item = { tool: { kind: 'bulldoze' }, name: 'Bulldoze', face: <Shovel size={24} /> }
 
+const CONNECT: Item = { tool: { kind: 'connect' }, name: 'Auto-Connect', face: <Waypoints size={24} /> }
+const mix = (id: Mix, Icon: LucideIcon): Item => ({ tool: { kind: 'scatter', mix: id }, name: MIXES[id].name, face: <Icon size={24} /> })
+
 const CORE_ITEMS: Record<Category, Item[]> = {
   sculpt: [sculpt('raise', 'Raise Land', ArrowUpToLine), sculpt('lower', 'Lower Land', ArrowDownToLine), sculpt('flatten', 'Flatten', UnfoldVertical), sculpt('smooth', 'Smooth', Waves), BULLDOZE],
-  paint: [Surface.Fairway, Surface.Green, Surface.Rough, Surface.Bunker, Surface.Path, Surface.CartPath, Surface.Grass, Surface.Dirt, Surface.Beach].map(paint),
-  golf: [place('tee', RectangleHorizontal), place('pin', Flag), place('pine', TreePine), place('palm', TreePalm), place('oak', TreeDeciduous), place('cactus', CactusIcon), place('flowers', Flower2), place('fountain', Droplets), BULLDOZE],
+  paint: [CONNECT, ...[Surface.Path, Surface.CartPath, Surface.Road, Surface.Fairway, Surface.Green, Surface.Rough, Surface.Bunker, Surface.Grass, Surface.Dirt, Surface.Beach].map(paint)],
+  nature: [
+    mix('woods', Trees), mix('shrubs', Leaf), mix('meadow', Flower2), mix('rocks', Mountain), mix('garden', Sparkles), place('pine', TreePine), place('oak', TreeDeciduous), place('palm', TreePalm), place('cactus', CactusIcon),
+    place('shrub', Leaf), place('grasses', Wheat), place('boulder', Gem), place('wildflowers', Flower2), place('flowers', Flower2), place('topiary', TreeDeciduous), place('urn', FlowerIcon), place('bench', Armchair), place('lantern', LampFloor), place('statue', PersonStanding), place('fountain', Droplets), BULLDOZE,
+  ],
+  golf: [place('tee', RectangleHorizontal), place('pin', Flag), place('pine', TreePine), place('palm', TreePalm), place('oak', TreeDeciduous), BULLDOZE],
   resort: [
-    paint(Surface.Path), paint(Surface.CartPath), place('gate', DoorOpen), place('clubhouse', Building2), place('restaurant', Utensils), place('hotel', Hotel), place('villa', House),
+    CONNECT, paint(Surface.Path), paint(Surface.CartPath), paint(Surface.Road), place('gate', DoorOpen), place('clubhouse', Building2), place('restaurant', Utensils), place('hotel', Hotel), place('villa', House),
     place('proshop', ShoppingBag), place('shed', Warehouse), place('cottage', BedDouble), place('beachbar', Martini), place('pool', WavesLadder), place('spa', Bath), BULLDOZE,
   ],
   marina: [
@@ -124,11 +134,13 @@ const LEGEND = [
   { color: '#1a357c', name: 'Deep: superyachts' },
 ]
 
-const BRUSHES: BrushSize[] = [1, 3, 5]
+const BRUSHES: BrushSize[] = [1, 3, 5, 9]
+const DENSITIES: { id: Density; name: string }[] = [{ id: 'sparse', name: 'Sparse' }, { id: 'normal', name: 'Normal' }, { id: 'dense', name: 'Dense' }]
 
 const HINTS: Record<Category, string> = {
   sculpt: 'Hold to keep shaping. Land below sea level floods.',
   paint: 'Drag to paint. Guests walk faster and happier on Path.',
+  nature: 'Pick a mix to scatter it, or a single plant. Drag to cover an area.',
   golf: 'A yellow outline fits and a red one does not. Drag to plant trees.',
   resort: 'Start with a Clubhouse. Click a building later to see how it earns and set its price.',
   marina: 'Start a pier from the shore, then attach slips to it.',
@@ -173,6 +185,14 @@ const NOTES: Partial<Record<ObjectType, string>> = {
   feeder: 'Draws game. A Hunting Guide keeps it full.',
 }
 
+function DensityButton({ name, on, onClick }: { name: string; on: boolean; onClick: () => void }) {
+  return (
+    <button type="button" aria-pressed={on} onClick={onClick} className={`rounded-lg px-2.5 py-1 text-sm font-medium compact:h-9 compact:px-2 ${on ? 'bg-gold' : 'bg-parchment hover:brightness-95'}`}>
+      {name}
+    </button>
+  )
+}
+
 function sameTool(a: Tool | null, b: Tool): boolean {
   return a !== null && JSON.stringify(a) === JSON.stringify(b)
 }
@@ -186,8 +206,11 @@ export function BuildToolbar({ engine, view }: { engine: GameEngine; view: GameV
   const look = touch
     ? 'Pick a tool, or drag to move the map. Pinch to zoom.'
     : 'Drag to move the map, scroll to zoom, Q and E to turn. With a tool in hand, right-drag.'
-  const note = view.tool?.kind === 'place' ? noteOn(view.tool.object) : undefined
-  const dept = category === 'sculpt' || category === 'paint' ? null : category
+  const mixing = view.tool?.kind === 'scatter'
+  const plants = mixing || (view.tool?.kind === 'place' && canScatter(view.tool.object))
+  const density = view.density ?? (mixing ? 'normal' : null)
+  const note = view.tool?.kind === 'scatter' ? `${MIXES[view.tool.mix].note} Drag to cover an area. Going over it again adds nothing until you pick a higher density.` : view.tool?.kind === 'place' ? noteOn(view.tool.object) : undefined
+  const dept = category === 'sculpt' || category === 'paint' || category === 'nature' ? null : category
   const parts = dept ? view.estate.depts[dept] : []
   const progress = dept && !view.tool
     ? parts.length === PARTS.length
@@ -196,7 +219,7 @@ export function BuildToolbar({ engine, view }: { engine: GameEngine; view: GameV
     : null
   const hint = view.tool ? (note ?? HINTS[category]) + (touch ? ' Two fingers move the map.' : '') : (progress ?? look)
   const Fold = open ? ChevronDown : ChevronUp
-  const single = view.tool?.kind === 'place' || view.tool?.kind === 'tdock'
+  const single = (view.tool?.kind === 'place' && !(plants && density)) || view.tool?.kind === 'tdock'
   const turns = view.tool?.kind === 'tdock' || (view.tool?.kind === 'place' && OBJECT_DEFS[view.tool.object].size[0] > 1)
   const depthTool = (view.tool?.kind === 'place' && OBJECT_DEFS[view.tool.object].marina) || (view.tool?.kind === 'sculpt' && view.tool.op === 'dredge')
 
@@ -227,7 +250,13 @@ export function BuildToolbar({ engine, view }: { engine: GameEngine; view: GameV
             </button>
           ))}
         </div>
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="flex shrink-0 flex-wrap items-center gap-1.5 compact:max-w-full compact:shrink">
+          {plants && (
+            <div className="flex items-center gap-1" role="group" aria-label="Density">
+              {!mixing && <DensityButton name="One" on={density === null} onClick={() => engine.setDensity(null)} />}
+              {DENSITIES.map(({ id, name }) => <DensityButton key={id} name={name} on={density === id} onClick={() => engine.setDensity(id)} />)}
+            </div>
+          )}
           {!single && (
             <div className="flex items-center gap-1" role="group" aria-label="Brush size">
               <span className="mr-1 text-sm compact:hidden">Brush</span>

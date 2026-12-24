@@ -12,7 +12,7 @@ import type { HoleRating } from './HoleRating'
 import { TERRAINS } from './Landforms'
 import { courtHalf, isHunt, isRide, placeOf, spotsOf } from './levels'
 import type { TerrainManager } from './TerrainManager'
-import { GRID, OBJECT_DEFS, Surface, TREE_TYPES, isCourt, isLodging } from './types'
+import { GRID, OBJECT_DEFS, Surface, TREE_TYPES, isCourt, isLodging, isPaved } from './types'
 import type { Archetype, BuildingDef, Category, Hole, Need, ObjectType, PlacedObject, Tile, TileRect } from './types'
 import { indoors, outdoors, turnout, weatherAt } from './Weather'
 import type { Weather } from './Weather'
@@ -25,7 +25,7 @@ const STEPS = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, 
 const ROUTES_PER_FRAME = 5
 /** Corner to corner drop on one tile that nobody will climb. */
 const CLIFF = 1.15
-const TREES: ObjectType[] = [...TREE_TYPES, 'flowers', 'feeder']
+const TREES: ObjectType[] = [...TREE_TYPES, 'flowers', 'feeder', 'shrub', 'grasses', 'boulder', 'wildflowers', 'bench', 'lantern', 'topiary', 'urn', 'statue']
 
 /** A* over the map. Slopes, woods and sand cost more, and cliffs, water and buildings are closed. */
 export class PathFinder {
@@ -57,7 +57,7 @@ export class PathFinder {
 
   speedAt(x: number, z: number): number {
     const s = this.terrain.inBounds(x, z) ? this.terrain.tileSurface(x, z) : Surface.Grass
-    return s === Surface.CartPath ? WALK_SPEED.cart : s === Surface.Path || s === Surface.Pier ? WALK_SPEED.path : WALK_SPEED.grass
+    return s === Surface.Road ? WALK_SPEED.road : s === Surface.CartPath ? WALK_SPEED.cart : s === Surface.Path || s === Surface.Pier ? WALK_SPEED.path : WALK_SPEED.grass
   }
 
   /** The way to any tile of an area. Null means wait for a turn, and an empty list means there is no way. */
@@ -158,7 +158,7 @@ export class PathFinder {
     const corners = this.terrain.corners(x, z)
     const drop = Math.max(...corners) - Math.min(...corners)
     if (drop > CLIFF) return Infinity
-    const footing = s === Surface.CartPath ? 0.45 : s === Surface.Path ? 0.67 : s === Surface.Rough || s === Surface.Bunker || s === Surface.Beach ? 1.6 : 1.2
+    const footing = s === Surface.CartPath || s === Surface.Road ? 0.45 : s === Surface.Path ? 0.67 : s === Surface.Rough || s === Surface.Bunker || s === Surface.Beach ? 1.6 : 1.2
     return footing + Math.max(0, drop - 0.3) * 2 + (o && TREES.includes(o.type) ? 3 : 0)
   }
 }
@@ -829,10 +829,11 @@ export class AgentManager {
     const tileX = Math.min(GRID - 1, Math.floor(g.x))
     const tileZ = Math.min(GRID - 1, Math.floor(g.z))
     const surface = this.terrain.tileSurface(tileX, tileZ)
-    const paved = surface === Surface.Path || surface === Surface.CartPath || surface === Surface.Pier
-    g.pose = surface === Surface.CartPath && g.moving ? 'cart' : g.moving ? 'walk' : 'stand'
+    const paved = isPaved(surface)
+    const driven = surface === Surface.CartPath || surface === Surface.Road
+    g.pose = driven && g.moving ? 'cart' : g.moving ? 'walk' : 'stand'
     const moved = Math.hypot(g.x - x, g.z - z)
-    if (surface !== Surface.CartPath) g.energy = Math.max(0, g.energy - WALK_FATIGUE * dt)
+    if (!driven) g.energy = Math.max(0, g.energy - WALK_FATIGUE * dt)
     g.mood -= moved * (paved ? 0.01 : 0.045)
     if (g.sceneryJoy < 14) {
       const joy = this.scenery[tileZ * GRID + tileX] * moved * 0.05

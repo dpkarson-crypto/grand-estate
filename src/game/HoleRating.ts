@@ -56,7 +56,7 @@ export function rateHole(hole: Hole, terrain: TerrainManager, course: CourseMana
       if (s === Surface.Bunker) bunkers++
       if (terrain.tileHeight(x, z) < 0 && s !== Surface.Pier) water++
       const o = course.objectAt({ x, z })
-      if (o && (isTree(o.type) || o.type === 'flowers')) trees++
+      if (o && (isTree(o.type) || o.type === 'flowers' || o.type === 'shrub')) trees++
     }
   }
 

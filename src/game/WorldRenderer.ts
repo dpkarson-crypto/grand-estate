@@ -37,7 +37,7 @@ import { PeopleRenderer } from './PeopleRenderer'
 import { padelPanes } from './sportMeshes'
 import { glowMaterial, skyMaterial, surfacePalette, terrainMaterial, waterMaterial } from './shaders'
 import type { TerrainUniforms } from './shaders'
-import { CLUBS, GRID, OBJECT_DEFS, Surface, VERTS, isSlip, isTree } from './types'
+import { CLUBS, GRID, OBJECT_DEFS, Surface, VERTS, isPaved, isSlip, isTree, isWild } from './types'
 import type { Hole, PlacedObject, Tile, TileRect } from './types'
 
 /** The map is seen from higher up as it zooms out. */
@@ -48,7 +48,7 @@ const MAX_ZOOM = 88
 const FURTHEST = 210
 const FOCUS_HEIGHT = 1
 const BALL_RADIUS = 0.085
-const MAX_CURSOR_TILES = 40
+const MAX_CURSOR_TILES = 100
 const MAX_FLOATERS = 14
 /** The golfer in a round is drawn larger, to suit the size of the ball. */
 const GOLFER_SCALE = 2
@@ -148,6 +148,9 @@ export class WorldRenderer {
 
   /** See-through model of the building about to go up. */
   private readonly ghost = new THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertMaterial>(new THREE.BufferGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, transparent: true, opacity: 0.72 }))
+  /** Tiles about to be paved or planted. */
+  private readonly marks = new THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.62, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }))
+  private marked: Tile[] | null = null
   private readonly cursor: THREE.LineSegments<THREE.BufferGeometry, THREE.LineBasicMaterial>
   /** One mesh for each type and level in use, built the first time it is needed. Keys are `type/level`. */
   private readonly instanced = new Map<string, THREE.InstancedMesh>()
@@ -266,6 +269,10 @@ export class WorldRenderer {
     this.ghost.visible = false
     this.ghost.renderOrder = 4
     this.scene.add(this.ghost)
+    this.marks.visible = false
+    this.marks.frustumCulled = false
+    this.marks.renderOrder = 3
+    this.scene.add(this.marks)
 
     this.piers = this.addInstanced(pierGeometry(), 16)
     this.scene.add(this.rain, this.scaffolds)
@@ -526,7 +533,7 @@ export class WorldRenderer {
 
   /** Show a building where it would stand, red where it does not fit. Moving the cursor puts it away. */
   setGhost(o: PlacedObject, fits: boolean): void {
-    if (o.type === 'pin' || isTree(o.type)) return
+    if (o.type === 'pin' || isTree(o.type) || isWild(o.type)) return
     const { geometry } = this.modelOf(o.type, 1)
     this.ghost.geometry = geometry
     this.ghost.material.color.set(fits ? '#ffffff' : '#ff6a55')
@@ -536,8 +543,27 @@ export class WorldRenderer {
     this.ghost.visible = true
   }
 
+  /** Colour in tiles on the ground. Moving the cursor puts them away. Pass the same list again to keep it cheap. */
+  setMarks(tiles: Tile[], color: string): void {
+    this.marks.visible = tiles.length > 0
+    this.marks.material.color.set(color)
+    if (tiles === this.marked) return
+    this.marked = tiles
+    const pos = new Float32Array(tiles.length * 18)
+    let n = 0
+    for (const { x, z } of tiles) {
+      for (const [dx, dz] of [[0, 0], [0, 1], [1, 0], [1, 0], [0, 1], [1, 1]]) {
+        pos[n++] = x + dx
+        pos[n++] = Math.max(this.terrain.vertexHeight(x + dx, z + dz), 0) + 0.04
+        pos[n++] = z + dz
+      }
+    }
+    this.marks.geometry.dispose()
+    this.marks.geometry = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(pos, 3))
+  }
+
   setCursor(area: TileRect | Tile[] | null, tone: CursorTone = 'neutral'): void {
-    this.ghost.visible = false
+    this.ghost.visible = this.marks.visible = false
     this.cursor.visible = area !== null
     if (!area) return
     const tiles = Array.isArray(area) ? area : [...tilesIn(area)]
@@ -748,7 +774,7 @@ export class WorldRenderer {
     }
     for (const id of sites.keys()) {
       const o = this.course.objects.get(id)
-      if (!o || o.type === 'pin' || isTree(o.type)) continue
+      if (!o || o.type === 'pin' || isTree(o.type) || isWild(o.type)) continue
       const [w, d] = OBJECT_DEFS[o.type].size
       const mesh = new THREE.Mesh(scaffoldGeometry(w, d, Math.max(0.4, modelHeight(this.modelOf(o.type, o.level ?? 1).geometry) - 0.25)), this.scaffoldMaterial)
       mesh.position.copy(this.positionOf(o))
@@ -894,7 +920,7 @@ export class WorldRenderer {
     const m = new THREE.Matrix4()
     let lamps = 0
     let pools = 0
-    const paved = this.terrain.surfaces.reduce((sum, s) => sum + (s === Surface.Pier || s === Surface.Path || s === Surface.CartPath ? 1 : 0), 0)
+    const paved = this.terrain.surfaces.reduce((sum, s) => sum + (isPaved(s as Surface) ? 1 : 0), 0)
     makeRoom(this.lanterns, paved)
     makeRoom(this.pools, paved + this.course.objects.size)
     const pool = (x: number, y: number, z: number, radius: number) => {
@@ -904,7 +930,9 @@ export class WorldRenderer {
       for (let x = 0; x < GRID; x++) {
         const s = this.terrain.tileSurface(x, z)
         const pier = s === Surface.Pier
-        if ((!pier && s !== Surface.Path && s !== Surface.CartPath) || (x * 2 + z * 3) % 5 || this.course.objectAt({ x, z })) continue
+        // Street lamps stand along the edge of a road, not down the middle.
+        if (s === Surface.Road && x && z && this.terrain.tileSurface(x - 1, z) === s && this.terrain.tileSurface(x, z - 1) === s) continue
+        if (!isPaved(s) || (x * 2 + z * 3) % 5 || this.course.objectAt({ x, z })) continue
         // Stand at the corner, out of the way of anyone walking through.
         const y = pier ? this.terrain.deckHeight(x, z) : this.terrain.heightAt(x + 0.1, z + 0.1)
         if (!pier && y < 0.05) continue
@@ -937,13 +965,13 @@ export class WorldRenderer {
     this.flags.length = 0
     const counts = new Map<THREE.InstancedMesh, number>()
     for (const o of this.course.objects.values()) {
-      if (isTree(o.type) || o.type === 'pin') continue
+      if (isTree(o.type) || isWild(o.type) || o.type === 'pin') continue
       const mesh = this.modelOf(o.type, this.course.levelOf(o))
       counts.set(mesh, (counts.get(mesh) ?? 0) + 1)
     }
     for (const [mesh, n] of counts) makeRoom(mesh, n)
     for (const o of this.course.objects.values()) {
-      if (isTree(o.type)) continue
+      if (isTree(o.type) || isWild(o.type)) continue
       const p = this.positionOf(o)
       if (o.type === 'pin') {
         const pin = this.pinKit.root.clone()

@@ -5,11 +5,11 @@ import type { TerrainManager } from './TerrainManager'
 import { bushGeometry, cactusGeometry, foliageMaterial, foliageShadow, oakGeometry, palmGeometry, pineGeometry, tuftGeometry } from './foliage'
 import { makeRoom } from './instances'
 import { modelMaterial, part } from './modelParts'
-import { GRID, Surface, TREE_TYPES, isTree } from './types'
-import type { TreeType } from './types'
+import { GRID, Surface, TREE_TYPES, isTree, isWild } from './types'
+import type { PlacedObject, TreeType } from './types'
 
 const TREES: Record<TreeType, (light?: boolean) => THREE.BufferGeometry> = { pine: pineGeometry, palm: palmGeometry, oak: oakGeometry, cactus: cactusGeometry }
-const LIMITS = { tufts: 14000, bushes: 3400, reeds: 5000, rocks: 2600 }
+const LIMITS = { tufts: 14000, bushes: 6400, reeds: 6500, rocks: 3800 }
 type Scatter = keyof typeof LIMITS
 /** How far past the map trees are drawn. */
 const FOREST = 64
@@ -35,6 +35,8 @@ export class Flora {
   private readonly terrain: TerrainManager
   private readonly course: CourseManager
   private planted: Tree[] = []
+  /** Shrubs, grasses and boulders the player put down. */
+  private beds: PlacedObject[] = []
   private wild: Tree[] = []
   private wildOf: unknown = null
   private readonly density: number
@@ -67,7 +69,9 @@ export class Flora {
     const { course, terrain } = this
     if (this.wildOf !== terrain.land) this.growWild()
     this.planted = []
+    this.beds = []
     for (const o of course.objects.values()) {
+      if (isWild(o.type)) this.beds.push(o)
       if (!isTree(o.type)) continue
       // The object id gives each tree a stable size and heading.
       const vary = (o.id * 0.618034) % 1
@@ -155,6 +159,39 @@ export class Flora {
     const share = Math.min(1, 4200 / Math.max(1, (x1 - x0) * (z1 - z0)) + 0.04)
     // From high up their shadows are too small to see.
     this.scatter.bushes.castShadow = this.scatter.rocks.castShadow = drawn.full
+    // What the player planted comes first, so it is never thinned out.
+    for (const o of this.beds) {
+      if (o.x < x0 || o.x > x1 || o.z < z0 || o.z > z1) continue
+      const roll = (k: number) => {
+        const v = Math.sin(o.x * 127.1 + o.z * 311.7 + k * 74.7) * 43758.5453
+        return v - Math.floor(v)
+      }
+      const [cx, cz] = [o.x + 0.5, o.z + 0.5]
+      if (o.type === 'shrub') {
+        const warm = roll(1)
+        const size = 0.85 + roll(2) * 0.45
+        const [dx, dz] = [(roll(3) - 0.5) * 0.3, (roll(4) - 0.5) * 0.3]
+        if (desert) tint.setRGB(1 + warm * 0.3, 0.92 + warm * 0.1, 0.62)
+        else tint.setRGB(0.62 + warm * 0.4, 0.74 + warm * 0.14, 0.5)
+        add('bushes', cx + dx, cz + dz, size, size * (0.85 + roll(5) * 0.3), roll(6), tint)
+        if (roll(7) < 0.6) add('bushes', cx - dx * 1.6, cz - dz * 1.6, size * 0.62, size * 0.55, roll(8), tint)
+      } else if (o.type === 'grasses') {
+        for (let i = 0; i < 6; i++) {
+          const dry = roll(i + 10)
+          const size = 0.34 + roll(i + 20) * 0.24
+          add('reeds', o.x + 0.15 + roll(i + 30) * 0.7, o.z + 0.15 + roll(i + 40) * 0.7, size * 0.8, size, roll(i + 50), tint.setRGB(0.52 + dry * 0.34, 0.5 + dry * 0.14, 0.34))
+        }
+      } else {
+        for (let i = 0; i < 3; i++) {
+          const size = i ? 0.22 + roll(i + 60) * 0.2 : 0.52 + roll(60) * 0.28
+          const grey = 1.35 + roll(i + 64) * 0.5
+          if (desert) tint.setRGB((stone.r / pale) * grey * 1.3, (stone.g / pale) * grey * 1.3, (stone.b / pale) * grey * 1.3)
+          else tint.setRGB(grey, grey * 0.99, grey * 0.97)
+          const [dx, dz] = i ? [(roll(i + 68) - 0.5) * 0.8, (roll(i + 72) - 0.5) * 0.8] : [0, 0]
+          add('rocks', cx + dx, cz + dz, size, size * (1.05 + roll(i + 76) * 0.45), roll(i + 80), tint, size * 0.1)
+        }
+      }
+    }
     for (let z = z0; z < z1; z++) {
       for (let x = x0; x < x1; x++) {
         const s = terrain.tileSurface(x, z)

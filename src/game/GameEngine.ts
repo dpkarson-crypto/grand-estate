@@ -26,7 +26,11 @@ import { GolfRound } from './GolfRound'
 import type { RoundPhase } from './GolfRound'
 import { TerrainManager } from './TerrainManager'
 import { CLUB_ORDER, GRID, OBJECT_DEFS, ROLES, Surface, isCourt, isLodging, isSlip, isTree } from './types'
-import type { BrushSize, Category, ClubId, Hole, PlacedObject, Result, Role, Tile, TileRect, Tool, Turn } from './types'
+import { layPaths, proposePaths, stopAt, wantsPath } from './PathPlanner'
+import type { PathProposal, Paving, Stop } from './PathPlanner'
+import { canScatter, scatterOver } from './Scatter'
+import type { Density, Mix } from './Scatter'
+import type { BrushSize, Category, ClubId, Hole, ObjectType, PlacedObject, Result, Role, Tile, TileRect, Tool, Turn } from './types'
 import { WorldRenderer } from './WorldRenderer'
 import { MatchGame, SkiGame, awardTrophy, skiLaunch } from './MiniGames'
 import type { MiniEvent, MiniGame, MiniView, MiniWorld } from './MiniGames'
@@ -208,12 +212,19 @@ export interface SailView {
 
 /** A building set out on the ground, waiting for the player to confirm it. */
 export interface PlanView {
-  name: string
+  title: string
+  note: string
+  hint: string
+  /** Everything it takes, with the path if one is added. */
   cost: number
   cash: number
-  /** Working days until it opens. */
-  hours: number
   turns: boolean
+  /** A path from the front door to the rest of the estate, where one is needed. */
+  link: { on: boolean; cost: number } | null
+  /** What the auto-connect tool would pave with, or null for other tools. */
+  paving: Paving | null
+  /** Only one place is being connected. */
+  single: boolean
   /** Why it cannot be built here, or null. */
   block: string | null
 }
@@ -224,6 +235,8 @@ export type Speed = 0 | 1 | 2 | 3
 export interface GameView {
   tool: Tool | null
   brush: BrushSize
+  /** How thickly plants and decor go down, or null for one at a time. */
+  density: Density | null
   turn: Turn
   speed: Speed
   chart: boolean
@@ -251,11 +264,12 @@ export interface GameView {
   play: PlayView | null
 }
 
+const money = (n: number) => `$${Math.round(n).toLocaleString('en-US')}`
 const SCULPT_REPEAT_MS = 90
 const AUTOSAVE_DELAY_MS = 600
 /** A second finger this soon after the first means a pinch, not an edit. */
 const PINCH_GRACE_MS = 300
-const BRUSHES: BrushSize[] = [1, 3, 5]
+const BRUSHES: BrushSize[] = [1, 3, 5, 9]
 const TDOCK_SIZE = 8
 const MAX_STEP_SECONDS = 0.1
 const VIEW_MS = 250
@@ -320,6 +334,11 @@ export class GameEngine {
   private mouseAims = false
   private tool: Tool | null = null
   private brush: BrushSize = 3
+  private density: Density | null = null
+  /** Offer a path with each new building. */
+  private linking = true
+  private paving: Paving = Surface.Path
+  private proposed: { key: string; paths: PathProposal } | null = null
   private notice: GameView['notice'] = null
   private noticeTimer = 0
   private view!: GameView
@@ -535,6 +554,45 @@ export class GameEngine {
     this.publish()
   }
 
+  /** Null plants one at a time. Mixes are always scattered. */
+  setDensity(density: Density | null): void {
+    this.density = density
+    this.publish()
+  }
+
+  setPaving(paving: Paving): void {
+    this.paving = paving
+    this.publish()
+  }
+
+  toggleLink(): void {
+    this.linking = !this.linking
+    this.publish()
+  }
+
+  /** What the tool in hand scatters, or null when it works another way. */
+  private get scatters(): { what: Mix | { object: ObjectType }; density: Density } | null {
+    const { tool } = this
+    if (tool?.kind === 'scatter') return { what: tool.mix, density: this.density ?? 'normal' }
+    return tool?.kind === 'place' && this.density && canScatter(tool.object) ? { what: { object: tool.object }, density: this.density } : null
+  }
+
+  /** The best paths for the auto-connect tool, or for a building that is set out. Worked out again only when something changes. */
+  private proposal(only?: Stop, planned?: TileRect): PathProposal {
+    const { terrain, course } = this
+    const paving = planned ? Surface.Path : this.paving
+    const key = JSON.stringify([course.version, terrain.surfaceVersion, terrain.heightVersion, paving, only, !!planned])
+    if (this.proposed?.key !== key) this.proposed = { key, paths: proposePaths(terrain, course, paving, only, planned) }
+    return this.proposed.paths
+  }
+
+  /** What auto-connect works on: one place or spot if the player picked it, or else everything. */
+  private get stop(): Stop | undefined {
+    if (!this.plan) return undefined
+    const o = this.course.objectAt(this.plan)
+    return o && OBJECT_DEFS[o.type].protected ? stopAt(this.course, o) : { rect: { ...this.plan, w: 1, d: 1 } }
+  }
+
   setSpeed(speed: Speed): void {
     this.speed = speed
     this.publish()
@@ -549,36 +607,57 @@ export class GameEngine {
   /** Build what is set out, and pay for it. */
   confirmPlan(): void {
     const { plan } = this
+    if (this.tool?.kind === 'connect') return this.buildPaths()
     const site = plan && this.siteAt(plan)
     if (!plan || !site) return
     if (site.block) return this.say(site.block)
     this.endStroke()
     const before = this.capture()
     const { cash } = this.economy.state
+    const path = site.link?.on ? site.link.tiles : []
     this.applyTool(plan, true)
     // The ground can still refuse, for example when levelling it would flood a neighbour.
-    if (this.economy.state.cash < cash) this.plan = null
+    if (this.economy.state.cash < cash) {
+      this.plan = null
+      if (path.length) this.economy.build(layPaths(this.terrain, this.course, Surface.Path, path) * surfaceCost(Surface.Path))
+    }
     this.recordEdit(before)
     this.publish()
   }
 
+  /** Pave what auto-connect proposes. */
+  private buildPaths(): void {
+    const view = this.planView()
+    if (!view) return
+    if (view.block) return this.say(view.block)
+    const { tiles, joined } = this.proposal(this.stop)
+    this.endStroke()
+    const before = this.capture()
+    this.economy.build(layPaths(this.terrain, this.course, this.paving, tiles) * surfaceCost(this.paving))
+    this.sound.play('knock')
+    this.recordEdit(before)
+    this.setTool(null)
+    this.say(joined === 1 ? 'Connected' : `${joined} places connected`)
+  }
+
   cancelPlan(): void {
+    if (this.tool?.kind === 'connect' && !this.plan) return this.setTool(null)
     this.plan = null
     this.publish()
   }
 
   /** Buildings and docks are set out first and built once confirmed. Trees, flowers, paint and earthworks go straight down. */
   private get confirms(): boolean {
-    return this.tool?.kind === 'tdock' || (this.tool?.kind === 'place' && OBJECT_DEFS[this.tool.object].protected)
+    return this.tool?.kind === 'tdock' || this.tool?.kind === 'connect' || (this.tool?.kind === 'place' && OBJECT_DEFS[this.tool.object].protected)
   }
 
   /** What building here would take, and what stands in the way. */
-  private siteAt(tile: Tile): { name: string; cost: number; hours: number; turn: Turn; turns: boolean; block: string | null } | null {
+  private siteAt(tile: Tile): { name: string; cost: number; hours: number; turn: Turn; turns: boolean; block: string | null; link: { on: boolean; cost: number; tiles: Tile[] } | null } | null {
     const { tool } = this
     if (tool?.kind === 'tdock') {
       const fits = connectedPiers(tDockTiles(tile, this.turn), this.terrain, this.course).length === TDOCK_SIZE
       const cost = TDOCK_SIZE * surfaceCost(Surface.Pier)
-      return { name: 'T-Dock', cost, hours: 0, turn: this.turn, turns: true, block: fits ? this.shortBy(cost) : 'Piers must connect to the shore or to another pier' }
+      return { name: 'T-Dock', cost, hours: 0, turn: this.turn, turns: true, link: null, block: fits ? this.shortBy(cost) : 'Piers must connect to the shore or to another pier' }
     }
     if (tool?.kind !== 'place') return null
     const def = OBJECT_DEFS[tool.object]
@@ -586,13 +665,41 @@ export class GameEngine {
     const fits = this.course.canPlace(tool.object, tile, turn)
     const stars = starsFor(tool.object)
     const block = !fits.ok ? fits.reason : this.economy.state.bestStars < stars ? `The ${def.name} opens at ${stars} stars of Club Prestige. Raise reviews and add amenities` : this.shortBy(def.cost)
-    return { name: def.name, cost: def.cost, hours: hoursToBuild(tool.object) * (1 - this.economy.boost.works), turn, turns: def.size[0] > 1 || def.size[1] > 1, block }
+    let link = null
+    if (fits.ok && tile === this.plan && tool.object !== 'tee' && wantsPath(tool.object)) {
+      const rect = this.course.footprint(tool.object, tile, turn)
+      const { tiles, cost } = this.proposal({ rect, turn }, rect)
+      // A path never stands in the way of a building the player can pay for.
+      if (tiles.length && !this.shortBy(def.cost + cost)) link = { on: this.linking, cost, tiles }
+    }
+    return { name: def.name, cost: def.cost, link, hours: hoursToBuild(tool.object) * (1 - this.economy.boost.works), turn, turns: def.size[0] > 1 || def.size[1] > 1, block }
   }
 
   private planView(): PlanView | null {
     if (this.round || this.sail || this.mini) this.plan = null
+    const { cash } = this.economy.state
+    if (this.tool?.kind === 'connect') {
+      if (this.round || this.sail || this.mini) return null
+      const { tiles, cost, joined, cutOff, cleared, hub } = this.proposal(this.stop)
+      const single = this.plan !== null
+      const block = !hub ? 'Build a Clubhouse first, so there is somewhere to connect to'
+        : !joined ? (cutOff ? 'No path can reach it. Water, cliffs or buildings are in the way' : single ? 'This is already connected' : 'Every place is already connected')
+        : this.shortBy(cost)
+      const extras = [`${tiles.length} ${tiles.length === 1 ? 'tile' : 'tiles'}`, cleared && `clears ${cleared} ${cleared === 1 ? 'plant' : 'plants'}`, joined && cutOff && `${cutOff} cannot be reached`].filter(Boolean)
+      return {
+        title: single ? 'Connect this place?' : joined ? `Connect ${joined} ${joined === 1 ? 'place' : 'places'}?` : 'Auto-connect', note: `${extras.join(', ')}. ${money(cash - cost)} left after paying`,
+        hint: 'Click one place or spot to connect only that.', cost, cash, turns: false, link: null, paving: this.paving, single, block,
+      }
+    }
     const site = this.plan && this.siteAt(this.plan)
-    return site && { name: site.name, cost: site.cost, cash: this.economy.state.cash, hours: site.hours, turns: site.turns, block: site.block }
+    if (!site) return null
+    const { hours, link } = site
+    const cost = site.cost + (link?.on ? link.cost : 0)
+    const time = hours <= 0 ? 'Opens at once' : hours < 24 ? `${Math.round(hours)} hours to build` : `${Math.round((hours / 24) * 10) / 10} days to build`
+    return {
+      title: `Build ${site.name} here?`, note: `${time}. ${money(cash - cost)} left after paying`, hint: 'Click another spot to move it. Nothing is paid until you press Build.',
+      cost, cash, turns: site.turns, link: link && { on: link.on, cost: link.cost }, paving: null, single: false, block: site.block,
+    }
   }
 
   /** Turn the next building a quarter clockwise. */
@@ -964,6 +1071,7 @@ export class GameEngine {
     const { land, heights, surfaces, objects, economy } = state
     const on = new Map<number, boolean>()
     for (const o of objects) {
+      if (!isTree(o.type) && !OBJECT_DEFS[o.type].protected) continue
       const [w, d] = sizeOf(o.type, o.turn)
       for (let z = o.z; z < o.z + d; z++) for (let x = o.x; x < o.x + w; x++) on.set(z * GRID + x, isTree(o.type))
     }
@@ -1009,7 +1117,7 @@ export class GameEngine {
 
   /** Point the camera at the buildings, or at good open ground when there are none. */
   private showResort(jump = false): void {
-    const built = [...this.course.objects.values()].filter((o) => !isTree(o.type)).map((o) => this.course.centerOf(o))
+    const built = [...this.course.objects.values()].filter((o) => OBJECT_DEFS[o.type].protected).map((o) => this.course.centerOf(o))
     const mean = (k: 'x' | 'z') => built.reduce((sum, c) => sum + c[k], 0) / built.length
     const { x, z } = built.length ? { x: mean('x'), z: mean('z') } : this.terrain.clearing()
     this.renderer.lookAt(x, z, 34)
@@ -1494,6 +1602,13 @@ export class GameEngine {
       this.renderer.setCursor(this.course.rectOf(chosen), 'valid')
       return
     }
+    if (this.tool?.kind === 'connect') {
+      const spot = this.touchMode === 'place' ? this.hover : (this.plan ?? this.hover)
+      const o = spot && this.course.objectAt(spot)
+      this.renderer.setCursor(o && OBJECT_DEFS[o.type].protected ? this.course.rectOf(o) : spot && this.terrain.brush(spot, 1), this.plan ? 'valid' : 'neutral')
+      this.renderer.setMarks(this.proposal(this.stop).tiles, '#ffd34d')
+      return
+    }
     // A finger lining up a new spot takes over from the last one.
     const hover = this.touchMode === 'place' ? (this.hover ?? this.plan) : (this.plan ?? this.hover)
     if (!hover) {
@@ -1501,12 +1616,21 @@ export class GameEngine {
       return
     }
     const tool = this.tool
+    const scatters = this.scatters
+    if (scatters) {
+      const area = this.brushRect(hover)
+      const picks = scatterOver(this.terrain, this.course, area, scatters.what, scatters.density)
+      this.renderer.setCursor(area, picks.length ? 'valid' : 'neutral')
+      this.renderer.setMarks(picks.map((p) => p.tile), '#c8f08a')
+      return
+    }
     const site = this.siteAt(hover)
     if (tool?.kind === 'place' && site) {
       const area = this.course.footprint(tool.object, hover, site.turn)
       const fits = this.course.canPlace(tool.object, hover, site.turn).ok
       this.renderer.setCursor(area, fits ? 'valid' : 'invalid')
       if (this.confirms) this.renderer.setGhost({ id: -1, type: tool.object, x: area.x, z: area.z, turn: site.turn }, fits)
+      if (site.link?.on) this.renderer.setMarks(site.link.tiles, '#ffd34d')
     } else if (tool?.kind === 'tdock') {
       const tiles = tDockTiles(hover, this.turn)
       this.renderer.setCursor(tiles, connectedPiers(tiles, this.terrain, this.course).length === TDOCK_SIZE ? 'valid' : 'invalid')
@@ -1555,6 +1679,22 @@ export class GameEngine {
       const changed = this.terrain.paint(this.brushRect(tile), tool.surface)
       this.economy.build(changed * surfaceCost(tool.surface))
       if (changed) this.sound.play('pop', 0.35)
+    } else if (tool.kind === 'connect') {
+      return
+    } else if (this.scatters) {
+      const { what, density } = this.scatters
+      const picks = scatterOver(this.terrain, this.course, this.brushRect(tile), what, density)
+      let spent = 0
+      for (const { tile: spot, type, turn } of picks) {
+        const { cost } = OBJECT_DEFS[type]
+        if (!this.afford(spent + cost)) break
+        if (this.course.place(type, spot, turn).ok) spent += cost
+      }
+      this.economy.build(spent)
+      if (spent) this.sound.play('pop', 0.5)
+      else if (first && !picks.length) this.say('There is no more room here at this density. Paths, golf turf, water and buildings are kept clear')
+    } else if (tool.kind === 'scatter') {
+      return
     } else if (tool.kind === 'bulldoze') {
       this.clearArea(this.brushRect(tile))
     } else {
@@ -1890,11 +2030,11 @@ export class GameEngine {
       else if (CLUB_ORDER[Number(key) - 1]) this.setClub(CLUB_ORDER[Number(key) - 1])
       return
     }
-    if (key === 'enter' && this.plan && !document.activeElement?.closest('[data-plan]')) {
+    if (key === 'enter' && this.view.plan && !document.activeElement?.closest('[data-plan]')) {
       // Keep Enter from also pressing the toolbar button that was clicked last.
       e.preventDefault()
       if (!e.repeat) this.confirmPlan()
-    } else if (key === 'escape' && this.plan) this.cancelPlan()
+    } else if (key === 'escape' && this.view.plan) this.cancelPlan()
     else if (key === 'escape') this.setTool(null)
     else if (key === 'r' && !e.repeat) this.turnBuilding()
     else if (BRUSHES[Number(key) - 1]) this.setBrush(BRUSHES[Number(key) - 1])
@@ -2043,6 +2183,7 @@ export class GameEngine {
       shelf: [...this.economy.state.shelf],
       tool: this.tool,
       brush: this.brush,
+      density: this.density,
       holes: this.course.holes.map((h) => {
         const { quality, tip } = this.agents.ratingOf(h.id)
         return { ...h, quality, tip, condition: Math.round(this.economy.conditionOf(h.id)), fee: this.holeFee(h.id) }

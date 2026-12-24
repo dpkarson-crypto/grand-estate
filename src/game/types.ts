@@ -1,5 +1,6 @@
 /** Shared data types and object rules. No Three.js or React imports belong here. */
 import { CATALOG_TYPES, catalogEntry } from './catalog'
+import type { Mix } from './Scatter'
 import type { CatalogType } from './catalog'
 import { COST, STANDING, SURFACE_COST, TRADE } from './GameBalanceConfig'
 
@@ -24,6 +25,7 @@ export const Surface = {
   Pier: 7,
   CartPath: 8,
   Dirt: 9,
+  Road: 10,
 } as const
 export type Surface = (typeof Surface)[keyof typeof Surface]
 
@@ -56,7 +58,11 @@ export const SURFACES: Record<Surface, SurfaceDef> = {
   [Surface.Pier]: { name: 'Marina Pier', color: '#a9743f', cost: SURFACE_COST.Pier, rollDrag: 1.2, bounce: 0.5, grip: 0.85, liePower: cleanLie },
   [Surface.CartPath]: { name: 'Golf Cart Path', color: '#8b8f94', cost: SURFACE_COST.CartPath, rollDrag: 0.8, bounce: 0.65, grip: 0.92, liePower: cleanLie },
   [Surface.Dirt]: { name: 'Bare Earth', color: '#c08a58', cost: SURFACE_COST.Dirt, rollDrag: 3.6, bounce: 0.36, grip: 0.5, liePower: { wood: 0.7, iron: 0.85, wedge: 0.92, putter: 0.55 } },
+  [Surface.Road]: { name: 'Estate Road', color: '#54575d', cost: SURFACE_COST.Road, rollDrag: 0.8, bounce: 0.65, grip: 0.92, liePower: cleanLie },
 }
+
+/** Built to be walked or driven on. */
+export const isPaved = (s: Surface) => s === Surface.Path || s === Surface.CartPath || s === Surface.Road || s === Surface.Pier
 
 export type Category = 'golf' | 'food' | 'shop' | 'leisure' | 'rooms' | 'marina' | 'racket' | 'beach' | 'hunting'
 export const CATEGORY_NAMES: Record<Category, string> = {
@@ -79,7 +85,13 @@ export const TREE_TYPES: TreeType[] = ['pine', 'palm', 'oak', 'cactus']
 export const isTree = (t: ObjectType | undefined): t is TreeType => (TREE_TYPES as (string | undefined)[]).includes(t)
 
 /** The first buildings, and everything that is not a building. The rest are in the catalogue. */
+/** Plants and rocks that are drawn with the countryside rather than as models. */
+export type WildType = 'shrub' | 'grasses' | 'boulder'
+export const isWild = (t: ObjectType | undefined): t is WildType => t === 'shrub' || t === 'grasses' || t === 'boulder'
+export type DecorType = 'wildflowers' | 'bench' | 'lantern' | 'topiary' | 'urn' | 'statue'
+
 export type CoreType =
+  | WildType | DecorType
   | 'tee' | 'pin' | TreeType | 'flowers' | 'fountain'
   | 'clubhouse' | 'proshop' | 'restaurant' | 'beachbar' | 'hotel' | 'cottage' | 'villa' | 'pool' | 'spa' | 'gate' | 'shed'
   | 'yachtclub' | 'slipsmall' | 'slipmedium' | 'slipsuper' | 'fueldock' | 'buoy'
@@ -163,6 +175,15 @@ const CORE_DEFS: Record<CoreType, ObjectDef> = {
   oak: { ...small, name: 'Oak Tree', cost: COST.oak, height: 1.5, scenery: 1 },
   cactus: { ...small, name: 'Saguaro Cactus', cost: COST.cactus, height: 1.1, scenery: 1 },
   flowers: { ...small, name: 'Flower Bed', cost: COST.flowers, scenery: 3 },
+  shrub: { ...small, name: 'Shrub', cost: COST.shrub, scenery: 1 },
+  grasses: { ...small, name: 'Long Grasses', cost: COST.grasses, scenery: 1 },
+  boulder: { ...small, name: 'Boulders', cost: COST.boulder, scenery: 1 },
+  wildflowers: { ...small, name: 'Wild Flowers', cost: COST.wildflowers, scenery: 2 },
+  bench: { ...small, name: 'Garden Bench', cost: COST.bench, scenery: 1 },
+  lantern: { ...small, name: 'Garden Lantern', cost: COST.lantern, scenery: 1 },
+  topiary: { ...small, name: 'Topiary', cost: COST.topiary, scenery: 2 },
+  urn: { ...small, name: 'Flower Urn', cost: COST.urn, scenery: 2 },
+  statue: { ...small, name: 'Statue', cost: COST.statue, scenery: 5 },
   fountain: { ...large, name: 'Fountain', size: [2, 2], cost: COST.fountain, height: 0.8, scenery: 8 },
   gate: { ...large, name: 'Resort Entrance Gate', size: [3, 1], cost: COST.gate, height: 0, scenery: 3, standing: STANDING.gate, walkable: true },
   shed: { ...large, name: 'Staff Maintenance Shed', size: [2, 2], cost: COST.shed, height: 1.1 },
@@ -243,13 +264,17 @@ export interface TileRect extends Tile {
 }
 
 export type SculptOp = 'raise' | 'lower' | 'flatten' | 'smooth' | 'dredge'
-export type BrushSize = 1 | 3 | 5
+export type BrushSize = 1 | 3 | 5 | 9
 
 export type Tool =
   | { kind: 'sculpt'; op: SculptOp }
   | { kind: 'paint'; surface: Surface }
   | { kind: 'place'; object: ObjectType }
   | { kind: 'tdock' }
+  /** Plants a mix over the brush. */
+  | { kind: 'scatter'; mix: Mix }
+  /** Proposes paths between places. */
+  | { kind: 'connect' }
   | { kind: 'bulldoze' }
 
 export type ClubId = 'driver' | 'iron' | 'wedge' | 'putter'

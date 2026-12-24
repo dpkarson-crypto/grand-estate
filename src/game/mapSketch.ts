@@ -1,7 +1,7 @@
 import { landform, treeAt } from './Landforms'
 import type { Land } from './Landforms'
 import { TERRAINS } from './Landforms'
-import { GRID, Surface } from './types'
+import { GRID, Surface, isPaved } from './types'
 
 /** A small map kept as text, one letter for each dot, for the resort list and the land picker. */
 
@@ -25,7 +25,7 @@ export function sketch(size: number, snow: number, look: (x: number, z: number) 
       const { height: h, surface: s, tree, built } = spots[z * size + x]
       const west = spots[z * size + Math.max(0, x - 1)].height
       const north = spots[Math.max(0, z - 1) * size + x].height
-      const mark = s === Surface.Pier || built || s === Surface.Path || s === Surface.CartPath ? Mark.Built
+      const mark = built || isPaved(s) ? Mark.Built
         : h < -1 ? Mark.Deep : h < 0 ? Mark.Shallow : tree ? Mark.Trees
         : s === Surface.Fairway || s === Surface.Green ? Mark.Lawn : s === Surface.Beach || s === Surface.Bunker ? Mark.Sand
         : h > snow ? Mark.Snow : h > snow - 2.4 ? Mark.Rock : s === Surface.Dirt ? Mark.Dirt : Mark.Grass
