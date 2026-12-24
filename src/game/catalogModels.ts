@@ -1097,6 +1097,40 @@ export const CATALOG_MODELS: Record<CatalogType, Build> = {
     ring(p, 0.12, 0.035, '#d8463c', 0.9, 0.6, 0.44, [0, 0, 0])
     anchor(p, -1.25, 0.82)
   },
+  boatel: (p, l) => {
+    house(p, { ...marina, wall: '#dfe8ea', roof: '#2a7f96' }, 4, 3, l, { front: 0.05, sign: marina.accent, ground: PAVING })
+    // Boats racked two high on either side of the path.
+    for (const s of [-1, 1]) {
+      for (const x of [0.62, 1.78]) for (const z of [0.55, 1.2]) block(p, 0.05, 1.15, 0.05, '#2f6fd0', s * x, 0.62, z)
+      for (const y of [0.24, 0.76]) for (const z of [0.55, 1.2]) block(p, 1.2, 0.04, 0.05, '#2f6fd0', s * 1.2, y, z)
+      for (const [i, x] of [0.92, 1.48].entries()) for (const y of [0, 1]) {
+        const hull: Parts = []
+        boat(hull, s * x, 0.87, 0.92, [WHITE, '#d8463c', '#1d3f66', '#f2b632'][(i + y * 2 + (s > 0 ? 1 : 0)) % 4])
+        p.push(...hull.map((g) => g.translate(0, 0.1 + y * 0.52, 0)))
+      }
+    }
+  },
+  keepershouse: (p, l) => {
+    plot(p, 3, 3, LAWN)
+    const st: Style = { ...marina, wall: WHITE, kind: 'gable', roof: '#c9301f' }
+    const top = wing(p, st, { w: 1.7, d: 1.2, x: -0.45, z: -0.5, n: l > 1 ? 2 : 1, balcony: l > 1 })
+    chimney(p, -1, -0.5, top + 0.12)
+    porch(p, st, -0.45, 0.1, 1.5, 0.4)
+    // Its own light, taller at each level.
+    const n = 3 + l
+    for (let i = 0; i < n; i++) drum(p, 0.34 - i * 0.022, 0.34, i % 2 ? '#c9301f' : WHITE, 0.92, 0.22 + i * 0.34, -0.55, 0.34 - (i + 1) * 0.022, 18)
+    const y = 0.05 + n * 0.34
+    drum(p, 0.3, 0.05, STEEL, 0.92, y + 0.02, -0.55, 0.3, 16)
+    ring(p, 0.29, 0.01, WHITE, 0.92, y + 0.15, -0.55)
+    drum(p, 0.14, 0.26, GLASS, 0.92, y + 0.17, -0.55, 0.14, 12)
+    drum(p, 0.07, 0.2, LAMP, 0.92, y + 0.17, -0.55, 0.07, 10)
+    dome(p, 0.18, l > 2 ? GOLD : '#c9301f', 0.92, y + 0.3, -0.55)
+    fence(p, 0, 0.35, 2.8, 2.1, 0.22, WHITE, 0.6)
+    blooms(p, -0.9, 0.95, 0.8, 0.4)
+    bench(p, 0.8, 0.9, 0.5)
+    if (l > 1) pond(p, 0.75, 0.45, 0.26)
+    if (l > 2) for (const s of [-1, 1]) topiary(p, s * 0.45, 1.25, 0.45)
+  },
   sailingschool: (p) => {
     house(p, marina, 3, 2, 1, { front: -0.05, sign: marina.accent, ground: DECK })
     for (const [x, c] of [[-0.95, '#d8463c'], [-0.3, '#2f6fd0'], [0.5, '#f2b632']] as const) {
@@ -1124,6 +1158,149 @@ export const CATALOG_MODELS: Record<CatalogType, Build> = {
     for (const [x, h] of [[-0.6, 0.5], [-0.35, 0.36], [-0.1, 0.42]]) p.push(part(new THREE.SphereGeometry(0.07, 10, 6).scale(0.7, h / 0.14, 0.5), '#7f97a8', { at: [x, 0.8 - h / 2, 0.55] }))
     rows(4, 0.4, 0.75, (x) => block(p, 0.012, 1, 0.012, '#26292d', x, 0.5, 0.35, [-0.15, 0, 0]))
     crate(p, 0.65, 0.65)
+  },
+  submarine: (p, l) => {
+    plot(p, 3, 3, DECK)
+    water(p, 0, 0.5, 2.7, 1.6)
+    const sub = (x: number, z: number, s: number, color: string) => {
+      p.push(part(new THREE.SphereGeometry(0.27 * s, 18, 12).scale(2.7, 1, 1), color, { at: [x, 0.25, z] }))
+      drum(p, 0.14 * s, 0.3 * s, color, x + 0.05, 0.25 + 0.33 * s, z, 0.12 * s, 14)
+      block(p, 0.5 * s, 0.03, 0.26 * s, WHITE, x, 0.26 + 0.25 * s, z)
+      block(p, 0.02, 0.24 * s, 0.02, STEEL, x + 0.05, 0.25 + 0.58 * s, z)
+      block(p, 0.09, 0.035, 0.035, STEEL, x + 0.085, 0.25 + 0.7 * s, z)
+      for (const side of [-1, 1]) for (const d of [-0.36, -0.12, 0.12, 0.36]) {
+        p.push(part(cylinder(0.055 * s, 0.055 * s, 0.03, 12), GLASS, { turn: [Math.PI / 2, 0, 0] }).translate(x + d * s, 0.29, z + side * 0.262 * s * Math.sqrt(1 - (d / 0.75) ** 2)))
+      }
+      ring(p, 0.1 * s, 0.022, '#d8463c', x - 0.74 * s, 0.25, z, [0, Math.PI / 2, 0])
+    }
+    sub(0.1, 0.72, 1, '#f2b632')
+    if (l > 1) sub(-0.15, 0.08, 0.72, '#e0632a')
+    const top = wing(p, { ...marina, wall: '#2a7f96' }, { w: 2.4, d: 0.72, z: -0.95, n: l > 2 ? 2 : 1, roof: 'flat', shopfront: true })
+    sign(p, 0, 0.68, -0.56, 0.9, '#f2b632')
+    if (l > 2) dome(p, 0.4, GLASS, 0, top, -0.95)
+    for (const s of [-1, 1]) flag(p, s * 1.36, 1.36, 0.85, s < 0 ? '#f2b632' : '#1d3f66')
+    ring(p, 0.12, 0.035, '#d8463c', 1.3, 0.2, -0.45, [0.3, 0, 0])
+  },
+  paddlesteamer: (p, l) => {
+    // Bow to the north, wheel at the stern. The water is at y = 0.
+    const hull = new THREE.CylinderGeometry(0.8, 0.62, 0.5, 26, 1)
+    p.push(part(hull.clone().scale(1, 1, 1.3), '#1d3f66', { at: [0, 0.1, -1.75] }))
+    block(p, 1.6, 0.34, 3.9, '#1d3f66', 0, 0.18, 0.2)
+    block(p, 1.36, 0.2, 3.9, '#8e2f22', 0, -0.06, 0.2)
+    p.push(part(new THREE.CylinderGeometry(0.82, 0.82, 0.05, 26, 1).scale(1, 1, 1.3), DECK, { at: [0, 0.37, -1.75] }))
+    block(p, 1.68, 0.05, 4, DECK, 0, 0.37, 0.2)
+    const st: Style = { ...marina, wall: '#fbf8f0', accent: '#8e2f22' }
+    const decks = l > 1 ? 2 : 1
+    const roofY = wing(p, st, { w: 1.15, d: 3, z: 0.15, y: 0.4, n: decks, roof: 'flat', every: 2.6 })
+    // A white gallery runs round each deck.
+    for (let f = 0; f <= decks; f++) {
+      const y = 0.4 + f * STOREY
+      if (f) block(p, 1.62, 0.035, 3.5, WHITE, 0, y + 0.06, 0.15)
+      for (const s of [-1, 1]) {
+        block(p, 0.02, 0.02, 3.5, WHITE, s * 0.79, y + 0.24, 0.15)
+        rows(12, -1.58, 1.88, (z) => block(p, 0.018, f < decks ? STOREY : 0.18, 0.018, WHITE, s * 0.79, y + (f < decks ? STOREY / 2 : 0.15), z))
+      }
+    }
+    wing(p, st, { w: 0.7, d: 0.55, z: -0.75, y: roofY, roof: 'flat', every: 3 })
+    for (const s of [-1, 1]) {
+      drum(p, 0.085, 1.05, '#26292d', s * 0.32, roofY + 0.5, -0.2, 0.075, 14)
+      drum(p, 0.115, 0.08, l > 2 ? GOLD : '#8e2f22', s * 0.32, roofY + 1.05, -0.2, 0.125, 14)
+    }
+    // The wheel.
+    for (const x of [-0.55, 0, 0.55]) ring(p, 0.52, 0.028, '#b5342c', x, 0.42, 2.42, [0, Math.PI / 2, 0])
+    for (let i = 0; i < 10; i++) p.push(part(box(1.24, 0.17, 0.03), '#d8463c', { at: [0, 0.45, 0] }).rotateX((i / 10) * Math.PI * 2).translate(0, 0.42, 2.42))
+    for (const s of [-1, 1]) block(p, 0.06, 0.09, 0.7, WOOD, s * 0.68, 0.42, 2.25)
+    bulbs(p, 0, -2.6, 0, -1, roofY + 0.7, 14)
+    drum(p, 0.018, 1.2, WHITE, 0, 0.95, -2.45, 0.014, 8)
+    if (l > 2) {
+      bulbs(p, -0.78, -1.55, -0.78, 1.85, roofY + 0.3, 18)
+      bulbs(p, 0.78, -1.55, 0.78, 1.85, roofY + 0.3, 18)
+      flag(p, 0, 1.7, 0.7, '#f2b632', roofY)
+    }
+  },
+  sealions: (p, l) => {
+    plot(p, 4, 4, PAVING)
+    pond(p, 0, 0.55, 1.12)
+    const rock = (x: number, y: number, z: number, r: number) => p.push(part(new THREE.IcosahedronGeometry(r, 1).scale(1, 0.8, 1), '#8d8478', { at: [x, y, z] }))
+    for (const [x, z, r] of [[-0.55, -0.35, 0.3], [-0.15, -0.5, 0.36], [0.35, -0.42, 0.28], [0.65, -0.2, 0.2]]) rock(x, 0.14, z, r)
+    // Sea lions: a leaning body, a small head and two flippers.
+    const lion = (x: number, y: number, z: number, turn: number, color: string) => {
+      const g: Parts = [
+        part(new THREE.SphereGeometry(0.1, 12, 8).scale(0.85, 2.1, 0.85), color, { turn: [0, 0, -0.55], at: [0, 0.17, 0] }),
+        part(new THREE.SphereGeometry(0.066, 10, 8), color, { at: [0.12, 0.37, 0] }),
+        part(cylinder(0.02, 0.035, 0.07, 8), '#3a3230', { turn: [0, 0, -1.57], at: [0.19, 0.36, 0] }),
+        part(box(0.2, 0.025, 0.14), color, { at: [-0.18, 0.03, 0] }),
+        ...[-1, 1].map((s) => part(box(0.07, 0.025, 0.16), color, { turn: [s * 0.5, 0, 0], at: [0.05, 0.08, s * 0.11] })),
+      ]
+      p.push(...g.map((b) => b.rotateY(turn).translate(x, y, z)))
+    }
+    lion(-0.15, 0.4, -0.5, -1.2, '#6b5648')
+    lion(0.36, 0.34, -0.42, -1.9, '#574437')
+    lion(-0.9, 0.06, 1.35, 0.8, '#6b5648')
+    p.push(part(new THREE.SphereGeometry(0.075, 12, 8), '#d8463c', { at: [-0.1, 0.92, -0.38] }))
+    stand(p, 0, -1.15, 3.2, l + 2, 0, '#2a9fae')
+    for (const s of [-1, 1]) stand(p, s * 1.45, 0.45, 1.7, l, -s, '#2a9fae')
+    if (l > 1) {
+      block(p, 3.4, 0.05, 1.15, '#f4f8f8', 0, 1.35 + l * 0.1, -1.4, [0.08, 0, 0])
+      for (const x of [-1.6, 0, 1.6]) block(p, 0.06, 1.35 + l * 0.1, 0.06, WHITE, x, 0.7 + l * 0.05, -1.88)
+    }
+    if (l > 2) for (const s of [-1, 1]) {
+      flag(p, s * 1.65, -1.85, 0.7, '#f2b632', 1.6)
+      fountain(p, s * 1.45, 1.6, 0.24)
+    }
+    flag(p, 1.75, 1.75, 1, '#2f6fd0')
+    crate(p, -1.6, 1.6, 0.18)
+  },
+  regattaclub: (p) => {
+    plot(p, 5, 2, DECK)
+    // The seats look out over the finish line.
+    stand(p, -0.55, 0.1, 3.4, 5, 0, '#1d3f66')
+    for (let i = 0; i < 12; i++) block(p, 0.29, 0.03, 1.25, i % 2 ? WHITE : '#2f6fd0', -2.15 + i * 0.29, 1.42, -0.32, [0.1, 0, 0])
+    for (const x of [-2.2, -0.55, 1.1]) block(p, 0.05, 1.4, 0.05, WHITE, x, 0.75, -0.9)
+    for (const x of [-2.2, 1.1]) block(p, 0.05, 1.3, 0.05, WHITE, x, 0.7, 0.28)
+    const top = wing(p, marina, { x: 1.85, z: -0.25, w: 0.9, d: 0.95, n: 2, roof: 'flat', every: 2.6 })
+    clock(p, 1.85, 1.02, 0.25)
+    flag(p, 1.85, -0.25, 0.7, '#d8463c', top)
+    for (const [i, x] of [-2.3, -1.5, -0.7, 0.1, 0.9].entries()) flag(p, x, 0.85, 0.75, ['#d8463c', '#f2b632', '#2f6fd0', '#3f9a62', WHITE][i])
+    // The starting cannon.
+    p.push(part(cylinder(0.05, 0.075, 0.42, 12), '#26292d', { turn: [Math.PI / 2 - 0.2, 0, 0] }).translate(1.85, 0.24, 0.65))
+    wheels(p, 1.85, 0.6, 0.2, 0.01, 0.08)
+  },
+  modelboats: (p) => {
+    plot(p, 3, 3, LAWN)
+    for (const z of [-1.3, 1.3]) patch(p, 0, z, 2.8, 0.36, PAVING)
+    pond(p, 0, 0, 1.08)
+    for (const [i, [x, z, t]] of ([[-0.5, 0.3, 0.4], [0.35, 0.45, -0.7], [0.5, -0.35, 1.9], [-0.25, -0.5, 2.6], [0, 0, 1.1]] as const).entries()) {
+      const color = ['#d8463c', '#1d3f66', '#3f9a62', '#f2b632', '#2a9fae'][i]
+      const ship: Parts = [
+        part(new THREE.SphereGeometry(0.05, 10, 6).scale(2.3, 0.7, 0.9), color, { at: [0, 0.11, 0] }),
+        part(box(0.01, 0.34, 0.01), WOOD, { at: [0.01, 0.29, 0] }),
+        part(new THREE.ConeGeometry(0.1, 0.3, 3, 1).scale(1, 1, 0.12), WHITE, { at: [-0.03, 0.31, 0] }),
+      ]
+      p.push(...ship.map((g) => g.rotateY(t).translate(x, 0, z)))
+    }
+    for (const s of [-1, 1]) {
+      bench(p, s * 1.25, 0.75, 0.4)
+      topiary(p, s * 1.32, -0.7, 0.45)
+    }
+    lamp(p, 1.3, 0.1)
+    lamp(p, -1.3, 0.1)
+  },
+  crabbing: (p) => {
+    plot(p, 2, 2, DECK)
+    for (const s of [-1, 1]) for (const z of [-0.9, 0, 0.9]) drum(p, 0.05, 0.42, WOOD, s * 0.93, 0.22, z, 0.045, 8)
+    shelter(p, { ...marina, roof: '#c9301f' }, -0.3, -0.55, 1.1, 0.7, 0.72, 'gable')
+    block(p, 0.8, 0.26, 0.24, '#a07a4c', -0.3, 0.18, -0.4)
+    // Pots stacked beside the hut, and buckets along the edge.
+    for (const [x, y, z] of [[0.55, 0.16, -0.7], [0.55, 0.38, -0.7], [0.78, 0.16, -0.4]]) {
+      block(p, 0.26, 0.2, 0.2, '#c9b27a', x, y, z)
+      block(p, 0.27, 0.02, 0.21, WOOD, x, y + 0.1, z)
+    }
+    for (const [i, x] of [-0.7, -0.23, 0.23, 0.7].entries()) {
+      drum(p, 0.055, 0.13, ['#d8463c', '#2f6fd0', '#f2b632', '#3f9a62'][i], x + 0.16, 0.12, 0.72, 0.07, 12)
+      block(p, 0.012, 0.55, 0.012, WOOD, x, 0.35, 0.86, [0.7, 0, 0])
+    }
+    ring(p, 0.1, 0.03, '#d8463c', 0.93, 0.34, 0.45, [0, Math.PI / 2, 0])
   },
   aquarium: (p, l) => {
     const st: Style = { ...marina, wall: '#dbe9ec', roof: '#2a7f96' }
@@ -1172,6 +1349,15 @@ export const CATALOG_MODELS: Record<CatalogType, Build> = {
     bulbs(p, -1.9, 1.85, 1.9, 1.85, 1.2, 14)
     for (const s of [-1, 1]) block(p, 0.04, 1, 0.04, WHITE, s * 1.9, 0.8, 1.85)
   },
+  captainstable: eatery({ ...marina, wall: '#294a68', trim: '#f1e4c4' }, 3, 3, 0.35, THREE_TABLES, '#f4ecd8', (p, l) => {
+    // A ship's wheel over the door and a rigged mast beside it.
+    ring(p, 0.17, 0.022, GOLD, 0, 1 + (l > 1 ? 0.22 : 0), 0.42, [0, 0, 0])
+    for (let i = 0; i < 4; i++) p.push(part(box(0.46, 0.022, 0.022), WOOD, {}).rotateZ((i * Math.PI) / 4).translate(0, 1 + (l > 1 ? 0.22 : 0), 0.43))
+    drum(p, 0.03, 2, WOOD, 1.32, 1.05, 1.25, 0.02, 8)
+    for (const [y, w] of [[1.35, 0.5], [1.75, 0.34]]) block(p, 0.02, 0.02, w, WOOD, 1.32, y, 1.2)
+    flag(p, 1.32, 1.25, 0.3, '#d8463c', 2)
+    barrels(p, -1.3, 0.5, 1)
+  }),
   chandlery: shop({ ...marina, wall: '#d7a24f', kind: 'gable' }, 2, 2, '#1d3f66', (p) => {
     for (const y of [0.09, 0.14, 0.19]) ring(p, 0.12, 0.028, '#c9b58c', -0.75, y, 0.72)
     ring(p, 0.12, 0.035, '#d8463c', 0.75, 0.2, 0.72, [0.3, 0, 0])
@@ -1248,6 +1434,30 @@ export const CATALOG_MODELS: Record<CatalogType, Build> = {
     block(p, 0.2, 0.16, 0.2, WHITE, -0.5, 0.5, 0.55)
     tower(p, { ...marina, roof: '#c9301f' }, 0.95, -0.3, 0.32, 2, 'cone')
     ring(p, 0.12, 0.035, '#d8463c', 0.95, 0.5, 0.05, [0, 0, 0])
+  },
+  provisions: (p) => {
+    house(p, { ...marina, wall: '#b8574a', kind: 'gable' }, 3, 2, 1, { front: 0.05, awning: WHITE, sign: '#1d3f66' })
+    vehicle(p, -0.95, 0.52, WHITE, { w: 0.32, length: 0.72, h: 0.3, cab: 0.24 })
+    block(p, 0.33, 0.06, 0.4, '#1d3f66', -0.95, 0.3, 0.42)
+    crate(p, 0.6, 0.45, 0.22)
+    crate(p, 0.84, 0.5, 0.2)
+    crate(p, 0.7, 0.46, 0.18, 0.27)
+    barrels(p, 1.2, 0.5, 2)
+    blooms(p, 0.75, 0.8, 0.5, 0.14, 5)
+  },
+  weatherstation: (p) => {
+    plot(p, 2, 2, STONE)
+    const top = wing(p, { ...marina, wall: '#f4f6f6' }, { w: 1.2, d: 1.1, x: -0.25, z: -0.3, n: 1, roof: 'flat' })
+    // The radar dome, a wind mast and a slatted instrument box.
+    drum(p, 0.3, 0.16, STEEL, -0.35, top + 0.08, -0.35, 0.26, 16)
+    p.push(part(new THREE.SphereGeometry(0.38, 18, 12), WHITE, { at: [-0.35, top + 0.46, -0.35] }))
+    drum(p, 0.025, 1.7, STEEL, 0.72, 0.9, -0.7, 0.018, 8)
+    for (let i = 0; i < 3; i++) p.push(part(new THREE.SphereGeometry(0.05, 8, 6), '#26292d', { at: [0.13, 0, 0] }).rotateY(i * 2.1).translate(0.72, 1.76, -0.7))
+    block(p, 0.3, 0.02, 0.02, '#d8463c', 0.72, 1.6, -0.7, [0, 0.6, 0])
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) block(p, 0.025, 0.34, 0.025, WHITE, 0.6 + sx * 0.11, 0.2, 0.55 + sz * 0.11)
+    for (let i = 0; i < 5; i++) block(p, 0.28, 0.035, 0.28, WHITE, 0.6, 0.4 + i * 0.05, 0.55)
+    roof(p, 'hip', 0.6, 0.64, 0.55, 0.32, 0.32, WHITE, 0.08)
+    dish(p, -0.75, 0.25, 0.62, 0.15)
   },
   sailloft: (p) => {
     house(p, { ...marina, wall: '#d8c39a', kind: 'gable' }, 3, 2, 1, { front: 0.35, n: 2, every: 1.6, sign: marina.accent })
@@ -1626,6 +1836,55 @@ export const CATALOG_MODELS: Record<CatalogType, Build> = {
     for (const [i, x] of [-1.25, -1, 1.05, 1.3].entries()) board(p, x, 1, ['#d8463c', '#f2b632', '#2a9fae', '#ffffff'][i])
     p.push(part(cylinder(0.2, 0.2, 0.04, 14), STONE, { at: [0, 0.08, 1.2] }))
   },
+  oceanvillas: (p, l) => {
+    plot(p, 4, 3, '#efe7d6')
+    const st: Style = { ...beach, wall: '#fbf8f0', trim: '#c9a777' }
+    for (const s of [-1, 1]) {
+      const top = wing(p, st, { x: s * 1.02, z: -0.65, w: 1.6, d: 1.35, n: l, roof: l > 2 ? 'thatch' : 'flat', shopfront: true, balcony: true })
+      if (l < 3) roof(p, 'thatch', s * 1.02, top, -0.65, 0.9, 0.75, beach.roof)
+      water(p, s * 1.02, 0.72, 1.15, 0.62)
+      loungers(p, [s * 0.62, s * 1.42], 1.24, '#ffffff')
+      palm(p, s * 1.82, 0.3, 1.3)
+      if (l > 1) for (const e of [-1, 1]) topiary(p, s * 1.02 + e * 0.7, 0.2, 0.34)
+    }
+    hedge(p, 0, 0.55, 0.12, 1.7, 0.3)
+    if (l > 2) fountain(p, 0, 1.25, 0.18)
+  },
+  paintedhuts: (p, l) => {
+    plot(p, 4, 2, SAND)
+    for (const [i, x] of [-1.47, -0.49, 0.49, 1.47].entries()) {
+      const st: Style = { ...beach, wall: ['#e2566a', '#3f9fc0', '#f2b632', '#4fae7a'][i], trim: WHITE, accent: WHITE, kind: 'gable', roof: '#f4f1ea' }
+      const top = wing(p, st, { x, z: -0.3, w: 0.78, d: 1.15, n: l > 2 ? 2 : 1, every: 1.3 })
+      block(p, 0.8, 0.05, 0.42, DECK, x, 0.09, 0.5)
+      for (const s of [-1, 1]) {
+        block(p, 0.035, 0.6, 0.035, WHITE, x + s * 0.36, 0.38, 0.68)
+        block(p, 0.24, 0.02, 0.02, WHITE, x + s * 0.25, 0.32, 0.68)
+      }
+      block(p, 0.82, 0.035, 0.46, st.wall, x, 0.7, 0.49, [0.12, 0, 0])
+      if (l > 1) block(p, 0.2, 0.06, 0.03, LAMP, x, 0.62, 0.7)
+      if (l > 2) spike(p, 0.03, 0.18, GOLD, x, top - 0.03, -0.3)
+    }
+    if (l > 1) for (const x of [-0.98, 0, 0.98]) bush(p, x, 0.8, 0.09)
+  },
+  beachcamp: (p, l) => {
+    plot(p, 3, 3, SAND)
+    const w = 0.72 + l * 0.05
+    for (const [x, z] of [[-0.92, -0.7], [0, -0.85], [0.92, -0.7]]) tent(p, x, z, w - 0.08, 0.95, 0.75 + l * 0.12, ['#f4ecd8', '#fbf6ea', '#ffffff'][l - 1])
+    p.push(part(cylinder(0.24, 0.24, 0.05, 14), STONE, { at: [0, 0.08, 0.55] }))
+    spike(p, 0.08, 0.26, LAMP, 0, 0.1, 0.55, 8)
+    for (let i = 0; i < 6; i++) {
+      const a = (i * Math.PI) / 3 + 0.5
+      drum(p, 0.09, 0.12, ['#d8463c', '#2a9fae', '#f2b632'][i % 3], Math.cos(a) * 0.5, 0.11, 0.55 + Math.sin(a) * 0.5, 0.1, 10)
+    }
+    palm(p, -1.3, 0.4, 1.3)
+    palm(p, 1.3, 1.2, 1.15)
+    bulbs(p, -1.3, 0.4, 1.3, 1.2, 1, 14)
+    if (l > 1) {
+      shelter(p, beach, 1.05, 0.5, 0.65, 0.65, 0.65, 'thatch')
+      loungers(p, [-1.1, -0.72], 1.05, '#ffffff')
+    }
+    if (l > 2) pond(p, 1.02, 0.5, 0.26)
+  },
   waterpark: (p, l) => {
     plot(p, 6, 5, '#e2d3b0')
     water(p, -1.4, 1.2, 2.6, 1.8)
@@ -1706,6 +1965,51 @@ export const CATALOG_MODELS: Record<CatalogType, Build> = {
     // The canopy, half open.
     for (let i = 0; i < 6; i++) p.push(part(new THREE.SphereGeometry(0.55, 4, 6, (i * Math.PI) / 3, Math.PI / 3, 0, 1.1), ['#d8463c', '#ffffff', '#2f6fd0'][i % 3], { turn: [0.5, 0, 0] }).translate(-0.3, 1.3, 0.35))
     drum(p, 0.012, 1.3, STEEL, -0.3, 0.7, 0.4, 0.012, 6)
+  },
+  sandcastles: (p) => {
+    plot(p, 3, 3, SAND)
+    const wet = '#d2ac6b'
+    const keep = (x: number, z: number, s: number) => {
+      block(p, 0.8 * s, 0.3 * s, 0.8 * s, wet, x, 0.05 + 0.15 * s, z)
+      for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+        drum(p, 0.15 * s, 0.5 * s, wet, x + sx * 0.4 * s, 0.05 + 0.25 * s, z + sz * 0.4 * s, 0.13 * s, 14)
+        spike(p, 0.16 * s, 0.22 * s, '#e3c48a', x + sx * 0.4 * s, 0.05 + 0.5 * s, z + sz * 0.4 * s, 14)
+      }
+      drum(p, 0.25 * s, 0.85 * s, wet, x, 0.05 + 0.42 * s, z, 0.2 * s, 16)
+      for (let i = 0; i < 8; i++) block(p, 0.05 * s, 0.07 * s, 0.05 * s, wet, x + Math.cos(i * 0.785) * 0.2 * s, 0.05 + 0.88 * s, z + Math.sin(i * 0.785) * 0.2 * s)
+      flag(p, x, z, 0.35 * s, '#d8463c', 0.05 + 0.85 * s)
+      block(p, 0.16 * s, 0.2 * s, 0.03, '#8a6a3c', x, 0.05 + 0.1 * s, z + 0.41 * s)
+    }
+    keep(-0.35, -0.55, 1.25)
+    keep(0.95, -0.2, 0.62)
+    // A turtle in sand.
+    p.push(part(new THREE.SphereGeometry(0.27, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2).scale(1.2, 0.7, 1), wet, { at: [-0.75, 0.05, 0.72] }))
+    for (const [x, z] of [[-0.45, 0.95], [-0.45, 0.5], [-1.05, 0.95], [-1.05, 0.5], [-0.38, 0.72]]) p.push(part(new THREE.SphereGeometry(0.08, 8, 6), '#e3c48a', { at: [x, 0.08, z] }))
+    for (const [i, x] of [0.35, 0.6, 0.85].entries()) drum(p, 0.06, 0.13, ['#d8463c', '#2f6fd0', '#f2b632'][i], x, 0.12, 0.7, 0.08, 12)
+    for (const z of [0.95, -1.4]) for (const x of [-1.4, -0.7, 0, 0.7, 1.4]) {
+      if (z < 0 || Math.abs(x) > 1) drum(p, 0.02, 0.3, WHITE, x, 0.2, z, 0.02, 6)
+    }
+    block(p, 2.8, 0.015, 0.015, '#d8463c', 0, 0.32, -1.4)
+  },
+  pleasurepier: (p, l) => {
+    plot(p, 5, 3, DECK)
+    const st: Style = { ...beach, wall: '#f7ead0', trim: WHITE, roof: '#2a9fae', accent: '#d8463c', kind: 'hip' }
+    const top = wing(p, st, { x: -0.85, z: -0.45, w: 2.9, d: 1.6, n: l > 1 ? 2 : 1, roof: 'flat', shopfront: true, balcony: l > 1 })
+    dome(p, 0.55 + l * 0.06, '#2a9fae', -0.85, top - 0.02, -0.45)
+    spike(p, 0.05, 0.35, GOLD, -0.85, top + 0.5 + l * 0.06, -0.45)
+    for (const s of [-1, 1]) {
+      const t = tower(p, st, -0.85 + s * 1.3, 0.25, 0.24, l > 1 ? 2 : 1, 'dome')
+      if (l > 2) flag(p, -0.85 + s * 1.3, 0.25, 0.35, '#f2b632', t - 0.05)
+    }
+    sign(p, -0.85, 0.72, 0.4, 1.2, '#d8463c')
+    bulbs(p, -2.2, 0.42, 0.5, 0.42, 0.9, 20)
+    const r = [0, 0.68, 0.72, 0.76][l]
+    bigWheel(p, 1.65, -0.45, r, 8)
+    stall(p, 1.05, 1.05, '#d8463c', ['#ff9fc0', '#ffffff', '#9fd8ff'])
+    stall(p, 1.95, 1.05, '#2a9fae', ['#f2b632', '#d8463c', '#3f9a62'])
+    if (l > 1) carousel(p, -1.75, 0.98, 0.42)
+    for (const x of l > 1 ? [-0.9, 0.1] : [-2.1, -0.9, 0.1]) lamp(p, x, 1.25)
+    if (l > 2) fountain(p, -0.4, 0.95, 0.24)
   },
   beachtennis: (p) => {
     plot(p, 3, 2, SAND)
@@ -1807,6 +2111,23 @@ export const CATALOG_MODELS: Record<CatalogType, Build> = {
   surfstore: shop({ ...beach, wall: '#e0793a', kind: 'gable', roof: '#7d8a8c' }, 2, 2, '#2a9fae', (p) => {
     for (const [i, x] of [-0.82, -0.62, 0.62, 0.82].entries()) board(p, x, 0.72, ['#ffffff', '#2a9fae', '#f2b632', '#d8463c'][i], 0.62)
   }),
+  shellmarket: (p) => {
+    plot(p, 3, 2, SAND)
+    for (const [x, z, c, goods] of [[-0.95, -0.45, '#2a9fae', ['#f7d9cf', '#ffffff', '#e8b48c']], [0, -0.45, '#f2b632', ['#d9b85c', '#e2d3a0', '#c98a4a']], [0.95, -0.45, '#e2566a', ['#9fd8d0', '#f7d9cf', '#ffffff']]] as const) stall(p, x, z, c, [...goods])
+    // A giant scallop marks the way in.
+    for (let i = 0; i < 9; i++) p.push(part(box(0.07, 0.42, 0.05), i % 2 ? '#fbe3d8' : '#f0b7a4', { at: [0, 0.24, 0] }).rotateZ((i - 4) * 0.27).translate(0.95, 0.14, 0.55))
+    block(p, 0.26, 0.12, 0.09, '#f0b7a4', 0.95, 0.12, 0.55)
+    // Straw hats on pegs.
+    block(p, 0.9, 0.03, 0.03, WOOD, -0.7, 0.56, 0.5)
+    for (const x of [-1.13, -0.27]) block(p, 0.03, 0.56, 0.03, WOOD, x, 0.33, 0.5)
+    for (const x of [-0.98, -0.7, -0.42]) {
+      p.push(part(cylinder(0.12, 0.12, 0.015, 16), '#e2c989', { turn: [Math.PI / 2, 0, 0] }).translate(x, 0.44, 0.53))
+      p.push(part(cylinder(0.06, 0.07, 0.08, 14), '#e2c989', { turn: [Math.PI / 2, 0, 0] }).translate(x, 0.44, 0.56))
+    }
+    palm(p, 1.3, 0.1, 1.05)
+    bulbs(p, -1.35, -0.15, 1.35, -0.15, 0.92, 14)
+    for (const s of [-1, 1]) block(p, 0.03, 0.9, 0.03, WOOD, s * 1.36, 0.5, -0.15)
+  },
   lifeguard: (p) => {
     for (const sx of [-1, 1]) for (const sz of [-1, 1]) block(p, 0.05, 0.9, 0.05, WHITE, sx * 0.28, 0.42, sz * 0.28, [sz * -0.12, 0, sx * 0.12])
     block(p, 0.72, 0.04, 0.72, DECK, 0, 0.82, 0)
@@ -1822,6 +2143,59 @@ export const CATALOG_MODELS: Record<CatalogType, Build> = {
     vehicle(p, 0.5, 0.5, '#f2b632', { w: 0.3, length: 0.55, h: 0.18, cab: 0.2 })
     block(p, 0.5, 0.06, 0.1, STEEL, 0.5, 0.1, 0.18)
     for (let i = 0; i < 5; i++) block(p, 0.24, 0.05, 0.3, i % 2 ? WHITE : '#2a9fae', -0.5, 0.09 + i * 0.05, 0.5)
+  },
+  firstaid: (p) => {
+    plot(p, 2, 1, SAND)
+    wing(p, { ...beach, wall: WHITE, trim: '#dfe6e8', roof: '#c9301f', kind: 'gable' }, { x: -0.35, z: -0.1, w: 1.05, d: 0.62, door: false, sides: 'new' })
+    block(p, 0.12, 0.34, 0.02, '#c9301f', -0.35, 0.44, 0.225)
+    block(p, 0.34, 0.12, 0.02, '#c9301f', -0.35, 0.44, 0.226)
+    block(p, 0.5, 0.05, 0.24, '#e0632a', 0.55, 0.26, 0.1)
+    for (const s of [-1, 1]) block(p, 0.03, 0.2, 0.2, STEEL, 0.55 + s * 0.18, 0.14, 0.1)
+    umbrella(p, 0.72, -0.2, '#c9301f')
+  },
+  showers: (p) => {
+    house(p, { ...beach, wall: '#e8f0ee', roof: '#2a9fae', kind: 'hip' }, 3, 2, 1, { front: 0.1, door: false, sides: 'new', ground: '#e2d3b0' })
+    for (const [i, x] of [-1, -0.5, 0, 0.5, 1].entries()) block(p, 0.34, 0.5, 0.04, i % 2 ? '#2a9fae' : '#f2b632', x, 0.36, 0.12)
+    for (const x of [-0.8, 0, 0.8]) {
+      block(p, 0.36, 0.02, 0.36, DECK, x, 0.065, 0.62)
+      block(p, 0.035, 0.72, 0.035, STEEL, x, 0.41, 0.8)
+      block(p, 0.03, 0.03, 0.17, STEEL, x, 0.76, 0.73)
+      drum(p, 0.06, 0.025, STEEL, x, 0.735, 0.65, 0.03, 12)
+    }
+    drum(p, 0.2, 0.34, '#5f8f9f', 1.1, 1.02, -0.35, 0.2, 14)
+  },
+  skiworkshop: (p) => {
+    plot(p, 3, 2, '#c9c2b2')
+    wing(p, { ...beach, wall: '#3f7f92', roof: '#8f979b', kind: 'gable' }, { w: 2.6, d: 1, z: -0.4, door: false, sides: 'new', every: 1.4 })
+    block(p, 1.3, 0.5, 0.03, '#26343b', -0.45, 0.33, 0.115)
+    sign(p, 0.75, 0.5, 0.12, 0.6, '#f2b632')
+    const ski = (x: number, z: number, y: number, color: string) => {
+      p.push(part(new THREE.SphereGeometry(0.11, 12, 8).scale(1, 0.75, 2.5), color, { at: [x, y, z] }))
+      block(p, 0.1, 0.07, 0.24, '#26292d', x, y + 0.09, z - 0.06)
+      block(p, 0.2, 0.025, 0.03, '#26292d', x, y + 0.17, z + 0.1)
+    }
+    for (const [i, x] of [-1.05, -0.6].entries()) {
+      for (const s of [-1, 1]) block(p, 0.28, 0.04, 0.04, WOOD, x, 0.09, 0.52 + s * 0.14)
+      ski(x, 0.52, 0.2, i ? '#f2b632' : '#d8463c')
+    }
+    // One up on the lift.
+    for (const s of [-1, 1]) block(p, 0.05, 0.6, 0.05, '#d8463c', 0.4 + s * 0.22, 0.35, 0.5)
+    block(p, 0.5, 0.04, 0.3, STEEL, 0.4, 0.46, 0.5)
+    ski(0.4, 0.5, 0.57, WHITE)
+    drum(p, 0.1, 0.27, '#2f6fd0', 1.05, 0.18, 0.4, 0.1, 12)
+    drum(p, 0.1, 0.27, '#d8463c', 1.28, 0.18, 0.5, 0.1, 12)
+    for (const y of [0.09, 0.17]) ring(p, 0.09, 0.035, '#26292d', 1.1, y, 0.78)
+  },
+  surfstation: (p) => {
+    plot(p, 2, 2, SAND)
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) block(p, 0.07, 0.95, 0.07, PALE_LOG, -0.15 + sx * 0.48, 0.5, -0.25 + sz * 0.42)
+    block(p, 1.35, 0.06, 1.25, DECK, -0.15, 0.96, -0.2)
+    wing(p, { ...beach, wall: '#2a9fae', trim: WHITE }, { x: -0.15, z: -0.35, w: 0.95, d: 0.7, y: 0.98, shopfront: true })
+    for (const s of [-1, 1]) block(p, 0.02, 0.24, 1.2, WHITE, -0.15 + s * 0.65, 1.12, -0.2)
+    block(p, 1.32, 0.03, 0.02, WHITE, -0.15, 1.24, 0.41)
+    for (let i = 0; i < 7; i++) block(p, 0.34, 0.03, 0.12, DECK, 0.7, 0.14 + i * 0.13, 0.75 - i * 0.12)
+    for (const [i, c] of ['#3f9a62', '#f2b632', '#d8463c'].entries()) flag(p, -0.85 + i * 0.24, 0.8, 0.95, c)
+    for (const [i, x] of [-0.35, -0.1, 0.15].entries()) board(p, x, 0.32, ['#ffffff', '#f2b632', '#e2566a'][i], 0.7)
   },
   watersafety: (p) => {
     house(p, { ...beach, wall: '#e6eef0', kind: 'hip', roof: '#c9301f' }, 2, 2, 1, { front: 0.1, ground: DECK, sign: '#c9301f' })

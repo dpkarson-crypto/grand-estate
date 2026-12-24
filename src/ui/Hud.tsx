@@ -6,6 +6,7 @@ import { FilePanel } from './FilePanel'
 import { toggleFullScreen } from './fullScreen'
 import { HomeScreenDialog } from './HomeScreenDialog'
 import { MiniPanel, Sight } from './MiniPanels'
+import { PlanBar } from './PlanBar'
 import { SailPanel } from './SailPanel'
 import { SidePanel } from './SidePanel'
 import type { Side } from './SidePanel'
@@ -53,7 +54,10 @@ export function Hud({ engine }: { engine: GameEngine }) {
   useEffect(() => {
     const element = bottom.current
     if (!element) return
-    const observer = new ResizeObserver(() => engine.renderer.setBottomInset(element.offsetHeight))
+    // The view holds still while a building is being placed, so the spot stays under the pointer.
+    const observer = new ResizeObserver(() => {
+      if (!engine.getView().plan) engine.renderer.setBottomInset(element.offsetHeight)
+    })
     observer.observe(element)
     return () => observer.disconnect()
   }, [engine])
@@ -86,7 +90,13 @@ export function Hud({ engine }: { engine: GameEngine }) {
           </div>
           <div className="flex w-full items-end justify-center gap-3 compact:flex-col compact:gap-2.5 short:!flex-row">
             <div ref={bottom} className="flex w-full max-w-max min-w-0 justify-center has-[[aria-label$='_controls']]:max-w-3xl has-[[aria-label$='_controls']]:flex-1 compact:order-2 compact:self-center short:!order-none">
-              {view.play ? <SwingPanel engine={engine} play={view.play} /> : view.sail ? <SailPanel engine={engine} sail={view.sail} /> : view.mini ? <MiniPanel engine={engine} mini={view.mini} /> : <div className={`max-w-full ${covered ? 'hidden' : ''}`}><BuildToolbar engine={engine} view={view} /></div>}
+              {view.play ? <SwingPanel engine={engine} play={view.play} /> : view.sail ? <SailPanel engine={engine} sail={view.sail} /> : view.mini ? <MiniPanel engine={engine} mini={view.mini} /> : (
+                <div className={`flex max-w-full flex-col items-center gap-2.5 ${covered ? 'hidden' : ''}`}>
+                  {view.plan && <PlanBar engine={engine} plan={view.plan} />}
+                  {/* The question takes the place of the tools, which keep their open tab. */}
+                  <div className={`max-w-full ${view.plan ? 'hidden' : ''}`}><BuildToolbar engine={engine} view={view} /></div>
+                </div>
+              )}
             </div>
             <div className={`flex flex-col gap-2.5 compact:flex-row short:!flex-col ${covered || view.mini || (view.play && !view.play.overhead) ? 'hidden' : ''}`}>
               <button type="button" className={round} title="Rotate view left (Q)" aria-label="Rotate view left" onClick={() => engine.rotateCamera(1)}>

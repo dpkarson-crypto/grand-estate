@@ -34,7 +34,7 @@ import { HuntGame, isHuntPlace } from './HuntGame'
 import { CLAYS } from './HuntingSimulator'
 import { SoundManager } from './SoundManager'
 import type { SoundName } from './SoundManager'
-import { Operations, rankOf, starsFor } from './Operations'
+import { Operations, hoursToBuild, rankOf, starsFor } from './Operations'
 import type { News } from './Operations'
 import { GOOD_LIST, expectedUse, marketPrice, outputOf, storageOf } from './Supplies'
 import type { Cover, Grade } from './Supplies'
@@ -206,6 +206,18 @@ export interface SailView {
   race: { gate: number; gates: number; time: number | null; finished: boolean; medal: Medal; prize: number; best: number | null; par: { gold: number; silver: number; bronze: number } } | null
 }
 
+/** A building set out on the ground, waiting for the player to confirm it. */
+export interface PlanView {
+  name: string
+  cost: number
+  cash: number
+  /** Working days until it opens. */
+  hours: number
+  turns: boolean
+  /** Why it cannot be built here, or null. */
+  block: string | null
+}
+
 export type Speed = 0 | 1 | 2 | 3
 
 /** Immutable picture of the game for React. */
@@ -215,6 +227,7 @@ export interface GameView {
   turn: Turn
   speed: Speed
   chart: boolean
+  plan: PlanView | null
   estate: EstateView
   selected: SelectedView | null
   sail: SailView | null
@@ -315,6 +328,10 @@ export class GameEngine {
 
   private pointer: { x: number; y: number } | null = null
   private hover: Tile | null = null
+  /** Where the next building is set out. Nothing is paid until the player confirms. */
+  private plan: Tile | null = null
+  /** The mouse button is down, so the plan follows the pointer. */
+  private planning = false
   private stroke: { target: number; tile: Tile; lastApplied: number; before: WorldState } | null = null
   private history = new History()
   private readonly store = browserStore()
@@ -507,6 +524,7 @@ export class GameEngine {
   setTool(tool: Tool | null): void {
     this.endStroke()
     this.tool = tool
+    this.plan = null
     this.selectedId = null
     this.showChart()
     this.publish()
@@ -526,6 +544,55 @@ export class GameEngine {
     this.chart = !this.chart
     this.showChart()
     this.publish()
+  }
+
+  /** Build what is set out, and pay for it. */
+  confirmPlan(): void {
+    const { plan } = this
+    const site = plan && this.siteAt(plan)
+    if (!plan || !site) return
+    if (site.block) return this.say(site.block)
+    this.endStroke()
+    const before = this.capture()
+    const { cash } = this.economy.state
+    this.applyTool(plan, true)
+    // The ground can still refuse, for example when levelling it would flood a neighbour.
+    if (this.economy.state.cash < cash) this.plan = null
+    this.recordEdit(before)
+    this.publish()
+  }
+
+  cancelPlan(): void {
+    this.plan = null
+    this.publish()
+  }
+
+  /** Buildings and docks are set out first and built once confirmed. Trees, flowers, paint and earthworks go straight down. */
+  private get confirms(): boolean {
+    return this.tool?.kind === 'tdock' || (this.tool?.kind === 'place' && OBJECT_DEFS[this.tool.object].protected)
+  }
+
+  /** What building here would take, and what stands in the way. */
+  private siteAt(tile: Tile): { name: string; cost: number; hours: number; turn: Turn; turns: boolean; block: string | null } | null {
+    const { tool } = this
+    if (tool?.kind === 'tdock') {
+      const fits = connectedPiers(tDockTiles(tile, this.turn), this.terrain, this.course).length === TDOCK_SIZE
+      const cost = TDOCK_SIZE * surfaceCost(Surface.Pier)
+      return { name: 'T-Dock', cost, hours: 0, turn: this.turn, turns: true, block: fits ? this.shortBy(cost) : 'Piers must connect to the shore or to another pier' }
+    }
+    if (tool?.kind !== 'place') return null
+    const def = OBJECT_DEFS[tool.object]
+    const turn = fitTurn(tool.object, tile, this.turn, this.course)
+    const fits = this.course.canPlace(tool.object, tile, turn)
+    const stars = starsFor(tool.object)
+    const block = !fits.ok ? fits.reason : this.economy.state.bestStars < stars ? `The ${def.name} opens at ${stars} stars of Club Prestige. Raise reviews and add amenities` : this.shortBy(def.cost)
+    return { name: def.name, cost: def.cost, hours: hoursToBuild(tool.object) * (1 - this.economy.boost.works), turn, turns: def.size[0] > 1 || def.size[1] > 1, block }
+  }
+
+  private planView(): PlanView | null {
+    if (this.round || this.sail || this.mini) this.plan = null
+    const site = this.plan && this.siteAt(this.plan)
+    return site && { name: site.name, cost: site.cost, cash: this.economy.state.cash, hours: site.hours, turns: site.turns, block: site.block }
   }
 
   /** Turn the next building a quarter clockwise. */
@@ -567,6 +634,7 @@ export class GameEngine {
   }
 
   select(id: number | null): void {
+    this.plan = null
     this.selectedId = id
     this.publish()
   }
@@ -1417,20 +1485,28 @@ export class GameEngine {
         this.applyTool(this.hover, false)
       }
     }
+    if (this.planning && this.hover && (this.hover.x !== this.plan?.x || this.hover.z !== this.plan.z)) {
+      this.plan = this.hover
+      this.publish()
+    }
     const chosen = this.selectedId === null ? undefined : this.course.objects.get(this.selectedId)
     if (chosen) {
       this.renderer.setCursor(this.course.rectOf(chosen), 'valid')
       return
     }
-    if (!this.hover) {
+    // A finger lining up a new spot takes over from the last one.
+    const hover = this.touchMode === 'place' ? (this.hover ?? this.plan) : (this.plan ?? this.hover)
+    if (!hover) {
       this.renderer.setCursor(null)
       return
     }
     const tool = this.tool
-    const { hover } = this
-    if (tool?.kind === 'place') {
-      const turn = fitTurn(tool.object, hover, this.turn, this.course)
-      this.renderer.setCursor(this.course.footprint(tool.object, hover, turn), this.course.canPlace(tool.object, hover, turn).ok ? 'valid' : 'invalid')
+    const site = this.siteAt(hover)
+    if (tool?.kind === 'place' && site) {
+      const area = this.course.footprint(tool.object, hover, site.turn)
+      const fits = this.course.canPlace(tool.object, hover, site.turn).ok
+      this.renderer.setCursor(area, fits ? 'valid' : 'invalid')
+      if (this.confirms) this.renderer.setGhost({ id: -1, type: tool.object, x: area.x, z: area.z, turn: site.turn }, fits)
     } else if (tool?.kind === 'tdock') {
       const tiles = tDockTiles(hover, this.turn)
       this.renderer.setCursor(tiles, connectedPiers(tiles, this.terrain, this.course).length === TDOCK_SIZE ? 'valid' : 'invalid')
@@ -1439,7 +1515,7 @@ export class GameEngine {
       const fits = connectedPiers([...tilesIn(rect)], this.terrain, this.course).length > 0
       this.renderer.setCursor(rect, fits ? 'valid' : 'invalid')
     } else {
-      this.renderer.setCursor(this.brushRect(this.hover), tool ? 'valid' : 'neutral')
+      this.renderer.setCursor(this.brushRect(hover), tool ? 'valid' : 'neutral')
     }
   }
 
@@ -1510,10 +1586,14 @@ export class GameEngine {
   }
 
   private afford(cost: number): boolean {
+    const short = this.shortBy(cost)
+    if (short) this.say(short)
+    return !short
+  }
+
+  private shortBy(cost: number): string | null {
     const short = Math.ceil(cost - this.economy.state.cash)
-    if (short <= 0) return true
-    this.say(`You are $${short.toLocaleString('en-US')} short`)
-    return false
+    return short <= 0 ? null : `You are $${short.toLocaleString('en-US')} short`
   }
 
   /** Demolish everything in an area, piers included, and pay out what it is worth. */
@@ -1625,6 +1705,13 @@ export class GameEngine {
   private beginStroke(tile: Tile): void {
     if (!this.tool) return
     this.endStroke()
+    if (this.confirms) {
+      this.plan = tile
+      this.planning = this.touchMode !== 'place'
+      this.selectedId = null
+      this.publish()
+      return
+    }
     this.stroke = {
       target: this.terrain.tileHeight(tile.x, tile.z),
       tile,
@@ -1668,8 +1755,8 @@ export class GameEngine {
       this.touchMode = 'pan'
     } else {
       this.pointer = point
-      // Buildings go down when the finger lifts, so the outline can be lined up first.
-      this.touchMode = this.tool.kind === 'place' && OBJECT_DEFS[this.tool.object].protected ? 'place' : 'tool'
+      // Buildings are set out when the finger lifts, so the outline can be lined up first.
+      this.touchMode = this.confirms ? 'place' : 'tool'
       if (this.touchMode === 'tool' && hit) this.beginStroke(hit.tile)
     }
   }
@@ -1803,7 +1890,12 @@ export class GameEngine {
       else if (CLUB_ORDER[Number(key) - 1]) this.setClub(CLUB_ORDER[Number(key) - 1])
       return
     }
-    if (key === 'escape') this.setTool(null)
+    if (key === 'enter' && this.plan && !document.activeElement?.closest('[data-plan]')) {
+      // Keep Enter from also pressing the toolbar button that was clicked last.
+      e.preventDefault()
+      if (!e.repeat) this.confirmPlan()
+    } else if (key === 'escape' && this.plan) this.cancelPlan()
+    else if (key === 'escape') this.setTool(null)
     else if (key === 'r' && !e.repeat) this.turnBuilding()
     else if (BRUSHES[Number(key) - 1]) this.setBrush(BRUSHES[Number(key) - 1])
   }
@@ -1834,6 +1926,7 @@ export class GameEngine {
 
   /** Close the current drag, so one press and release is one undo step. */
   private endStroke(): void {
+    this.planning = false
     if (!this.stroke) return
     const { before } = this.stroke
     this.stroke = null
@@ -1939,6 +2032,7 @@ export class GameEngine {
       turn: this.turn,
       speed: this.speed,
       chart: this.chart,
+      plan: this.planView(),
       estate: this.estateView(),
       selected: this.selectedView(),
       sail: this.sailView(),

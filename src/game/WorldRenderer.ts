@@ -146,6 +146,8 @@ export class WorldRenderer {
   private seenSurfaces = -1
   private seenCourse = -1
 
+  /** See-through model of the building about to go up. */
+  private readonly ghost = new THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertMaterial>(new THREE.BufferGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, transparent: true, opacity: 0.72 }))
   private readonly cursor: THREE.LineSegments<THREE.BufferGeometry, THREE.LineBasicMaterial>
   /** One mesh for each type and level in use, built the first time it is needed. Keys are `type/level`. */
   private readonly instanced = new Map<string, THREE.InstancedMesh>()
@@ -261,6 +263,9 @@ export class WorldRenderer {
     this.cursor.renderOrder = 5
     this.cursor.visible = false
     this.scene.add(this.cursor)
+    this.ghost.visible = false
+    this.ghost.renderOrder = 4
+    this.scene.add(this.ghost)
 
     this.piers = this.addInstanced(pierGeometry(), 16)
     this.scene.add(this.rain, this.scaffolds)
@@ -519,7 +524,20 @@ export class WorldRenderer {
     this.floaters.push({ element, x, z, age: 0 })
   }
 
+  /** Show a building where it would stand, red where it does not fit. Moving the cursor puts it away. */
+  setGhost(o: PlacedObject, fits: boolean): void {
+    if (o.type === 'pin' || isTree(o.type)) return
+    const { geometry } = this.modelOf(o.type, 1)
+    this.ghost.geometry = geometry
+    this.ghost.material.color.set(fits ? '#ffffff' : '#ff6a55')
+    const at = this.positionOf(o)
+    this.ghost.position.set(at.x, Math.max(at.y, 0), at.z)
+    this.ghost.rotation.y = (-o.turn * Math.PI) / 2
+    this.ghost.visible = true
+  }
+
   setCursor(area: TileRect | Tile[] | null, tone: CursorTone = 'neutral'): void {
+    this.ghost.visible = false
     this.cursor.visible = area !== null
     if (!area) return
     const tiles = Array.isArray(area) ? area : [...tilesIn(area)]

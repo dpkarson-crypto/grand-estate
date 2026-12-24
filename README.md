@@ -15,7 +15,7 @@ npm run dev
 
 | Input | Building | Playing a hole |
 | --- | --- | --- |
-| Left click | Use the selected tool, hold or drag to repeat | Set the aim |
+| Left click | Set out a building, or use a land, paint or tree tool. Hold or drag to repeat | Set the aim |
 | Drag with no tool, or right-drag | Move the map | |
 | Mouse wheel | Zoom | Zoom |
 | Q / E | Rotate 90 degrees | Rotate 90 degrees |
@@ -25,8 +25,11 @@ npm run dev
 | Ctrl or Cmd + Z | Undo | |
 | Ctrl or Cmd + Shift + Z, or Ctrl + Y | Redo | |
 | R | Turn the next building or dock | |
-| Esc | Put the tool away | Back to building |
+| Enter | Build what is set out | |
+| Esc | Cancel the building, then put the tool away | Back to building |
 | F | Full screen on or off | Full screen on or off |
+
+Buildings, slips and docks wait for you to press **Build**. Until then you can move, turn or cancel them, and nothing is paid. Land, paint, piers, trees and flowers go down as you drag.
 
 With no tool in hand, click a building or slip to see how it earns.
 
@@ -53,7 +56,7 @@ With no tool in hand, click a building or slip to see how it earns.
 
 ## Departments and levels
 
-The estate has seven departments: golf, resort, marina, racket, beach, hunting and farm. The catalogue holds 193 building types on top of the original set, and every department has five sides.
+The estate has seven departments: golf, resort, marina, racket, beach, hunting and farm. The catalogue holds 214 building types on top of the original set, and every department has five sides.
 
 | Side | Hunting, as an example |
 | --- | --- |
@@ -66,7 +69,7 @@ The estate has seven departments: golf, resort, marina, racket, beach, hunting a
 - Services help the rest of their department: more guests, higher fees, slower wear, richer habitat, lower wages or bills. Point at one in the build panel to read its effect
 - A second copy of a service helps half as much
 - A department with all five sides open earns a bonus: 12% more guests and 6% higher fees
-- 100 building types can be built up, by three levels or five: Classic, Superior, Deluxe, Grand and Royal. Click one and press **Build up**. It stays open while the builders work
+- 110 building types can be built up, by three levels or five: Classic, Superior, Deluxe, Grand and Royal. Click one and press **Build up**. It stays open while the builders work
 - Deluxe needs 2.4 stars, Grand 3.2 and Royal 4
 - **Office > Goals** lists what each department still lacks
 
