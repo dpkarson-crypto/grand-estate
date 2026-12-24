@@ -26,6 +26,8 @@ export const Surface = {
   CartPath: 8,
   Dirt: 9,
   Road: 10,
+  Sidewalk: 11,
+  BikeLane: 12,
 } as const
 export type Surface = (typeof Surface)[keyof typeof Surface]
 
@@ -59,10 +61,12 @@ export const SURFACES: Record<Surface, SurfaceDef> = {
   [Surface.CartPath]: { name: 'Golf Cart Path', color: '#8b8f94', cost: SURFACE_COST.CartPath, rollDrag: 0.8, bounce: 0.65, grip: 0.92, liePower: cleanLie },
   [Surface.Dirt]: { name: 'Bare Earth', color: '#c08a58', cost: SURFACE_COST.Dirt, rollDrag: 3.6, bounce: 0.36, grip: 0.5, liePower: { wood: 0.7, iron: 0.85, wedge: 0.92, putter: 0.55 } },
   [Surface.Road]: { name: 'Estate Road', color: '#54575d', cost: SURFACE_COST.Road, rollDrag: 0.8, bounce: 0.65, grip: 0.92, liePower: cleanLie },
+  [Surface.Sidewalk]: { name: 'Sidewalk', color: '#c9c7bf', cost: SURFACE_COST.Sidewalk, rollDrag: 0.8, bounce: 0.65, grip: 0.92, liePower: cleanLie },
+  [Surface.BikeLane]: { name: 'Bike Lane', color: '#3f7f5f', cost: SURFACE_COST.BikeLane, rollDrag: 0.8, bounce: 0.65, grip: 0.92, liePower: cleanLie },
 }
 
 /** Built to be walked or driven on. */
-export const isPaved = (s: Surface) => s === Surface.Path || s === Surface.CartPath || s === Surface.Road || s === Surface.Pier
+export const isPaved = (s: Surface) => s === Surface.Path || s === Surface.CartPath || s === Surface.Road || s === Surface.Pier || s === Surface.Sidewalk || s === Surface.BikeLane
 
 export type Category = 'golf' | 'food' | 'shop' | 'leisure' | 'rooms' | 'marina' | 'racket' | 'beach' | 'hunting'
 export const CATEGORY_NAMES: Record<Category, string> = {

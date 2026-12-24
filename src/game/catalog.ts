@@ -37,6 +37,7 @@ const NORTH = -Math.PI / 2
 const SOUTH = Math.PI / 2
 /** People in a line across the building. */
 const row = (pose: Spot['pose'], n: number, from: number, to: number, z: number, face = NORTH): Spot[] => Array.from({ length: n }, (_, i) => ({ x: n < 2 ? from : from + (i / (n - 1)) * (to - from), z, face, pose }))
+const cars = (n: number, from: number, z: number, face: number) => Array.from({ length: n }, (_, i) => ({ x: from + i * 0.62, z, face }))
 /** Two chairs at each table. */
 export const seats = (...tables: [number, number][]): Spot[] => tables.flatMap(([x, z]): Spot[] => [{ x: x - 0.27, z, face: 0, pose: 'sit' }, { x: x + 0.27, z, face: Math.PI, pose: 'sit' }])
 
@@ -65,6 +66,18 @@ export interface Entry {
   perk: number
   /** Daily running cost, for places guests do not pay to visit. */
   upkeep?: number
+  parking?: Parking
+}
+
+/** Where cars stand, in the model's own space. */
+export interface Parking {
+  /** What each car pays. */
+  fee: number
+  bays: { x: number; z: number; face: number }[]
+  /** How far back the lane between the bays is. Without one, cars turn in straight from the road. */
+  aisle?: number
+  /** Cars go out of sight inside. */
+  indoors?: boolean
 }
 
 interface More {
@@ -93,6 +106,7 @@ interface More {
   hunts?: boolean
   plays?: Entry['plays']
   perk?: number
+  parking?: Parking
 }
 
 const PLAY_LEDGER: Record<Dept, Category> = { golf: 'golf', resort: 'leisure', marina: 'marina', racket: 'racket', beach: 'beach', hunting: 'hunting', farm: 'leisure' }
@@ -146,10 +160,12 @@ function entry(dept: Dept, part: Part, name: string, size: [number, number], cos
       standing: m.standing ?? Math.max(0.5, round(cost / 7_500, 0.5)),
       care: m.care === null ? undefined : (m.care ?? 'housekeeper'),
       ...(m.ground ? { ground: m.ground } : {}),
+      ...(m.parking && !m.parking.indoors ? { walkable: true } : {}),
       ...(m.pier === undefined ? {} : { marina: { kind: 'course' as const, minDepth: m.pier, onPier: true } }),
       building,
     },
     ...(building ? {} : { upkeep }),
+    ...(m.parking ? { parking: m.parking } : {}),
   }
 }
 
@@ -228,6 +244,11 @@ export const CATALOG = {
   firestation: resort.service('Fire Station', [3, 2], 44_000, 0, 'Two engines. Storms and accidents do less harm.', { effects: [does('calm', 0.35)], height: 1.5 }),
   security: resort.service('Security Office', [2, 2], 22_000, 0, 'Quiet patrols and working cameras.', { effects: [does('calm', 0.18), does('welcome', 1)] }),
   staffhouse: resort.service('Staff Quarters', [4, 2], 40_000, 0, 'Good rooms for the team, so wages go further.', { top: 3, effects: [does('wages', 0.1)] }),
+  parkbays: resort.service('Roadside Parking', [4, 2], 6_000, 0, 'Six bays straight off the road. Face them to an Estate Road.', { upkeep: 30, height: 0, scenery: 0, effects: [draw('resort', 0.02)], parking: { fee: 12, bays: cars(6, -1.55, 0.24, NORTH) } }),
+  parklot: resort.service('Parking Lot', [5, 4], 16_000, 0, 'Fourteen bays around a lane. Face the entrance to an Estate Road.', { upkeep: 60, height: 0, scenery: 0, effects: [draw('resort', 0.04)], parking: { fee: 15, aisle: 0, bays: [...cars(8, -2.17, -1.28, NORTH), ...cars(3, -2.17, 1.28, SOUTH), ...cars(3, 0.93, 1.28, SOUTH)] } }),
+  parkgarage: resort.service('Parking Garage', [5, 4], 64_000, 0, 'Forty cars on three decks, out of sight. Face the entrance to an Estate Road.', { upkeep: 180, height: 1.7, scenery: 0, effects: [draw('resort', 0.07)], parking: { fee: 20, aisle: 0, indoors: true, bays: Array.from({ length: 40 }, () => ({ x: 0, z: 0, face: NORTH })) } }),
+  valetstand: resort.service('Valet Stand', [2, 1], 12_000, 0, 'Guests step out at the door and a driver parks the car. Needs parking to use.', { upkeep: 90, height: 0.9, effects: [does('welcome', 3)] }),
+  bikehire: resort.play('Bike Hire', [2, 2], 9_000, 14, 'Cruisers and helmets for a ride round the estate.', { capacity: 6, stay: 8, gives: { fun: 40, energy: -4 }, likes: { base: 0.6, vacationer: 1.6, athlete: 1.4 } }),
   hotelschool: resort.service('Hospitality School', [3, 3], 52_000, 0, 'Trains the people who look after guests. Rooms and halls stay fresh for longer.', { top: 3, effects: [care('resort', 0.2), fee('resort', 0.05)] }),
 
   // ---- Marina ----

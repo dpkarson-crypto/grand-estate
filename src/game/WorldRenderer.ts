@@ -33,6 +33,7 @@ import { FoamRenderer } from './FoamRenderer'
 import { ParticleRenderer } from './ParticleRenderer'
 import type { Animal } from './PreserveManager'
 import { WildlifeRenderer } from './WildlifeRenderer'
+import { streetsOf } from './Streets'
 import { VehicleRenderer } from './VehicleRenderer'
 import type { Vehicle } from './Traffic'
 import { PeopleRenderer } from './PeopleRenderer'
@@ -140,6 +141,7 @@ export class WorldRenderer {
   private readonly heightTexture: THREE.DataTexture
   private readonly surfaceTexture: THREE.DataTexture
   private readonly pavedTexture: THREE.DataTexture
+  private readonly marksTexture: THREE.DataTexture
   private readonly uniforms: TerrainUniforms
   private readonly waterTint = { value: new THREE.Vector3(1, 1, 1) }
   private readonly tone = new THREE.Color()
@@ -251,12 +253,13 @@ export class WorldRenderer {
     this.surfaceTexture = new THREE.DataTexture(new Uint8Array(GRID * GRID), GRID, GRID, THREE.RedFormat, THREE.UnsignedByteType)
     this.surfaceTexture.unpackAlignment = 1
     this.pavedTexture = new THREE.DataTexture(new Uint8Array(GRID * GRID * 4), GRID, GRID)
-    this.pavedTexture.magFilter = this.pavedTexture.minFilter = THREE.LinearFilter
+    this.marksTexture = new THREE.DataTexture(new Uint8Array(GRID * GRID * 4), GRID, GRID)
+    for (const map of [this.pavedTexture, this.marksTexture]) map.magFilter = map.minFilter = THREE.LinearFilter
     this.heightTexture = new THREE.DataTexture(new Uint16Array(VERTS * VERTS), VERTS, VERTS, THREE.RedFormat, THREE.HalfFloatType)
     this.heightTexture.unpackAlignment = 1
     this.heightTexture.magFilter = this.heightTexture.minFilter = THREE.LinearFilter
 
-    this.uniforms = { uSurface: { value: this.surfaceTexture }, uPaved: { value: this.pavedTexture }, uPalette: { value: surfacePalette(terrain.land.kind) }, uGrid: { value: 0.07 }, uWild: { value: 0 }, uSnow: { value: 99 }, uStrata: { value: 0 }, uCliff: { value: new THREE.Color() } }
+    this.uniforms = { uSurface: { value: this.surfaceTexture }, uPaved: { value: this.pavedTexture }, uMarks: { value: this.marksTexture }, uPalette: { value: surfacePalette(terrain.land.kind) }, uGrid: { value: 0.07 }, uWild: { value: 0 }, uSnow: { value: 99 }, uStrata: { value: 0 }, uCliff: { value: new THREE.Color() } }
     this.ground = new THREE.Mesh(gridGeometry(), terrainMaterial(this.uniforms))
     this.ground.castShadow = this.ground.receiveShadow = true
     this.backdrop = new Backdrop(this.ground.material)
@@ -812,6 +815,7 @@ export class WorldRenderer {
     this.pinKit.materials.forEach((m) => m.dispose())
     this.surfaceTexture.dispose()
     this.pavedTexture.dispose()
+    this.marksTexture.dispose()
     this.heightTexture.dispose()
     this.timer.dispose()
     this.backdrop.dispose()
@@ -906,16 +910,23 @@ export class WorldRenderer {
   private syncSurfaces(): void {
     const data = this.surfaceTexture.image.data as Uint8Array
     const paved = this.pavedTexture.image.data as Uint8Array
+    const marks = this.marksTexture.image.data as Uint8Array
+    const { crossing, axes } = streetsOf(this.terrain)
+    const lane = (x: number, z: number) => this.terrain.inBounds(x, z) && this.terrain.tileSurface(x, z) === Surface.BikeLane
     for (let z = 0; z < GRID; z++) {
       for (let x = 0; x < GRID; x++) {
         const s = this.terrain.visibleSurface(x, z)
         const i = z * GRID + x
-        const channel = s === Surface.Path ? 0 : s === Surface.CartPath ? 1 : s === Surface.Road ? 2 : -1
-        for (let c = 0; c < 3; c++) paved[i * 4 + c] = c === channel ? 255 : 0
+        const channel = s === Surface.Path ? 0 : s === Surface.CartPath ? 1 : s === Surface.Road ? 2 : s === Surface.Sidewalk ? 3 : s === Surface.BikeLane ? 4 : -1
+        for (let c = 0; c < 4; c++) paved[i * 4 + c] = c === channel ? 255 : 0
+        marks[i * 4] = channel === 4 ? 255 : 0
+        // A bicycle is painted every few tiles, where the lane runs straight.
+        const along = channel !== 4 || (x + z) % 7 ? 0 : lane(x - 1, z) && lane(x + 1, z) ? 3 : lane(x, z - 1) && lane(x, z + 1) ? 4 : 0
+        marks[i * 4 + 1] = (crossing[i] ? axes[crossing[i]] + 1 : along) * 50
         data[i] = channel < 0 ? s : this.groundBeside(x, z)
       }
     }
-    this.surfaceTexture.needsUpdate = this.pavedTexture.needsUpdate = true
+    this.surfaceTexture.needsUpdate = this.pavedTexture.needsUpdate = this.marksTexture.needsUpdate = true
   }
 
   /** What shows round the rounded edge of a paved tile: the commonest ground nearby. */
@@ -965,6 +976,8 @@ export class WorldRenderer {
         const s = this.terrain.tileSurface(x, z)
         const pier = s === Surface.Pier
         // Street lamps stand along the edge of a road, not down the middle.
+        // With sidewalks, they stand there instead.
+        if (s === Surface.BikeLane || (s === Surface.Road && streetsOf(this.terrain).kept[z * GRID + x])) continue
         if (s === Surface.Road && x && z && this.terrain.tileSurface(x - 1, z) === s && this.terrain.tileSurface(x, z - 1) === s) continue
         if (!isPaved(s) || (x + z * 2) % 5 || this.course.objectAt({ x, z })) continue
         // Stand at the corner, out of the way of anyone walking through.

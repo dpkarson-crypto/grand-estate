@@ -629,7 +629,7 @@ export class GameEngine {
     // The ground can still refuse, for example when levelling it would flood a neighbour.
     if (this.economy.state.cash < cash) {
       this.plan = null
-      if (path.length) this.economy.build(layPaths(this.terrain, this.course, Surface.Path, path) * surfaceCost(Surface.Path))
+      if (path.length) this.economy.build(layPaths(this.terrain, this.course, Surface.Path, path))
     }
     this.recordEdit(before)
     this.publish()
@@ -640,14 +640,14 @@ export class GameEngine {
     const view = this.planView()
     if (!view) return
     if (view.block) return this.say(view.block)
-    const { tiles, joined } = this.proposal(this.stop)
+    const { tiles, sides, joined } = this.proposal(this.stop)
     this.endStroke()
     const before = this.capture()
-    this.economy.build(layPaths(this.terrain, this.course, this.paving, tiles) * surfaceCost(this.paving))
+    this.economy.build(layPaths(this.terrain, this.course, this.paving, tiles, sides))
     this.sound.play('knock')
     this.recordEdit(before)
     this.setTool(null)
-    this.say(joined === 1 ? 'Connected' : `${joined} places connected`)
+    this.say(!joined ? 'Sidewalks laid' : joined === 1 ? 'Connected' : `${joined} places connected`)
   }
 
   cancelPlan(): void {
@@ -690,14 +690,15 @@ export class GameEngine {
     const { cash } = this.economy.state
     if (this.tool?.kind === 'connect') {
       if (this.round || this.sail || this.mini) return null
-      const { tiles, cost, joined, cutOff, cleared, hub } = this.proposal(this.stop)
+      const { tiles, sides, cost, joined, cutOff, cleared, hub } = this.proposal(this.stop)
       const single = this.plan !== null
       const block = !hub ? 'Build a Clubhouse first, so there is somewhere to connect to'
-        : !joined ? (cutOff ? 'No path can reach it. Water, cliffs or buildings are in the way' : single ? 'This is already connected' : 'Every place is already connected')
+        : !joined && !sides.length ? (cutOff ? 'No path can reach it. Water, cliffs or buildings are in the way' : single ? 'This is already connected' : 'Every place is already connected')
         : this.shortBy(cost)
-      const extras = [`${tiles.length} ${tiles.length === 1 ? 'tile' : 'tiles'}`, cleared && `clears ${cleared} ${cleared === 1 ? 'plant' : 'plants'}`, joined && cutOff && `${cutOff} cannot be reached`].filter(Boolean)
+      const count = tiles.length + sides.length
+      const extras = [`${count} ${count === 1 ? 'tile' : 'tiles'}`, cleared && `clears ${cleared} ${cleared === 1 ? 'plant' : 'plants'}`, joined && cutOff && `${cutOff} cannot be reached`].filter(Boolean)
       return {
-        title: single ? 'Connect this place?' : joined ? `Connect ${joined} ${joined === 1 ? 'place' : 'places'}?` : 'Auto-connect', note: `${extras.join(', ')}. ${money(cash - cost)} left after paying`,
+        title: single ? 'Connect this place?' : joined ? `Connect ${joined} ${joined === 1 ? 'place' : 'places'}?` : sides.length ? (this.paving === 'boulevard' ? 'Add sidewalks and bike lanes to your roads?' : 'Add sidewalks to your roads?') : 'Auto-connect', note: `${extras.join(', ')}. ${money(cash - cost)} left after paying`,
         hint: 'Click one place or spot to connect only that.', cost, cash, turns: false, link: null, paving: this.paving, style: this.style, single, block,
       }
     }
@@ -2350,7 +2351,17 @@ export class GameEngine {
     }
     if (o.type === 'storehouse') facts.push(['Room for each good', String(storageOf(this.operations.open, this.economy.boost.store))], ['Food lost each night', 'Two thirds less'])
     if (WORK_UPKEEP[o.type]) facts.push(['Running cost', `${usd(upkeepAt(o.type, this.course.levelOf(o)) * (1 - this.economy.boost.upkeep))} a day`])
-    if (o.type === 'gate') facts.push(['Guests arrive', 'Here, on foot'])
+    if (o.type === 'gate') facts.push(['Guests arrive', 'Here, on foot or by car'])
+    const parking = catalogEntry(o.type)?.parking
+    if (parking) {
+      const { cars, bays } = this.traffic.parkedAt(o.id)
+      facts.push(['Cars parked', `${cars} of ${bays}`], ['Fee', usd(this.economy.priceOf('leisure', parking.fee, o.id))], ['Parked today', String(s.visits)], ['Income today', usd(s.income)])
+      return { ...base, trouble: bays ? base.trouble : 'No car can get in. The front must face an Estate Road that leads to the gate or the edge of the map', condition, tier, profit: s.lastIncome - upkeepAt(o.type, 1), slip: null }
+    }
+    if (o.type === 'valetstand') {
+      facts.push(['Cars taken today', String(s.visits)], ['Income today', usd(s.income)])
+      return { ...base, condition, tier, profit: s.lastIncome - upkeepAt(o.type, 1), slip: null }
+    }
     if (o.type === 'shed') facts.push(['Team', `${this.staff.members.length} on duty`], ['Wages', `${usd(this.economy.wagesPerDay)} a day`])
     return { ...base, condition, tier: null, profit: null, slip: null }
   }

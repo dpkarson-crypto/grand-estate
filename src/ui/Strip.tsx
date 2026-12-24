@@ -19,6 +19,9 @@ export function Strip({ label, className = '', children }: { label: string; clas
       e.preventDefault()
       el.scrollLeft += e.deltaMode === WheelEvent.DOM_DELTA_LINE ? e.deltaY * 33 : e.deltaY
     }
+    // Start with the choice in force in sight.
+    const chosen = [...el.querySelectorAll<HTMLElement>('[aria-pressed=true]')].pop()
+    if (chosen) el.scrollLeft = chosen.offsetLeft + chosen.offsetWidth / 2 - el.clientWidth / 2
     look()
     const resized = new ResizeObserver(look)
     resized.observe(el)

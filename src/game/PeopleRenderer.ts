@@ -121,6 +121,28 @@ function stanceOf(p: Person, t: number, phase: number, pace: number): Stance {
       s.feet = [[0.42, 0.35, -0.1], [0.45, 0.35, 0.1]]
       s.hands = [[0.42, -0.18, 0.02], [0.42, -0.18, -0.02]]
       break
+    case 'bike': {
+      const turn = phase * Math.PI * 4
+      s.hips = [-0.17, 0.07, 0]
+      s.lean = 0.42
+      s.bend = 0.12
+      s.look[1] = -0.35
+      s.feet = [0, 1].map((side) => [0.06 + Math.cos(turn + side * Math.PI) * 0.16, 0.13 - Math.sin(turn + side * Math.PI) * 0.16, side ? 0.1 : -0.1]) as Stance['feet']
+      s.toe = [0.15, 0.15]
+      s.hands = [[0.46, -0.3, -0.03], [0.46, -0.3, 0.03]]
+      s.elbows = [[-0.2, -1, -0.5], [-0.2, -1, 0.5]]
+      break
+    }
+    case 'jog':
+      s.lean += 0.12
+      for (const side of [0, 1]) {
+        const swing = -Math.cos((phase + side * 0.5) * Math.PI * 2)
+        s.hands[side] = [0.2 + swing * 0.2, -0.2 + Math.max(0, swing) * 0.12, (side ? 1 : -1) * -0.03]
+        s.elbows[side] = [-1, -0.5, side ? 0.3 : -0.3]
+        s.feet[side][0] *= 1.35
+        s.feet[side][1] *= 1.7
+      }
+      break
     case 'jetski':
       s.hips = [-0.12, -0.28, 0]
       s.lean = 0.24
@@ -173,7 +195,7 @@ function stanceOf(p: Person, t: number, phase: number, pace: number): Stance {
   return s
 }
 
-type Thing = 'club' | 'racket' | 'gun' | 'broom' | 'mower' | 'suitcase' | 'sack' | 'cart' | 'jetski' | 'paddle' | 'oar'
+type Thing = 'club' | 'racket' | 'gun' | 'broom' | 'mower' | 'suitcase' | 'sack' | 'cart' | 'bike' | 'jetski' | 'paddle' | 'oar'
 
 const RUBBER = '#1d1f21'
 const wheel = (x: number, z: number, r: number, wide = 0.05) => mergeGeometries([rod(r, r, wide, [x, r, z], RUBBER, [Math.PI / 2, 0, 0], 24), rod(r * 0.58, r * 0.58, wide * 1.06, [x, r, z], '#c4c8cc', [Math.PI / 2, 0, 0], 20), rod(r * 0.16, r * 0.16, wide * 1.12, [x, r, z], '#50555a', [Math.PI / 2, 0, 0], 12)])
@@ -209,6 +231,16 @@ const THINGS: Record<Thing, () => THREE.BufferGeometry> = {
     ...[[0.29, 0.165], [0.29, -0.165], [-0.27, 0.165], [-0.27, -0.165]].map(([x, z]) => wheel(x, z, 0.082, 0.055)),
     ...[[0.075, '#27496b'], [-0.075, '#7d2f28']].flatMap(([z, c]) => [tube([[-0.36, 0.2, z as number], [-0.355, 0.32, z as number], [-0.35, 0.44, z as number]], [[0.042, 0.042], [0.05, 0.048], [0.052, 0.05]], c as string, 14), ...[[-0.02, 0.01], [0.012, -0.018], [0.018, 0.02]].map(([dx, dz], i) => blob([0.017, 0.022, 0.015], [-0.35 + dx, 0.5 + i * 0.015, (z as number) + dz], i ? '#a9aeb3' : '#25282d'))]),
   ]),
+  bike: () => {
+    const tyre = (x: number) => [ringOf(0.112, 0.0085, [x, 0.122, 0], RUBBER), ringOf(0.102, 0.004, [x, 0.122, 0], '#c4c8cc'), rod(0.008, 0.008, 0.03, [x, 0.122, 0], '#8d9094', [Math.PI / 2, 0, 0], 8), ...[0, 1, 2, 3].map((i) => rod(0.0011, 0.0011, 0.2, [x, 0.122, 0], '#aeb3b8', [0, 0, (i * Math.PI) / 4], 4))]
+    const bar = (a: [number, number], b: [number, number], r = 0.0075, c = '#b5402f', z = 0) => rod(r, r, Math.hypot(b[0] - a[0], b[1] - a[1]), [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, z], c, [0, 0, Math.atan2(a[0] - b[0], b[1] - a[1])], 8)
+    return mergeGeometries([
+      ...tyre(-0.19), ...tyre(0.2), bar([0, 0.115], [-0.065, 0.29]), bar([0, 0.115], [0.135, 0.27]), bar([-0.055, 0.265], [0.13, 0.29]), bar([-0.19, 0.122], [0, 0.115], 0.005), bar([-0.19, 0.122], [-0.055, 0.265], 0.005),
+      bar([0.2, 0.122], [0.125, 0.33], 0.0065, '#c4c8cc'), rod(0.0055, 0.0055, 0.19, [0.14, 0.345, 0], '#2b2e32', [Math.PI / 2, 0, 0], 8), bar([0.125, 0.33], [0.14, 0.345], 0.0065, '#c4c8cc'),
+      slab([0.1, 0.018, 0.05], [-0.075, 0.306, 0], '#3a2a20', 0.008), rod(0.032, 0.032, 0.006, [0, 0.115, 0.018], '#8d9094', [Math.PI / 2, 0, 0], 16),
+      slab([0.085, 0.06, 0.1], [0.205, 0.31, 0], '#a98552', 0.01), slab([0.012, 0.012, 0.02], [-0.3, 0.2, 0], '#d32a20', 0.003),
+    ])
+  },
   jetski: () => jetskiGeometry('#c24a3a'),
   paddle: () => mergeGeometries([blob([0.56, 0.026, 0.13], [0, 0.01, 0], '#ece6d6'), slab([0.55, 0.012, 0.17], [-0.06, 0.034, 0], '#4a8d98', 0.005)]),
 }
@@ -348,7 +380,7 @@ export class PeopleRenderer {
       if (p.tilt) root.multiply(turn.makeRotationX(p.tilt))
       root.scale(this.way.set(unit, unit, unit)).setPosition(p.shownX, y, p.shownZ)
     }
-    const thing: Thing | undefined = p.pose === 'cart' ? 'cart' : p.pose === 'jetski' ? 'jetski' : p.pose === 'paddle' ? 'paddle' : p.prop ? HELD[p.prop] : undefined
+    const thing: Thing | undefined = p.pose === 'cart' ? 'cart' : p.pose === 'bike' ? 'bike' : p.pose === 'jetski' ? 'jetski' : p.pose === 'paddle' ? 'paddle' : p.prop ? HELD[p.prop] : undefined
     if (thing && !IN_HAND.has(thing)) {
       place(p.heading, scale)
       this.put(thing, root)

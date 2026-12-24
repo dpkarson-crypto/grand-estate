@@ -75,14 +75,14 @@ export const AWARENESS_LIFT = 0.35
 // ---- Building ----
 
 /** Price to lay one tile. */
-export const SURFACE_COST = { Grass: 10, Fairway: 40, Green: 120, Rough: 15, Bunker: 80, Beach: 10, Path: 25, Pier: 150, CartPath: 45, Dirt: 10, Road: 70 }
+export const SURFACE_COST = { Grass: 10, Fairway: 40, Green: 120, Rough: 15, Bunker: 80, Beach: 10, Path: 25, Pier: 150, CartPath: 45, Dirt: 10, Road: 70, Sidewalk: 30, BikeLane: 40 }
 /** Moving one tile of earth by one unit of height. */
 export const EARTH_COST = 10
 export const DREDGE_COST = 20
 /** Daily running cost of places guests do not pay to visit. */
 export const WORK_UPKEEP: Partial<Record<ObjectType, number>> = { garden: 60, vineyard: 60, laundry: 90, storehouse: 30, ...listed((e) => e.upkeep) }
 /** Daily grounds-keeping cost per tile. */
-export const TILE_UPKEEP = { Fairway: 2, Green: 6, Bunker: 2, Path: 0.5, Pier: 1, CartPath: 0.8, Road: 1 }
+export const TILE_UPKEEP = { Fairway: 2, Green: 6, Bunker: 2, Path: 0.5, Pier: 1, CartPath: 0.8, Road: 1, Sidewalk: 0.5, BikeLane: 0.6 }
 
 export const COST: Record<CoreType, number> = {
   tee: 2_500,
@@ -234,7 +234,7 @@ export const GOOD_ENOUGH = 88
 
 export const MAX_GUESTS = 220
 /** Tiles per second. Paths are half as fast again as grass, and carts are quicker still. */
-export const WALK_SPEED = { grass: 1.6, path: 2.4, cart: 3.5, road: 3.8 }
+export const WALK_SPEED = { grass: 1.6, path: 2.4, cart: 3.5, bike: 5 }
 /** Points lost per second. Walking adds a little to energy. */
 export const NEED_DECAY: Record<Need, number> = { energy: 0.22, hunger: 0.42, fun: 0.4 }
 export const WALK_FATIGUE = 0.14

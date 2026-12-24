@@ -31,9 +31,13 @@ npm run dev
 
 Buildings, slips and docks wait for you to press **Build**. Until then you can move, turn or cancel them, and nothing is paid. Land, paint, piers, trees and flowers go down as you drag.
 
-**Auto-Connect** (Paint and Resort tabs) works out the best paths from the Clubhouse to every building and pier, and shows them in yellow with the price. **Scenic**, the usual choice, curves past water, trees, flowers and greens and goes round trees. **Direct** is the cheapest way. Choose a walkway, a cart path or a two-tile Estate Road, then press Build. Click one building or spot first to connect only that. Routes start at front doors, share branches, reuse what is already paved, and go round water, cliffs, buildings and golf turf where they can. New buildings offer the same thing with **Connect with a path**.
+**Auto-Connect** (Streets, Paint and Resort tabs) works out the best paths from the Clubhouse to every building and pier, and shows them in yellow with the price. **Scenic**, the usual choice, curves past water, trees, flowers and greens and goes round trees. **Direct** is the cheapest way. Choose a walkway, a cart path or a two-tile Estate Road, then press Build. Click one building or spot first to connect only that. Routes start at front doors, share branches, reuse what is already paved, and go round water, cliffs, buildings and golf turf where they can. New buildings offer the same thing with **Connect with a path**.
 
 **Vehicles** use Estate Roads. Guests drive in from an Entrance Gate on the road, or from the edge of the map if the road runs that far, and are dropped at the Clubhouse or a hotel. Once three places share a road, a shuttle links them and picks up guests who have a long walk.
+
+**Streets.** Auto-Connect can also lay a road with sidewalks, or with bike lanes as well, and adds them to roads that are already there. Crossings appear where sidewalks face each other over a road, and vehicles stop for people on them. Guests walk on sidewalks, stroll, jog, chat and sit on benches. They cycle along stretches of bike lane of at least six tiles, at about twice walking speed. Without a sidewalk they walk at the edge of the road.
+
+**Parking.** Roadside Parking (6 cars), a Parking Lot (14) and a Parking Garage (40) charge each car and need an Estate Road at the entrance. A car waits until the guests who came in it leave. Dear parking costs goodwill, and drivers go elsewhere if they can. With a Valet Stand, guests step out at the door and the car is parked for them.
 
 **Scatter** (Nature tab) plants an area as you drag. Pick a mix (woodland, shrub, meadow, rock garden or garden decor) or any one plant, then Sparse, Normal or Dense. **One** goes back to planting one at a time. Paths, piers, fairways, greens, bunkers and buildings are kept clear.
 
@@ -62,7 +66,7 @@ With no tool in hand, click a building or slip to see how it earns.
 
 ## Departments and levels
 
-The estate has seven departments: golf, resort, marina, racket, beach, hunting and farm. The catalogue holds 214 building types on top of the original set, and every department has five sides.
+The estate has seven departments: golf, resort, marina, racket, beach, hunting and farm. The catalogue holds 219 building types on top of the original set, and every department has five sides.
 
 | Side | Hunting, as an example |
 | --- | --- |
@@ -154,6 +158,7 @@ People, trees, water and materials are drawn with photo textures and real daylig
 | `TerrainManager.ts` | Heightmap, sculpting, slope limit and painted surfaces |
 | `PathPlanner.ts` | Auto-Connect: which paths to propose, and laying them |
 | `Traffic.ts`, `VehicleRenderer.ts` | Guest cars and shuttles, and how they are drawn |
+| `Streets.ts`, `Parking.ts` | Crossings and cycling, and the way in and out of each parking bay |
 | `Scatter.ts` | What to plant over an area, and how densely |
 | `Landforms.ts`, `noise.ts` | The five kinds of land: shape, climate, colors, trees and demand |
 | `CourseManager.ts` | Placed objects, placement rules and golf holes |

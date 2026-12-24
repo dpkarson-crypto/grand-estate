@@ -139,7 +139,7 @@ export class VehicleRenderer {
         if (up.y < 0) up.negate()
         m.makeBasis(slope, up, side.crossVectors(slope, up))
         q.setFromRotationMatrix(m)
-        at.set(v.x, Math.max(0, (front + back) / 2) + 0.015, v.z)
+        at.set(v.x, Math.max(0, (front + back) / 2) + 0.015 + v.raised, v.z)
         m.compose(at, q, size.setScalar(Math.max(0.01, v.shown)))
         for (const mesh of [body, trim, lights]) mesh.setMatrixAt(i, m)
         body.setColorAt(i, color.set(v.color))

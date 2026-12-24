@@ -27,6 +27,36 @@ interface House extends Omit<Wing, 'w' | 'd' | 'x' | 'z'> {
   low?: boolean
 }
 
+/** Asphalt with a pale kerb round it. */
+function tarmac(p: Parts, w: number, d: number): void {
+  plot(p, w, d, '#54565a')
+}
+/** White lines between cars standing side by side. */
+function bayLines(p: Parts, n: number, from: number, z: number): void {
+  for (let i = 0; i <= n; i++) block(p, 0.03, 0.02, 1.22, '#eceae2', from + (i - 0.5) * 0.62, 0.047, z)
+}
+function hedgerow(p: Parts, x: number, z: number, length: number, turned = false): void {
+  const n = Math.max(2, Math.round(length / 0.3))
+  for (let i = 0; i < n; i++) {
+    const along = ((i + 0.5) / n - 0.5) * length
+    bush(p, x + (turned ? 0 : along), z + (turned ? along : 0), 0.13)
+  }
+}
+function parkingSign(p: Parts, x: number, z: number): void {
+  drum(p, 0.016, 0.7, STEEL, x, 0.38, z, 0.016, 6)
+  block(p, 0.24, 0.24, 0.02, '#1f4f8a', x, 0.72, z)
+  // The letter P.
+  block(p, 0.03, 0.17, 0.026, WHITE, x - 0.045, 0.72, z)
+  for (const y of [0.79, 0.725]) block(p, 0.09, 0.026, 0.026, WHITE, x, y, z)
+  block(p, 0.026, 0.09, 0.026, WHITE, x + 0.045, 0.757, z)
+}
+/** A car standing on an upper deck, nose out. */
+function parked(p: Parts, [x, y, z]: [number, number, number], color: string): void {
+  block(p, 0.42, 0.13, 1.02, color, x, y + 0.12, z)
+  block(p, 0.36, 0.12, 0.52, GLASS, x, y + 0.23, z - 0.06)
+  block(p, 0.35, 0.02, 0.46, color, x, y + 0.3, z - 0.06)
+}
+
 /** A building that fills the back of its plot. Each level adds a storey and finer dressing. Returns the roof's peak. */
 function house(p: Parts, st: Style, w: number, d: number, level: number, o: House = {}): number {
   const { front = d / 2 - 0.35, inset = 0.16, ground, sign: board, awning: cloth, low, n = 1, ...rest } = o
@@ -1434,6 +1464,89 @@ export const CATALOG_MODELS: Record<CatalogType, Build> = {
     block(p, 0.2, 0.16, 0.2, WHITE, -0.5, 0.5, 0.55)
     tower(p, { ...marina, roof: '#c9301f' }, 0.95, -0.3, 0.32, 2, 'cone')
     ring(p, 0.12, 0.035, '#d8463c', 0.95, 0.5, 0.05, [0, 0, 0])
+  },
+  parkbays: (p) => {
+    tarmac(p, 4, 2)
+    bayLines(p, 6, -1.55, 0.24)
+    hedgerow(p, 0, -0.82, 3.7)
+    for (let i = 0; i < 6; i++) block(p, 0.3, 0.05, 0.05, '#d8d5cb', -1.55 + i * 0.62, 0.08, -0.46)
+    parkingSign(p, -1.9, 0.85)
+    lamp(p, 1.88, -0.62, 0.8)
+  },
+  parklot: (p) => {
+    tarmac(p, 5, 4)
+    bayLines(p, 8, -2.17, -1.28)
+    bayLines(p, 3, -2.17, 1.28)
+    bayLines(p, 3, 0.93, 1.28)
+    hedgerow(p, 0, -1.93, 4.9)
+    for (const s of [-1, 1]) {
+      hedgerow(p, s * 1.56, 1.93, 1.76)
+      hedgerow(p, s * 2.45, 0, 1.1, true)
+      lamp(p, s * 2.42, -0.68, 0.9)
+      lamp(p, s * 0.66, 1.93, 0.9)
+      block(p, 0.05, 0.02, 0.26, '#eceae2', s * 0.27, 0.052, 0.3)
+      block(p, 0.13, 0.02, 0.05, '#eceae2', s * 0.27, 0.052, 0.3 - s * 0.13)
+    }
+    parkingSign(p, 0.86, 1.9)
+  },
+  parkgarage: (p) => {
+    tarmac(p, 5, 4)
+    const wall = '#d9d3c5'
+    for (const y of [0.62, 1.12, 1.62]) {
+      block(p, 4.7, 0.07, 3.6, '#bdb8ab', 0, y, -0.1)
+      for (const s of [-1, 1]) {
+        block(p, 4.7, 0.2, 0.05, wall, 0, y + 0.13, -0.1 + s * 1.78)
+        block(p, 0.05, 0.2, 3.6, wall, s * 2.33, y + 0.13, -0.1)
+      }
+    }
+    for (const x of [-2.25, -0.75, 0.75, 2.25]) for (const z of [-1.8, -0.1, 1.6]) block(p, 0.14, 1.6, 0.14, wall, x, 0.82, z)
+    // Dark inside, with the lights of the decks showing between.
+    block(p, 4.4, 0.46, 0.05, '#22262a', 0, 0.35, -1.6)
+    for (const y of [0.36, 0.88, 1.38]) for (const x of [-1.5, 0, 1.5]) block(p, 0.7, 0.02, 0.05, LAMP, x, y + 0.2, 1.35)
+    for (const s of [-1, 1]) {
+      block(p, 1.45, 0.3, 0.06, wall, s * 1.5, 0.2, 1.66)
+      parked(p, [s * 1.7, 0.66, 1], s < 0 ? '#8f3a34' : '#e6e4dc')
+      parked(p, [s * 0.6, 1.16, 1], s < 0 ? '#34506e' : '#8b9199')
+      parked(p, [s * 1.2, 1.66, 0.4], s < 0 ? '#e6e4dc' : '#3a3f45')
+    }
+    wing(p, { ...resort, wall }, { w: 0.8, d: 0.8, x: -1.9, z: -1.4, n: 3, roof: 'flat' })
+    block(p, 1.5, 0.22, 0.06, '#1f4f8a', 0, 0.75, 1.74)
+    block(p, 0.12, 0.14, 0.07, WHITE, -0.55, 0.75, 1.75)
+    block(p, 0.7, 0.05, 0.07, WHITE, 0.1, 0.75, 1.75)
+    // Barriers up on the way in and out.
+    for (const s of [-1, 1]) {
+      block(p, 0.1, 0.26, 0.1, '#e0b23a', s * 0.66, 0.18, 1.86)
+      block(p, 0.03, 0.5, 0.03, WHITE, s * 0.6, 0.5, 1.86, [0, 0, s * 0.25])
+    }
+    parkingSign(p, 2.3, 1.88)
+  },
+  valetstand: (p) => {
+    plot(p, 2, 1, PAVING)
+    block(p, 1.1, 0.02, 0.62, '#8f2f2a', -0.2, 0.06, 0.08)
+    block(p, 0.42, 0.36, 0.24, '#4a3324', -0.35, 0.24, 0)
+    block(p, 0.48, 0.03, 0.3, GOLD, -0.35, 0.43, 0)
+    block(p, 0.3, 0.2, 0.02, '#1f4f8a', -0.35, 0.25, 0.13)
+    for (const x of [-0.72, 0.02]) block(p, 0.025, 0.86, 0.025, GOLD, x, 0.47, -0.2)
+    awning(p, -0.35, 0.9, -0.24, 0.9, '#8f2f2a')
+    block(p, 0.42, 0.5, 0.08, '#4a3324', 0.55, 0.32, -0.2)
+    for (let i = 0; i < 9; i++) block(p, 0.035, 0.06, 0.02, GOLD, 0.42 + (i % 3) * 0.13, 0.2 + Math.floor(i / 3) * 0.13, -0.15)
+    topiary(p, 0.86, 0.2)
+    topiary(p, -0.88, 0.2)
+  },
+  bikehire: (p) => {
+    plot(p, 2, 2, PAVING)
+    house(p, { ...resort, wall: '#dfe8df', kind: 'gable' }, 2, 2, 1, { front: -0.1, awning: '#2f7a5c', sign: '#2f7a5c' })
+    block(p, 1.5, 0.025, 0.025, STEEL, 0, 0.2, 0.48)
+    for (let i = 0; i < 5; i++) {
+      const x = -0.64 + i * 0.32
+      const color = ['#b5402f', '#2f6f8a', '#e0b23a', '#2f7a5c', '#5a5f66'][i]
+      for (const z of [0.38, 0.72]) ring(p, 0.1, 0.012, '#1d1f21', x, 0.17, z, [0, Math.PI / 2, 0])
+      block(p, 0.016, 0.016, 0.22, color, x, 0.29, 0.54)
+      block(p, 0.016, 0.2, 0.016, color, x, 0.22, 0.5, [-0.4, 0, 0])
+      block(p, 0.016, 0.2, 0.016, color, x, 0.22, 0.6, [0.5, 0, 0])
+      block(p, 0.17, 0.014, 0.014, '#2b2e32', x, 0.36, 0.68)
+      block(p, 0.05, 0.018, 0.09, '#3a2a20', x, 0.33, 0.44)
+    }
   },
   provisions: (p) => {
     house(p, { ...marina, wall: '#b8574a', kind: 'gable' }, 3, 2, 1, { front: 0.05, awning: WHITE, sign: '#1d3f66' })

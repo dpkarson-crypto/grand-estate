@@ -6,7 +6,7 @@ import { Strip } from './Strip'
 import { money } from './format'
 
 const PAVINGS: { id: Paving; name: string }[] = [
-  { id: Surface.Path, name: 'Walkway' }, { id: Surface.CartPath, name: 'Cart path' }, { id: Surface.Road, name: 'Road' },
+  { id: Surface.Path, name: 'Walkway' }, { id: Surface.CartPath, name: 'Cart path' }, { id: Surface.Road, name: 'Road' }, { id: 'street', name: 'Road + sidewalks' }, { id: 'boulevard', name: 'With bike lanes' },
 ]
 
 const STYLES: { id: RouteStyle; name: string }[] = [{ id: 'scenic', name: 'Scenic' }, { id: 'direct', name: 'Direct' }]

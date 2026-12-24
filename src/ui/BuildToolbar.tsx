@@ -1,4 +1,5 @@
 import {
+  Route,
   Armchair, Flower as FlowerIcon, Gem, LampFloor, Leaf, PersonStanding, Waypoints, Anchor, Carrot, Check, Grape, Lock, Shirt, Wine, ArrowDownToLine, ArrowUpToLine, Bath, BedDouble, Bird, Building2, CircleDot, Crosshair, DoorOpen, ChevronDown, ChevronUp, Droplets, Fence, Flag, Flower2, Fuel, Hammer, Hotel, House, Layers, LifeBuoy,
   Martini, Mountain, Paintbrush, RectangleHorizontal, RotateCw, Sailboat, Ship, ShoppingBag, Shovel, Sparkles, Spline, Sprout, SquareDashed, Tent,
   TreeDeciduous, TreePalm, TreePine, Trees, TriangleRight, Trophy, Umbrella, UnfoldVertical, Utensils, Volleyball, Warehouse, Waves, WavesLadder, Wheat,
@@ -21,7 +22,7 @@ import { ICONS } from './buildingIcons'
 import { money } from './format'
 import { TOUCH, useMediaQuery } from './useMediaQuery'
 
-type Category = 'sculpt' | 'paint' | 'nature' | Dept
+type Category = 'sculpt' | 'paint' | 'nature' | 'streets' | Dept
 type Side = 'all' | 'grounds' | Part
 
 const SIDES: { id: Side; name: string }[] = [
@@ -32,6 +33,7 @@ const CATEGORIES: { id: Category; name: string; short: string; icon: LucideIcon 
   { id: 'sculpt', name: 'Land', short: 'Land', icon: Mountain },
   { id: 'paint', name: 'Paint', short: 'Paint', icon: Paintbrush },
   { id: 'nature', name: 'Nature & Decor', short: 'Nature', icon: Sprout },
+  { id: 'streets', name: 'Streets & Parking', short: 'Streets', icon: Route },
   { id: 'golf', name: 'Golf Course', short: 'Golf', icon: Flag },
   { id: 'resort', name: 'Resort & Villas', short: 'Resort', icon: Hammer },
   { id: 'marina', name: 'Marina & Docks', short: 'Marina', icon: Anchor },
@@ -71,10 +73,14 @@ const mix = (id: Mix, Icon: LucideIcon): Item => ({ tool: { kind: 'scatter', mix
 
 const CORE_ITEMS: Record<Category, Item[]> = {
   sculpt: [sculpt('raise', 'Raise Land', ArrowUpToLine), sculpt('lower', 'Lower Land', ArrowDownToLine), sculpt('flatten', 'Flatten', UnfoldVertical), sculpt('smooth', 'Smooth', Waves), BULLDOZE],
-  paint: [CONNECT, ...[Surface.Path, Surface.CartPath, Surface.Road, Surface.Fairway, Surface.Green, Surface.Rough, Surface.Bunker, Surface.Grass, Surface.Dirt, Surface.Beach].map(paint)],
+  paint: [CONNECT, ...[Surface.Path, Surface.CartPath, Surface.Road, Surface.Sidewalk, Surface.BikeLane, Surface.Fairway, Surface.Green, Surface.Rough, Surface.Bunker, Surface.Grass, Surface.Dirt, Surface.Beach].map(paint)],
   nature: [
     mix('woods', Trees), mix('shrubs', Leaf), mix('meadow', Flower2), mix('rocks', Mountain), mix('garden', Sparkles), place('pine', TreePine), place('oak', TreeDeciduous), place('palm', TreePalm), place('cactus', CactusIcon),
     place('shrub', Leaf), place('grasses', Wheat), place('boulder', Gem), place('wildflowers', Flower2), place('flowers', Flower2), place('topiary', TreeDeciduous), place('urn', FlowerIcon), place('bench', Armchair), place('lantern', LampFloor), place('statue', PersonStanding), place('fountain', Droplets), BULLDOZE,
+  ],
+  streets: [
+    CONNECT, ...[Surface.Road, Surface.Sidewalk, Surface.BikeLane, Surface.Path, Surface.CartPath].map(paint), place('gate', DoorOpen),
+    ...(['parkbays', 'parklot', 'parkgarage', 'valetstand', 'bikehire'] as const).map((t) => place(t, ICONS[t])), place('bench', Armchair), place('lantern', LampFloor), BULLDOZE,
   ],
   golf: [place('tee', RectangleHorizontal), place('pin', Flag), BULLDOZE],
   resort: [
@@ -142,6 +148,7 @@ const HINTS: Record<Category, string> = {
   sculpt: 'Hold to keep shaping. Land below sea level floods.',
   paint: 'Drag to paint. Guests walk faster and happier on Path.',
   nature: 'Pick a mix to scatter it, or a single plant. Drag to cover an area.',
+  streets: 'Auto-Connect can lay a whole street at once, or add sidewalks and bike lanes to roads you have.',
   golf: 'A yellow outline fits and a red one does not. Trees and flowers are in the Nature tab.',
   resort: 'Start with a Clubhouse. Click a building later to see how it earns and set its price.',
   marina: 'Start a pier from the shore, then attach slips to it.',
@@ -186,7 +193,11 @@ const NOTES: Partial<Record<ObjectType, string>> = {
   feeder: 'Draws game. A Hunting Guide keeps it full.',
 }
 
-const ROAD_NOTE = 'Make roads two tiles wide. Guests drive in from an Entrance Gate on the road, or from the edge of the map, and a shuttle runs once 3 places share a road.'
+const SURFACE_NOTES: Partial<Record<Surface, string>> = {
+  [Surface.Sidewalk]: 'Lay it along both sides of a road. Crossings appear by themselves, and cars stop for people on them.',
+  [Surface.BikeLane]: 'Guests ride here at twice walking speed. Make it at least 6 tiles long, beside a road or on its own.',
+  [Surface.Road]: 'Make roads two tiles wide. Guests drive in from an Entrance Gate on the road, or from the edge of the map, and a shuttle runs once 3 places share a road.',
+}
 
 function DensityButton({ name, on, onClick }: { name: string; on: boolean; onClick: () => void }) {
   return (
@@ -212,8 +223,8 @@ export function BuildToolbar({ engine, view }: { engine: GameEngine; view: GameV
   const mixing = view.tool?.kind === 'scatter'
   const plants = mixing || (view.tool?.kind === 'place' && canScatter(view.tool.object))
   const density = view.density ?? (mixing ? 'normal' : null)
-  const note = view.tool?.kind === 'scatter' ? `${MIXES[view.tool.mix].note} Drag to cover an area. Going over it again adds nothing until you pick a higher density.` : view.tool?.kind === 'paint' && view.tool.surface === Surface.Road ? ROAD_NOTE : view.tool?.kind === 'place' ? noteOn(view.tool.object) : undefined
-  const dept = category === 'sculpt' || category === 'paint' || category === 'nature' ? null : category
+  const note = view.tool?.kind === 'scatter' ? `${MIXES[view.tool.mix].note} Drag to cover an area. Going over it again adds nothing until you pick a higher density.` : view.tool?.kind === 'paint' && SURFACE_NOTES[view.tool.surface] ? SURFACE_NOTES[view.tool.surface] : view.tool?.kind === 'place' ? noteOn(view.tool.object) : undefined
+  const dept = category === 'sculpt' || category === 'paint' || category === 'nature' || category === 'streets' ? null : category
   const parts = dept ? view.estate.depts[dept] : []
   const progress = dept && !view.tool
     ? parts.length === PARTS.length
@@ -223,7 +234,7 @@ export function BuildToolbar({ engine, view }: { engine: GameEngine; view: GameV
   const hint = view.tool ? (note ?? HINTS[category]) + (touch ? ' Two fingers move the map.' : '') : (progress ?? look)
   const Fold = open ? ChevronDown : ChevronUp
   /** Tools that cover an area. With nothing picked, only the tabs made of such tools show the sizes. */
-  const brushes = view.tool ? view.tool.kind !== 'tdock' && view.tool.kind !== 'connect' && (view.tool.kind !== 'place' || (plants && density !== null)) : dept === null
+  const brushes = view.tool ? view.tool.kind !== 'tdock' && view.tool.kind !== 'connect' && (view.tool.kind !== 'place' || (plants && density !== null)) : dept === null && category !== 'streets'
   const turns = view.tool?.kind === 'tdock' || (view.tool?.kind === 'place' && OBJECT_DEFS[view.tool.object].size[0] > 1)
   const depthTool = (view.tool?.kind === 'place' && OBJECT_DEFS[view.tool.object].marina) || (view.tool?.kind === 'sculpt' && view.tool.op === 'dredge')
 

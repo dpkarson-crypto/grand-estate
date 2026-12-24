@@ -1,4 +1,5 @@
-import { tilesIn } from './CourseManager'
+import { catalogEntry } from './catalog'
+import { tilesIn, toWorld } from './CourseManager'
 import type { CourseManager } from './CourseManager'
 import { surfaceCost } from './EconomyManager'
 import { Heap } from './Heap'
@@ -9,7 +10,8 @@ import type { ObjectType, PlacedObject, Tile, TileRect, Turn } from './types'
 
 /** Works out where paths and roads should run so that every place can be reached from the Clubhouse. */
 
-export type Paving = typeof Surface.Path | typeof Surface.CartPath | typeof Surface.Road
+/** A street is a road with sidewalks, and a boulevard has bike lanes between the two. */
+export type Paving = typeof Surface.Path | typeof Surface.CartPath | typeof Surface.Road | 'street' | 'boulevard'
 
 /** Scenic routes curve past the best views. Direct ones are the cheapest. */
 export type RouteStyle = 'scenic' | 'direct'
@@ -19,11 +21,15 @@ export interface Stop {
   rect: TileRect
   /** The way the door faces. A bare spot has none. */
   turn?: Turn
+  /** The only tile it can be reached from, such as the entrance of a car park. */
+  mouth?: Tile
 }
 
 export interface PathProposal {
   /** New ground to pave. */
   tiles: Tile[]
+  /** Sidewalks and bike lanes, along new roads and those already there. */
+  sides: { tile: Tile; surface: Surface }[]
   cost: number
   /** Places that would gain a connection. */
   joined: number
@@ -50,10 +56,23 @@ export function wantsPath(type: ObjectType): boolean {
   return def.protected && !def.marina && def.ground !== 'woods' && !['pin', 'feeder', 'fountain', 'duckblind'].includes(type)
 }
 
-export const stopAt = (course: CourseManager, o: PlacedObject): Stop => ({ rect: course.rectOf(o), turn: o.turn })
+export const stopAt = (course: CourseManager, o: PlacedObject): Stop => {
+  const mouth = catalogEntry(o.type)?.parking ? frontOf(o)[OBJECT_DEFS[o.type].size[0] >> 1] : undefined
+  return { rect: course.rectOf(o), turn: o.turn, ...(mouth ? { mouth } : {}) }
+}
+
+/** The row of tiles along a building's front, from its left. */
+function frontOf(o: PlacedObject): Tile[] {
+  const [w, d] = OBJECT_DEFS[o.type].size
+  return Array.from({ length: w }, (_, i) => {
+    const p = toWorld(o, i + 0.5 - w / 2, d / 2 + 0.5)
+    return { x: Math.floor(p.x), z: Math.floor(p.z) }
+  })
+}
 
 /** Tiles beside a stop, with how far each is from its front door. */
-function doorsteps({ rect, turn }: Stop): [number, number][] {
+function doorsteps({ rect, turn, mouth }: Stop): [number, number][] {
+  if (mouth && inMap(mouth.x, mouth.z)) return [[ti(mouth), 0]]
   if (turn === undefined) return [[ti(rect), 0]]
   // Worth walking round to the front for, unless something is in the way.
   const round = 3 + (rect.w + rect.d) * 1.2
@@ -168,13 +187,14 @@ function tilesUnder(line: { x: number; z: number }[]): number[] {
  */
 export function proposePaths(terrain: TerrainManager, course: CourseManager, paving: Paving, only?: Stop, planned?: TileRect, style: RouteStyle = 'scenic'): PathProposal {
   const scenic = style === 'scenic'
+  const lined = paving === 'street' || paving === 'boulevard'
   const views = scenic ? viewsOver(terrain, course) : null
   const solid = new Set(planned ? [...tilesIn(planned)].map(ti) : [])
   const costOf = (i: number): number => {
     const { x, z } = at(i)
     if (solid.has(i)) return Infinity
     const o = course.objectAt({ x, z })
-    if (o && OBJECT_DEFS[o.type].protected && !OBJECT_DEFS[o.type].walkable) return Infinity
+    if (o && OBJECT_DEFS[o.type].protected && (!OBJECT_DEFS[o.type].walkable || catalogEntry(o.type)?.parking)) return Infinity
     const s = terrain.surfaces[i] as Surface
     if (isPaved(s)) return 0.03
     if (terrain.depthOf(x, z) >= 0 || terrain.tileHeight(x, z) <= 0.01) return Infinity
@@ -183,12 +203,18 @@ export function proposePaths(terrain: TerrainManager, course: CourseManager, pav
     if (drop > TOO_STEEP) return Infinity
     const turf = s === Surface.Green || s === Surface.Bunker ? 14 : s === Surface.Fairway ? 5 : 0
     if (!views) return 1 + turf + drop * 2.5 + (o ? 2 + OBJECT_DEFS[o.type].cost / 400 : 0)
+    // A street needs space for its sidewalks.
+    const wide = lined ? (paving === 'boulevard' ? 3 : 2) : 0
+    const tight = wide > 0 && [-wide, wide].some((k) => [[k, 0], [0, k]].some(([dx, dz]) => {
+      const n = inMap(x + dx, z + dz) ? course.objectAt({ x: x + dx, z: z + dz }) : null
+      return n !== null && n !== undefined && OBJECT_DEFS[n.type].protected
+    }))
     // Room to breathe beside walls, and a slow drift from side to side where there is nothing to look at.
     const crowded = STEPS.some(([dx, dz]) => {
       const n = inMap(x + dx, z + dz) ? course.objectAt({ x: x + dx, z: z + dz }) : null
       return solid.has(i + dz * GRID + dx) || (n && OBJECT_DEFS[n.type].height > 0 && OBJECT_DEFS[n.type].protected)
     })
-    return 1.1 + turf * 1.4 + drop * 4 + (o ? 7 + OBJECT_DEFS[o.type].cost / 200 : 0) + (crowded ? 0.7 : 0) - views[i] * 0.5 + (noise(x / 11, z / 11, 91) - 0.5) * 0.9
+    return 1.1 + turf * 1.4 + drop * 4 + (o ? 7 + OBJECT_DEFS[o.type].cost / 200 : 0) + (crowded ? 0.7 : 0) + (tight ? 0.8 : 0) - views[i] * 0.5 + (noise(x / 11, z / 11, 91) - 0.5) * 0.9
   }
   const costs = new Float32Array(CELLS).fill(-1)
   const cost = (i: number) => (costs[i] < 0 ? (costs[i] = costOf(i)) : costs[i])
@@ -196,7 +222,7 @@ export function proposePaths(terrain: TerrainManager, course: CourseManager, pav
   const places = [...course.objects.values()].filter((o) => wantsPath(o.type))
   const rank = (o: PlacedObject) => (o.type === 'clubhouse' ? 2e9 : o.type === 'gate' ? 1e9 : OBJECT_DEFS[o.type].cost)
   const hub = places.reduce<PlacedObject | null>((best, o) => (!best || rank(o) > rank(best) ? o : best), null)
-  const none: PathProposal = { tiles: [], cost: 0, joined: 0, cutOff: 0, cleared: 0, hub: hub !== null }
+  const none: PathProposal = { tiles: [], sides: [], cost: 0, joined: 0, cutOff: 0, cleared: 0, hub: hub !== null }
   if (!hub) return none
 
   const { label, tiles: piece } = pieces(terrain)
@@ -317,7 +343,14 @@ export function proposePaths(terrain: TerrainManager, course: CourseManager, pav
   }
 
   // A road is two tiles wide wherever there is room.
-  if (paving === Surface.Road) {
+  if (paving === Surface.Road || lined) {
+    // Bays that open onto the road need it all along their front.
+    for (const o of places) {
+      const parking = catalogEntry(o.type)?.parking
+      if (!parking || parking.aisle !== undefined) continue
+      const front = frontOf(o).filter((t) => inMap(t.x, t.z)).map(ti)
+      if (front.some((i) => route.has(i))) for (const i of front) if (!label[i] && cost(i) < Infinity) route.add(i)
+    }
     for (const i of [...route]) {
       const { x, z } = at(i)
       for (const [dx, dz] of [[1, 0], [0, 1], [1, 1]]) {
@@ -327,16 +360,57 @@ export function proposePaths(terrain: TerrainManager, course: CourseManager, pav
     }
   }
   const tiles = [...route].map(at)
-  return { tiles, cost: tiles.length * surfaceCost(paving), joined: wanted - left, cutOff: left, cleared: tiles.filter((t) => course.objectAt(t)).length, hub: true }
+  const sides = lined ? sidesOf(terrain, course, route, paving === 'boulevard', solid, only !== undefined) : []
+  const price = tiles.length * surfaceCost(surfaceOf(paving)) + sides.reduce((sum, s) => sum + surfaceCost(s.surface), 0)
+  return { tiles, sides, cost: price, joined: wanted - left, cutOff: left, cleared: [...tiles, ...sides.map((s) => s.tile)].filter((t) => course.objectAt(t)).length, hub: true }
 }
 
-/** Pave a proposal, clearing the plants in its way. Returns the number of tiles laid. */
-export function layPaths(terrain: TerrainManager, course: CourseManager, paving: Paving, tiles: Tile[]): number {
-  let laid = 0
-  for (const t of tiles) {
+export const surfaceOf = (paving: Paving): Surface => (paving === 'street' || paving === 'boulevard' ? Surface.Road : paving)
+
+/** Sidewalks along both sides of the roads, with bike lanes inside them on a boulevard. */
+function sidesOf(terrain: TerrainManager, course: CourseManager, route: Set<number>, lanes: boolean, solid: Set<number>, only: boolean): PathProposal['sides'] {
+  const road = new Set(route)
+  if (!only) terrain.surfaces.forEach((s, i) => s === Surface.Road && road.add(i))
+  const isRoad = (i: number) => road.has(i) || terrain.surfaces[i] === Surface.Road
+  const found = new Map<number, Surface>()
+  const free = (i: number) => {
+    const { x, z } = at(i)
+    const s = terrain.surfaces[i] as Surface
+    const o = course.objectAt({ x, z })
+    if (solid.has(i) || isRoad(i) || (o && OBJECT_DEFS[o.type].protected)) return false
+    if ([Surface.Green, Surface.Bunker, Surface.Fairway, Surface.Pier, Surface.CartPath].includes(s as 1) || terrain.depthOf(x, z) >= 0 || terrain.tileHeight(x, z) <= 0.01) return false
+    const corners = terrain.corners(x, z)
+    return Math.max(...corners) - Math.min(...corners) <= TOO_STEEP
+  }
+  const around = (from: Iterable<number>) => {
+    const ring = new Set<number>()
+    for (const i of from) {
+      const { x, z } = at(i)
+      for (const [dx, dz] of ALL_WAYS) if (inMap(x + dx, z + dz)) ring.add((z + dz) * GRID + x + dx)
+    }
+    return ring
+  }
+  const edge = around(road)
+  const lined = new Set<number>()
+  if (lanes) {
+    for (const i of edge) {
+      if (!free(i)) continue
+      lined.add(i)
+      if (terrain.surfaces[i] !== Surface.BikeLane) found.set(i, Surface.BikeLane)
+    }
+  }
+  for (const i of lanes ? around(lined) : edge) if (!lined.has(i) && free(i) && !isPaved(terrain.surfaces[i] as Surface)) found.set(i, Surface.Sidewalk)
+  return [...found].map(([i, surface]) => ({ tile: at(i), surface }))
+}
+
+/** Pave a proposal, clearing the plants in its way. Returns what it cost. */
+export function layPaths(terrain: TerrainManager, course: CourseManager, paving: Paving, tiles: Tile[], sides: PathProposal['sides'] = []): number {
+  const all = [...tiles.map((tile) => ({ tile, surface: surfaceOf(paving) })), ...sides]
+  let paid = 0
+  for (const { tile: t, surface } of all) {
     const o = course.objectAt(t)
     if (o && !OBJECT_DEFS[o.type].protected) course.clear({ ...t, w: 1, d: 1 })
-    laid += terrain.paint({ ...t, w: 1, d: 1 }, paving)
+    paid += terrain.paint({ ...t, w: 1, d: 1 }, surface) * surfaceCost(surface)
   }
-  return laid
+  return paid
 }

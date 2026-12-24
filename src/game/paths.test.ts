@@ -50,7 +50,7 @@ describe('auto-connect', () => {
     const plan = proposePaths(terrain, course, Surface.Path)
     expect(plan.joined).toBe(4)
     expect(plan.cost).toBe(plan.tiles.length * 25)
-    expect(layPaths(terrain, course, Surface.Path, plan.tiles)).toBe(plan.tiles.length)
+    expect(layPaths(terrain, course, Surface.Path, plan.tiles)).toBe(plan.cost)
     const net = network(terrain, course, club)
     for (const o of places) expect(touches(course, net, o), o.type).toBe(true)
     expect(proposePaths(terrain, course, Surface.Path)).toMatchObject({ tiles: [], joined: 0, cutOff: 0 })
@@ -168,12 +168,14 @@ describe('auto-connect', () => {
     expect(performance.now() - start).toBeLessThan(1500)
   })
 
-  it('lets guests travel faster on a road than a walkway', () => {
+  it('lets guests ride faster on a bike lane than they walk, and gives no speed on a road', () => {
     const { terrain, course } = setup()
-    const { finder } = new AgentManager(terrain, course, new EconomyManager()) as unknown as { finder: { speedAt(x: number, z: number): number } }
-    terrain.surfaces[0] = Surface.Road
+    const { finder } = new AgentManager(terrain, course, new EconomyManager()) as unknown as { finder: { speedAt(x: number, z: number, riding?: boolean): number } }
+    terrain.surfaces[0] = Surface.BikeLane
     terrain.surfaces[1] = Surface.Path
-    expect(finder.speedAt(0, 0)).toBeGreaterThan(finder.speedAt(1, 0))
+    terrain.surfaces[2] = Surface.Road
+    expect(finder.speedAt(0, 0, true)).toBeGreaterThan(finder.speedAt(1, 0) * 1.8)
+    expect(finder.speedAt(2, 0)).toBe(finder.speedAt(1, 0))
   })
 })
 

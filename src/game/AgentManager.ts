@@ -12,6 +12,7 @@ import type { HoleRating } from './HoleRating'
 import { TERRAINS } from './Landforms'
 import { courtHalf, isHunt, isRide, placeOf, spotsOf } from './levels'
 import type { TerrainManager } from './TerrainManager'
+import { rideOn, streetsOf } from './Streets'
 import { GRID, OBJECT_DEFS, Surface, TREE_TYPES, isCourt, isLodging, isPaved } from './types'
 import type { Archetype, BuildingDef, Category, Hole, Need, ObjectType, PlacedObject, Tile, TileRect } from './types'
 import { indoors, outdoors, turnout, weatherAt } from './Weather'
@@ -40,6 +41,8 @@ export class PathFinder {
   private run = 0
   private seen = -1
   private budget = ROUTES_PER_FRAME
+  /** Crossings with a vehicle on them. */
+  taken: ReadonlySet<number> = new Set()
 
   constructor(terrain: TerrainManager, course: CourseManager) {
     this.terrain = terrain
@@ -55,9 +58,38 @@ export class PathFinder {
     return this.terrain.inBounds(x, z) && this.cost[z * GRID + x] < Infinity
   }
 
-  speedAt(x: number, z: number): number {
+  /** Whether a car is on the crossing this step would lead onto. */
+  mustWait(x: number, z: number, next: Tile): boolean {
+    if (!this.taken.size) return false
+    const { crossing } = streetsOf(this.terrain)
+    const id = crossing[next.z * GRID + next.x]
+    return id > 0 && this.taken.has(id) && crossing[z * GRID + x] !== id
+  }
+
+  /** Which part of a tile to aim for: the right-hand side of lanes and sidewalks, and the edge of a road with neither. */
+  sideOf(from: Tile, to: Tile, whim: number): { x: number; z: number } | null {
+    const s = this.terrain.tileSurface(to.x, to.z)
+    const far = Math.hypot(to.x - from.x, to.z - from.z)
+    if (!far) return null
+    if (s === Surface.BikeLane || s === Surface.Sidewalk) {
+      const off = s === Surface.BikeLane ? 0.24 : 0.12 + whim * 0.2
+      return { x: 0.5 - ((to.z - from.z) / far) * off, z: 0.5 + ((to.x - from.x) / far) * off }
+    }
+    if (s !== Surface.Road || streetsOf(this.terrain).crossing[to.z * GRID + to.x]) return null
+    let [ex, ez] = [0, 0]
+    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) if (this.terrain.inBounds(to.x + dx, to.z + dz) && this.terrain.tileSurface(to.x + dx, to.z + dz) !== s) [ex, ez] = [ex + dx, ez + dz]
+    return ex || ez ? { x: 0.5 + ex * 0.42, z: 0.5 + ez * 0.42 } : null
+  }
+
+  /** The stretches of a route to cycle. */
+  rides(route: Tile[]): boolean[] | null {
+    return rideOn(this.terrain, route)
+  }
+
+  speedAt(x: number, z: number, riding = false): number {
+    if (riding) return WALK_SPEED.bike
     const s = this.terrain.inBounds(x, z) ? this.terrain.tileSurface(x, z) : Surface.Grass
-    return s === Surface.Road ? WALK_SPEED.road : s === Surface.CartPath ? WALK_SPEED.cart : s === Surface.Path || s === Surface.Pier ? WALK_SPEED.path : WALK_SPEED.grass
+    return s === Surface.CartPath ? WALK_SPEED.cart : isPaved(s) ? WALK_SPEED.path : WALK_SPEED.grass
   }
 
   /** The way to any tile of an area. Null means wait for a turn, and an empty list means there is no way. */
@@ -158,14 +190,20 @@ export class PathFinder {
     const corners = this.terrain.corners(x, z)
     const drop = Math.max(...corners) - Math.min(...corners)
     if (drop > CLIFF) return Infinity
-    const footing = s === Surface.CartPath || s === Surface.Road ? 0.45 : s === Surface.Path ? 0.67 : s === Surface.Rough || s === Surface.Bunker || s === Surface.Beach ? 1.6 : 1.2
+    if (s === Surface.Road) {
+      // Over the crossing, or along the edge where there is no sidewalk. Anywhere else is a last resort.
+      const { crossing, kept } = streetsOf(this.terrain)
+      const i = z * GRID + x
+      return crossing[i] ? 0.6 : kept[i] ? 4 : 0.9
+    }
+    const footing = s === Surface.CartPath || s === Surface.BikeLane ? 0.45 : s === Surface.Sidewalk ? 0.6 : s === Surface.Path ? 0.67 : s === Surface.Rough || s === Surface.Bunker || s === Surface.Beach ? 1.6 : 1.2
     return footing + Math.max(0, drop - 0.3) * 2 + (o && TREES.includes(o.type) ? 3 : 0)
   }
 }
 
 // ---- People ----
 
-export type Pose = 'golf' | 'stand' | 'walk' | 'sit' | 'lounge' | 'swing' | 'putt' | 'racket' | 'work' | 'cart' | 'jetski' | 'paddle' | 'aim' | 'cheer'
+export type Pose = 'golf' | 'stand' | 'walk' | 'sit' | 'lounge' | 'swing' | 'putt' | 'racket' | 'work' | 'cart' | 'bike' | 'jog' | 'jetski' | 'paddle' | 'aim' | 'cheer'
 export type Prop = 'suitcase' | 'club' | 'racket' | 'mower' | 'broom' | 'gun' | 'sack' | null
 
 /** Anyone drawn on the estate: guests and staff alike. */
@@ -187,6 +225,10 @@ export interface Person {
   leg: number
   goal: string
   tripTime: number
+  /** Takes a bike where there is a lane for it. */
+  cycles?: boolean
+  rides?: boolean[] | null
+  riding?: boolean
   /** Height to draw at, when not standing on the ground. */
   y?: number
   /** Lean to the right, in radians. */
@@ -220,17 +262,20 @@ export function walkTo(p: Person, rect: TileRect, finder: PathFinder, dt: number
     if (!route.length) return 'stuck'
     p.route = route
     p.leg = Math.min(1, route.length - 1)
+    p.rides = p.cycles ? finder.rides(route) : null
   }
   if (p.tripTime > TRIP_TIMEOUT) return 'stuck'
 
   const next = p.route[p.leg]
+  p.riding = !!p.rides?.[p.leg] && !p.prop
   // A fixed offset per person keeps crowds from walking in single file.
-  const dx = next.x + 0.3 + ((p.id * 0.618) % 1) * 0.4 - p.x
-  const dz = next.z + 0.3 + ((p.id * 0.383) % 1) * 0.4 - p.z
+  const side = p.leg ? finder.sideOf(p.route[p.leg - 1], next, (p.id * 0.618) % 1) : null
+  const dx = next.x + (side?.x ?? 0.3 + ((p.id * 0.618) % 1) * 0.4) - p.x
+  const dz = next.z + (side?.z ?? 0.3 + ((p.id * 0.383) % 1) * 0.4) - p.z
   const length = Math.hypot(dx, dz)
   const tileX = Math.floor(p.x)
   const tileZ = Math.floor(p.z)
-  const step = Math.min(length, finder.speedAt(tileX, tileZ) * pace * dt)
+  const step = Math.min(length, finder.speedAt(tileX, tileZ, p.riding) * pace * dt)
   if (length > 1e-4) {
     p.x += (dx / length) * step
     p.z += (dz / length) * step
@@ -307,6 +352,12 @@ export interface Guest extends Person {
   guided: boolean
   /** Riding the shuttle, which moves them until they get off. */
   aboard?: boolean
+  /** The car park their car is in, which is where they leave from. */
+  lotId?: number
+  /** Out for a run. */
+  jog?: boolean
+  /** The bench they are heading for or sitting on. */
+  benchId?: number
 }
 
 export interface PlaceStats {
@@ -597,7 +648,7 @@ export class AgentManager {
     for (let z = 0; z < GRID; z++) {
       for (let x = 0; x < GRID; x++) {
         const s = this.terrain.tileSurface(x, z)
-        if ((s === Surface.Beach || s === Surface.Pier || s === Surface.Path) && this.finder.isOpen(x, z)) this.strolls.push({ x, z })
+        if ((s === Surface.Beach || s === Surface.Pier || s === Surface.Path || s === Surface.Sidewalk) && this.finder.isOpen(x, z)) this.strolls.push({ x, z })
       }
     }
     for (const id of this.stats.keys()) if (!this.course.objects.has(id) && !this.ratings.has(id)) this.stats.delete(id)
@@ -623,7 +674,7 @@ export class AgentManager {
     return false
   }
 
-  private want(what: string): void {
+  want(what: string): void {
     this.wants.set(what, (this.wants.get(what) ?? 0) + 1)
   }
 
@@ -687,6 +738,7 @@ export class AgentManager {
       thought: null,
       sceneryJoy: 0,
       guided: false,
+      cycles: true,
     }
     if (kind === 'yachter' && this.economy.stars < VIP_STARS) {
       g.mood -= 14
@@ -837,13 +889,20 @@ export class AgentManager {
 
   private walk(g: Guest, rect: TileRect, dt: number): 'walking' | 'arrived' | 'stuck' {
     const [x, z] = [g.x, g.z]
-    const progress = walkTo(g, rect, this.finder, dt)
+    const next = g.route?.[g.leg]
+    // Let a car clear the crossing first.
+    if (next && this.finder.mustWait(Math.floor(x), Math.floor(z), next)) {
+      if (g.pose !== 'bike') g.pose = 'stand'
+      return 'walking'
+    }
+    const progress = walkTo(g, rect, this.finder, dt, g.jog ? 1.6 : 1)
     const tileX = Math.min(GRID - 1, Math.floor(g.x))
     const tileZ = Math.min(GRID - 1, Math.floor(g.z))
     const surface = this.terrain.tileSurface(tileX, tileZ)
     const paved = isPaved(surface)
-    const driven = surface === Surface.CartPath || surface === Surface.Road
-    g.pose = driven && g.moving ? 'cart' : g.moving ? 'walk' : 'stand'
+    const driven = surface === Surface.CartPath || g.riding
+    g.pose = !g.moving ? 'stand' : g.riding ? 'bike' : driven ? 'cart' : g.jog ? 'jog' : 'walk'
+    if (surface === Surface.Road && !g.riding && this.random() < dt * 0.006 && !streetsOf(this.terrain).kept[tileZ * GRID + tileX]) this.want('sidewalks beside the road')
     const moved = Math.hypot(g.x - x, g.z - z)
     if (!driven) g.energy = Math.max(0, g.energy - WALK_FATIGUE * dt)
     g.mood -= moved * (paved ? 0.01 : 0.045)
@@ -871,6 +930,9 @@ export class AgentManager {
       const venue = crowd.venues[Math.floor(this.random() * crowd.venues.length)]
       return this.strollNear(g, venue, 'watch')
     }
+
+    // Good sidewalks bring people out for the sake of it.
+    if (g.fun > 25 && g.hunger > 30 && streetsOf(this.terrain).walks > 24 && this.random() < 0.12) return this.strollNear(g, null, 'stroll')
 
     let best: { id: number; score: number } | null = null
     const consider = (id: number, score: number) => {
@@ -1264,16 +1326,25 @@ export class AgentManager {
 
   private strollNear(g: Guest, venue: TileRect | null, why: 'watch' | 'stroll'): void {
     let spot: Tile | null = null
+    if (!venue) {
+      const { hour } = this.economy
+      const early = (hour >= 6 && hour < 11) || (hour >= 17 && hour < 20)
+      g.jog = early && g.energy > 45 && !g.prop && this.random() < (g.kind === 'athlete' ? 0.7 : g.kind === 'member' ? 0.35 : 0)
+      g.cycles = !g.jog
+      const bench = !g.jog && this.random() < 0.4 ? this.freeBench(g) : null
+      if (bench) [spot, g.benchId] = [{ x: bench.x, z: bench.z }, bench.id]
+    }
+    const reach = g.jog ? 45 : 16
     for (let i = 0; i < 24 && !spot; i++) {
       let t: Tile
       if (venue) {
         const angle = this.random() * Math.PI * 2
-        const reach = 1.6 + this.random() * 1.6
-        t = { x: Math.floor(venue.x + venue.w / 2 + Math.cos(angle) * (venue.w / 2 + reach)), z: Math.floor(venue.z + venue.d / 2 + Math.sin(angle) * (venue.d / 2 + reach)) }
+        const gap = 1.6 + this.random() * 1.6
+        t = { x: Math.floor(venue.x + venue.w / 2 + Math.cos(angle) * (venue.w / 2 + gap)), z: Math.floor(venue.z + venue.d / 2 + Math.sin(angle) * (venue.d / 2 + gap)) }
       } else {
         if (!this.strolls.length) break
         t = this.strolls[Math.floor(this.random() * this.strolls.length)]
-        if (Math.hypot(t.x - g.x, t.z - g.z) > 16) continue
+        if (Math.hypot(t.x - g.x, t.z - g.z) > reach || (g.jog && Math.hypot(t.x - g.x, t.z - g.z) < 10)) continue
       }
       if (this.finder.isOpen(t.x, t.z)) spot = t
     }
@@ -1290,9 +1361,19 @@ export class AgentManager {
   private stroll(g: Guest, dt: number): void {
     const [spot, focus] = g.waypoints
     const progress = this.walk(g, { x: spot.x, z: spot.z, w: 1, d: 1 }, dt)
-    if (progress === 'walking') return
+    if (progress === 'walking') return this.meet(g, dt)
     if (progress === 'stuck') return this.free(g)
-    this.feel(g, 'fun', focus ? 22 : 9)
+    const bench = this.course.objects.get(g.benchId ?? -1)
+    if (bench) {
+      const seat = toWorld(bench, 0, 0.02)
+      Object.assign(g, { shownX: seat.x, shownZ: seat.z, heading: Math.PI / 2 + (bench.turn * Math.PI) / 2, pose: 'sit', activity: 'pause', timer: 9 + this.random() * 8, moving: false })
+      this.feel(g, 'energy', 14)
+      this.feel(g, 'fun', 9)
+      g.mood += 1.5
+      if (this.random() < 0.25) this.think(g, 'good', 'Nice place to sit')
+      return
+    }
+    this.feel(g, 'fun', focus ? 22 : g.jog ? 16 : 9)
     g.mood += focus ? 2 : 0.8
     g.activity = 'pause'
     g.pose = focus ? 'cheer' : 'stand'
@@ -1301,6 +1382,30 @@ export class AgentManager {
       g.heading = Math.atan2(focus.z - g.z, focus.x - g.x)
       if (this.random() < 0.3) this.think(g, 'good', 'What a match!')
     } else if (this.random() < 0.2) this.think(g, 'good', 'Beautiful spot')
+  }
+
+  /** Two people out for a walk stop for a chat. */
+  private meet(g: Guest, dt: number): void {
+    if (g.jog || g.riding || this.random() > dt * 0.5) return
+    const other = this.guests.find((o) => o !== g && o.activity === 'stroll' && !o.jog && !o.riding && !o.aboard && Math.hypot(o.x - g.x, o.z - g.z) < 1.4)
+    if (!other || this.onRoad(g) || this.onRoad(other)) return
+    const timer = 4 + this.random() * 5
+    for (const [a, b] of [[g, other], [other, g]]) {
+      Object.assign(a, { activity: 'pause', pose: 'stand', moving: false, timer, heading: Math.atan2(b.z - a.z, b.x - a.x) })
+      this.feel(a, 'fun', 10)
+      a.mood += 1.5
+    }
+    this.think(g, 'good', ['Lovely to see you', 'Dinner later?', 'Have you tried the spa?', 'What a morning'][Math.floor(this.random() * 4)])
+  }
+
+  private onRoad(g: Guest): boolean {
+    const s = this.terrain.tileSurface(Math.min(GRID - 1, Math.floor(g.x)), Math.min(GRID - 1, Math.floor(g.z)))
+    return s === Surface.Road || s === Surface.BikeLane || s === Surface.CartPath
+  }
+
+  private freeBench(g: Guest): PlacedObject | null {
+    const near = [...this.course.objects.values()].filter((o) => o.type === 'bench' && Math.hypot(o.x - g.x, o.z - g.z) < 18 && !this.guests.some((other) => other.benchId === o.id))
+    return near.length ? near[Math.floor(this.random() * near.length)] : null
   }
 
   // ---- Rooms and leaving ----
@@ -1349,7 +1454,7 @@ export class AgentManager {
 
   private leave(g: Guest, dt: number): void {
     const slip = this.course.objects.get(g.slipId)
-    const exit = slip ?? this.entrance()
+    const exit = slip ?? this.course.objects.get(g.lotId ?? -1) ?? this.entrance()
     if (exit && this.walk(g, this.course.rectOf(exit), dt) === 'walking') return
     const room = this.stats.get(g.roomId)
     if (room) {
@@ -1364,6 +1469,6 @@ export class AgentManager {
   private free(g: Guest): void {
     const s = this.stats.get(g.targetId)
     if (s) s.inUse = Math.max(0, s.inUse - 1)
-    Object.assign(g, { targetId: -1, visible: true, shownX: g.x, shownZ: g.z, activity: 'idle', pose: 'stand', prop: null, seat: -1, guided: false, timer: 0.4 + this.random() })
+    Object.assign(g, { targetId: -1, visible: true, shownX: g.x, shownZ: g.z, activity: 'idle', pose: 'stand', prop: null, seat: -1, guided: false, jog: false, cycles: true, benchId: undefined, timer: 0.4 + this.random() })
   }
 }

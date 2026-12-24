@@ -12,8 +12,10 @@ export const FAR_SIZE = (GRID + FAR_REACH * 2) / FAR_STEP + 1
 
 export interface TerrainUniforms {
   uSurface: { value: THREE.Texture }
-  /** Where walkways, cart paths and roads run, in red, green and blue. */
+  /** Where walkways, cart paths, roads and sidewalks run, in red, green, blue and alpha. */
   uPaved: { value: THREE.Texture }
+  /** Bike lanes in red, and in green what is painted on the tile: 1 and 2 crossings, 3 and 4 a bicycle, along x and z. */
+  uMarks: { value: THREE.Texture }
   uPalette: { value: THREE.Color[] }
   uGrid: { value: number }
   uWild: { value: number }
@@ -42,22 +44,31 @@ export function terrainMaterial(uniforms: TerrainUniforms): THREE.MeshLambertMat
         '#include <common>',
         /* glsl */ `#include <common>
 varying vec3 vGround; varying vec3 vUp;
-uniform sampler2D uSurface; uniform sampler2D uPaved; uniform vec3 uPalette[${Object.keys(SURFACES).length}]; uniform float uGrid;
+uniform sampler2D uSurface; uniform sampler2D uPaved; uniform sampler2D uMarks; uniform vec3 uPalette[${Object.keys(SURFACES).length}]; uniform float uGrid;
 uniform int uWild; uniform float uSnow; uniform float uStrata; uniform vec3 uCliff;
 ${NOISE}
 ${PHOTO_PARS}
 float relief;
 /** Paving blurred over a few tiles with a cubic curve, so bends drawn on square tiles come out round. */
-vec3 pavingAt(vec2 p) {
+vec4 pavingAt(sampler2D map, vec2 p) {
   vec2 q = p - 0.5; vec2 i = floor(q); vec2 f = q - i;
   vec2 f2 = f * f, f3 = f2 * f;
   vec2 w0 = (1.0 - 3.0 * f + 3.0 * f2 - f3) / 6.0, w1 = (4.0 - 6.0 * f2 + 3.0 * f3) / 6.0, w3 = f3 / 6.0;
   vec2 g0 = w0 + w1, g1 = 1.0 - g0;
   vec2 a = (i - 0.5 + w1 / g0) / ${GRID}.0, b = (i + 1.5 + w3 / g1) / ${GRID}.0;
-  vec3 v = (texture2D(uPaved, a).rgb * g0.x + texture2D(uPaved, vec2(b.x, a.y)).rgb * g1.x) * g0.y + (texture2D(uPaved, vec2(a.x, b.y)).rgb * g0.x + texture2D(uPaved, b).rgb * g1.x) * g1.y;
+  vec4 v = (texture2D(map, a) * g0.x + texture2D(map, vec2(b.x, a.y)) * g1.x) * g0.y + (texture2D(map, vec2(a.x, b.y)) * g0.x + texture2D(map, b) * g1.x) * g1.y;
   // Only a road carries on past the edge of the map, into the country.
   vec2 out2 = max(-p, p - ${GRID}.0); float past = max(out2.x, out2.y);
-  return v * vec3(vec2(step(past, 0.0)), 1.0 - smoothstep(30.0, 60.0, past)) * step(min(out2.x, out2.y), 0.0);
+  float home = step(past, 0.0);
+  return v * vec4(home, home, 1.0 - smoothstep(30.0, 60.0, past), home) * step(min(out2.x, out2.y), 0.0);
+}
+float seg(vec2 p, vec2 a, vec2 b) { vec2 d = b - a; return length(p - a - d * clamp(dot(p - a, d) / dot(d, d), 0.0, 1.0)); }
+/** Distance to a painted bicycle, about 0.7 long. */
+float bicycle(vec2 p) {
+  float d = min(abs(length(p - vec2(-0.2, -0.08)) - 0.115), abs(length(p - vec2(0.2, -0.08)) - 0.115));
+  vec2 crank = vec2(-0.01, -0.08), seat = vec2(-0.09, 0.09), head = vec2(0.13, 0.1);
+  d = min(d, min(seg(p, vec2(-0.2, -0.08), crank), min(seg(p, vec2(-0.2, -0.08), seat), min(seg(p, crank, seat), min(seg(p, crank, head), seg(p, seat, head))))));
+  return min(d, min(seg(p, vec2(0.2, -0.08), vec2(0.12, 0.17)), min(seg(p, vec2(0.12, 0.17), vec2(0.19, 0.18)), seg(p, vec2(-0.14, 0.13), vec2(-0.05, 0.13)))));
 }
 int surfaceOf(ivec2 t) {
   if (t.x < 0 || t.y < 0 || t.x >= ${GRID} || t.y >= ${GRID}) return uWild;
@@ -127,16 +138,46 @@ vec3 surfaceColor(vec2 p, float h, float steep, float broad, float patchy, inout
   vec3 c = surfaceColor(q + dx + dy * 0.5, h, steep, broad, patchy, kind, wild) + surfaceColor(q - dx - dy * 0.5, h, steep, broad, patchy, kind, wild)
     + surfaceColor(q + dy - dx * 0.5, h, steep, broad, patchy, kind, wild) + surfaceColor(q - dy + dx * 0.5, h, steep, broad, patchy, kind, wild);
   c *= 0.25; kind *= 0.25; wild *= 0.25;
-  vec3 pave = pavingAt(p + (q - p) * 0.45);
-  float laid = pave.r + pave.g + pave.b;
+  vec2 pq = p + (q - p) * 0.45;
+  vec4 pave = pavingAt(uPaved, pq);
+  vec2 marks = pavingAt(uMarks, pq).rg;
+  float laid = pave.r + pave.g + pave.b + pave.a + marks.r;
   float soft = clamp(fwidth(laid), 0.012, 0.3);
   float cover = smoothstep(0.38 - soft, 0.38 + soft, laid) * smoothstep(0.0, 0.05, h);
   if (cover > 0.0) {
-    pave /= max(laid, 0.001);
-    vec3 top = uPalette[6] * pave.r + uPalette[8] * pave.g + uPalette[10] * pave.b;
+    // Each kind of paving meets the next at a clean line.
+    float driven = max(pave.b, pave.g), px = max(length(dFdx(p)), length(dFdy(p)));
+    float kerbGap = abs(pave.a - max(driven, marks.r)), laneGap = abs(marks.r - max(driven, pave.a));
+    float kerbed = step(0.12, pave.a) * step(0.12, max(driven, marks.r)), edged = step(0.12, marks.r) * step(0.12, max(driven, pave.a));
+    float most = max(max(pave.r, driven), max(pave.a, marks.r));
+    float crisp = mix(0.03, 0.16, clamp(px * 6.0, 0.0, 1.0));
+    float bike = smoothstep(most - crisp, most, marks.r);
+    pave = smoothstep(vec4(most - crisp), vec4(most), pave);
+    float sum = pave.r + pave.g + pave.b + pave.a + bike;
+    pave /= sum; bike /= sum;
+    vec2 slab = abs(fract(p * 2.0) - 0.5);
+    float joint = smoothstep(0.46 - px, 0.49, max(slab.x, slab.y)) * clamp(1.6 - px * 14.0, 0.0, 1.0);
+    vec3 top = uPalette[6] * pave.r + uPalette[8] * pave.g + uPalette[10] * pave.b + uPalette[11] * pave.a * (1.0 - joint * 0.2) + uPalette[12] * bike;
+    vec3 white = vec3(0.86, 0.86, 0.82);
+    top = mix(top, vec3(0.74, 0.73, 0.7), kerbed * (1.0 - smoothstep(0.05, 0.05 + px, kerbGap)) * 0.9);
+    top = mix(top, white, edged * (1.0 - kerbed) * (1.0 - smoothstep(0.03, 0.03 + px, laneGap)) * 0.85);
+    ivec2 t = ivec2(floor(p));
+    if (t.x >= 0 && t.y >= 0 && t.x < ${GRID} && t.y < ${GRID}) {
+      int mark = int(texelFetch(uMarks, t, 0).g * 255.0 / 50.0 + 0.5);
+      vec2 f = fract(p);
+      if (mark == 1 || mark == 2) {
+        vec2 z = mark == 1 ? f : f.yx;
+        float bars = smoothstep(0.24 + px * 1.5, 0.24 - px * 1.5, abs(fract(z.x * 2.5) - 0.5)) * smoothstep(0.42 + px, 0.42 - px, abs(z.y - 0.5));
+        top = mix(top, white, bars * pave.b * 0.92);
+      } else if (mark >= 3) {
+        vec2 b = f - 0.5;
+        b = mark == 3 ? vec2(b.x, -b.y) : vec2(-b.y, -b.x);
+        top = mix(top, white, (1.0 - smoothstep(0.012, 0.022 + px, bicycle(b * 1.05))) * bike * 0.9);
+      }
+    }
     // A worn, slightly darker edge where paving meets the grass.
     c = mix(c, top * mix(0.8, 1.0, smoothstep(0.38, 0.47, laid)), cover);
-    kind = mix(kind, vec4(0.0, 0.0, pave.r, pave.g + pave.b), cover);
+    kind = mix(kind, vec4(0.0, 0.0, pave.r, pave.g + pave.b + pave.a * 0.45 + bike * 0.8), cover);
     wild *= 1.0 - cover;
   }
   // Two sizes of the same photo, turned against each other, hide the repeat.
@@ -187,7 +228,7 @@ vec3 surfaceColor(vec2 p, float h, float steep, float broad, float patchy, inout
 const DAYLIGHT: Record<Surface, string> = {
   [Surface.Grass]: '#627642', [Surface.Fairway]: '#74924b', [Surface.Green]: '#7aa056', [Surface.Rough]: '#4d6034', [Surface.Bunker]: '#dccba6',
   [Surface.Beach]: '#d9c4a0', [Surface.Path]: '#b3a998', [Surface.Pier]: '#8d6d4a', [Surface.CartPath]: '#7f7f80', [Surface.Dirt]: '#a98a62',
-  [Surface.Road]: '#66686c',
+  [Surface.Road]: '#66686c', [Surface.Sidewalk]: '#bdbab0', [Surface.BikeLane]: '#4f8068',
 }
 export const surfaceColor = (kind: TerrainKind, s: Surface) => TERRAINS[kind].colors[s] ?? DAYLIGHT[s]
 export const surfacePalette = (kind: TerrainKind) => Object.keys(SURFACES).map((s) => new THREE.Color(surfaceColor(kind, Number(s) as Surface)))
