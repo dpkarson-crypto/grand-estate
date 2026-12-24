@@ -67,7 +67,7 @@ interface Palace {
   clear?: boolean
   dome?: string
   /** What rises from the middle at the top level. */
-  crown?: 'dome' | 'clock' | 'twin' | 'lantern' | 'tiers'
+  crown?: 'dome' | 'clock' | 'twin' | 'lantern' | 'tiers' | 'turrets'
 }
 
 /** A house that grows into a palace: a long low house, then wings, a portico, towers, and at last a dome and formal gardens. */
@@ -124,6 +124,23 @@ function palace(p: Parts, st: Style, w: number, d: number, level: number, o: Pal
       const t = tower(p, st, 0, z, r * 0.9, n + 2, 'cone')
       clock(p, 0, eaves + 0.75, z + r * 0.77 + 0.03, 0.17)
       spike(p, 0.05, 0.4, GOLD, 0, t - 0.1, z)
+    } else if (crown === 'turrets') {
+      // A round keep with a tall slate cone, and four slim turrets around it.
+      block(p, r * 2, 0.3, r * 2, st.trim, 0, eaves + 0.15, z)
+      const t = wing(p, st, { w: r * 1.75, d: r * 1.75, z, n: 2, y: eaves + 0.1, door: false, roof: 'none', every: 1.8 })
+      block(p, r * 1.9, 0.08, r * 1.9, st.trim, 0, t, z)
+      roof(p, 'hip', 0, t + 0.05, z, r * 1.7, r * 1.7, st.roof, r * 2)
+      dormers(p, st, [0], t + 0.16, z + r * 0.72)
+      spike(p, 0.05, 0.55, GOLD, 0, t + r * 2, z)
+      for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+        const [x1, z1] = [sx * r * 0.92, z + sz * r * 0.92]
+        drum(p, 0.19, t - eaves + 0.35, st.wall, x1, (t + eaves) / 2 + 0.2, z1, 0.19, 14)
+        drum(p, 0.22, 0.05, st.trim, x1, t + 0.36, z1, 0.22, 14)
+        spike(p, 0.26, 0.85, st.roof, x1, t + 0.38, z1, 16)
+        spike(p, 0.02, 0.22, GOLD, x1, t + 1.2, z1, 8)
+        glass(p, x1, t - 0.1, z1 + 0.196, 0.12, 0.3)
+      }
+      clock(p, 0, t - 0.42, z + r * 0.875 + 0.03, 0.15)
     } else if (crown === 'clock') {
       // A square clock tower with a steep slate spire.
       const s = r * 1.35
@@ -329,6 +346,89 @@ const range = (p: Parts, w: number, d: number, ground = LAWN): void => {
   p.push(part(new THREE.CylinderGeometry(0.36, 0.5, w - 0.2, 5, 1), '#6f7f3f', { turn: [0, 0, Math.PI / 2] }).translate(0, 0.02, -d / 2 + 0.44))
 }
 
+const sheep = (p: Parts, x: number, z: number, color: string): void => {
+  p.push(part(new THREE.IcosahedronGeometry(0.1, 1).scale(1.3, 0.9, 0.9), color, { at: [x, 0.2, z] }))
+  block(p, 0.08, 0.07, 0.06, '#4a3a2c', x + 0.13, 0.25, z)
+  for (const sx of [-0.06, 0.06]) for (const sz of [-0.04, 0.04]) block(p, 0.02, 0.1, 0.02, '#4a3a2c', x + sx, 0.1, z + sz)
+}
+const bale = (p: Parts, x: number, z: number, y = 0.05): void => void p.push(part(cylinder(0.14, 0.14, 0.24, 14), '#d9b85c', { turn: [Math.PI / 2, 0, 0] }).translate(x, y + 0.13, z))
+/** A tractor facing south. */
+const tractor = (p: Parts, x: number, z: number, color: string): void => {
+  block(p, 0.2, 0.17, 0.42, color, x, 0.29, z + 0.12)
+  block(p, 0.3, 0.26, 0.26, color, x, 0.32, z - 0.16)
+  block(p, 0.27, 0.2, 0.23, GLASS, x, 0.55, z - 0.16)
+  block(p, 0.32, 0.03, 0.3, color, x, 0.67, z - 0.16)
+  drum(p, 0.014, 0.24, STEEL, x + 0.06, 0.48, z + 0.24, 0.014, 6)
+  for (const s of [-1, 1]) for (const [r, dz] of [[0.18, -0.18], [0.1, 0.24]]) p.push(part(cylinder(r, r, 0.08, 14), '#26292d', { turn: [0, 0, Math.PI / 2] }).translate(x + s * 0.2, 0.05 + r, z + dz), part(cylinder(r * 0.5, r * 0.5, 0.09, 10), '#f2c33f', { turn: [0, 0, Math.PI / 2] }).translate(x + s * 0.2, 0.05 + r, z + dz))
+}
+/** A row of vines on posts, along x. */
+const vines = (p: Parts, x: number, z: number, w: number): void => {
+  hedge(p, x, z, w, 0.12, 0.26)
+  for (const s of [-1, 0, 1]) block(p, 0.03, 0.4, 0.03, WOOD, x + (s * w) / 2, 0.25, z)
+  rows(Math.max(2, Math.round(w * 3)), x - w / 2 + 0.1, x + w / 2 - 0.1, (t, i) => block(p, 0.05, 0.08, 0.15, i % 3 ? '#6b2f5b' : '#8fb04a', t, 0.17, z))
+}
+/** A market stall under striped cloth. */
+const stall = (p: Parts, x: number, z: number, cloth: string, goods: string[]): void => {
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) block(p, 0.03, 0.62, 0.03, WOOD, x + sx * 0.34, 0.36, z + sz * 0.17)
+  block(p, 0.72, 0.18, 0.3, '#a07a4c', x, 0.14, z)
+  goods.forEach((c, i) => {
+    for (const f of [-0.05, 0.05]) p.push(part(new THREE.IcosahedronGeometry(0.05, 1), c, { at: [x - 0.24 + i * 0.24 + f, 0.26, z + f * 0.6] }))
+  })
+  for (let i = 0; i < 6; i++) block(p, 0.135, 0.022, 0.5, i % 2 ? WHITE : cloth, x - 0.34 + i * 0.136, 0.7, z + 0.03, [0.2, 0, 0])
+}
+/** A hot air balloon with its basket, tied down at (x, z). */
+const balloon = (p: Parts, x: number, z: number, r: number, y: number, colors: string[]): void => {
+  const n = 12
+  for (let i = 0; i < n; i++) p.push(part(new THREE.SphereGeometry(r, 3, 12, (i / n) * Math.PI * 2, (Math.PI * 2) / n, 0, 2.35).scale(1, 1.12, 1), colors[i % colors.length], { at: [x, y, z] }))
+  drum(p, r * 0.72, r * 0.5, colors[0], x, y - r * 1.02, z, r * 0.36, 16)
+  p.push(part(cylinder(r * 0.71, r * 0.36, r * 0.42, 16), colors[1], { at: [x, y - r * 0.98, z] }))
+  const low = y - r * 1.75
+  block(p, 0.26, 0.2, 0.26, '#8a5c33', x, low, z)
+  block(p, 0.29, 0.03, 0.29, '#5a4030', x, low + 0.1, z)
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) block(p, 0.01, r * 0.6, 0.01, STEEL, x + sx * 0.12, low + 0.1 + r * 0.26, z + sz * 0.12)
+  spike(p, 0.04, 0.12, LAMP, x, low + 0.2, z, 8)
+}
+/** A great wheel with hanging cabins, seen from the front. */
+const bigWheel = (p: Parts, x: number, z: number, r: number, cabins: number): void => {
+  const y = r + 0.32
+  for (const s of [-0.14, 0.14]) {
+    ring(p, r, 0.022, WHITE, x, y, z + s, [0, 0, 0])
+    ring(p, r * 0.6, 0.014, WHITE, x, y, z + s, [0, 0, 0])
+    for (let i = 0; i < cabins; i++) p.push(part(box(0.016, r, 0.016), WHITE, { at: [0, r / 2, 0] }).rotateZ((i / cabins) * Math.PI * 2).translate(x, y, z + s))
+    for (const f of [-1, 1]) p.push(part(box(0.06, y + 0.12, 0.05), '#d8463c', { at: [0, -(y + 0.12) / 2, 0] }).rotateZ(f * 0.32).translate(x, y, z + s * 1.7))
+  }
+  p.push(part(cylinder(0.09, 0.09, 0.56, 14), GOLD, { turn: [Math.PI / 2, 0, 0] }).translate(x, y, z))
+  for (let i = 0; i < cabins; i++) {
+    const a = ((i + 0.5) / cabins) * Math.PI * 2
+    const [cx, cy] = [x + Math.cos(a) * r, y + Math.sin(a) * r]
+    const c = ['#d8463c', '#f2c33f', '#2f6fd0', '#3f9a62'][i % 4]
+    block(p, 0.19, 0.1, 0.2, c, cx, cy - 0.17, z)
+    block(p, 0.21, 0.025, 0.22, c, cx, cy + 0.01, z)
+    for (const f of [-0.08, 0.08]) block(p, 0.012, 0.16, 0.012, STEEL, cx + f, cy - 0.06, z)
+    block(p, 0.03, 0.03, 0.03, LAMP, cx, cy, z + 0.17)
+  }
+}
+const cone16 = (r: number, h: number): THREE.BufferGeometry => new THREE.ConeGeometry(r, h, 16, 1)
+const carousel = (p: Parts, x: number, z: number, r: number): void => {
+  drum(p, r, 0.1, '#d8463c', x, 0.1, z, r, 24)
+  drum(p, r * 0.24, 0.85, '#f4ecd8', x, 0.5, z, r * 0.24, 14)
+  for (let i = 0; i < 16; i++) p.push(part(new THREE.ConeGeometry(r + 0.08, 0.4, 1, 1, true, (i / 16) * Math.PI * 2, Math.PI / 8), i % 2 ? WHITE : '#d8463c', { at: [x, 1.15, z] }))
+  drum(p, r + 0.06, 0.1, GOLD, x, 0.92, z, r + 0.06, 24)
+  spike(p, 0.03, 0.2, GOLD, x, 1.33, z, 8)
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2
+    const [hx, hz] = [x + Math.cos(a) * r * 0.72, z + Math.sin(a) * r * 0.72]
+    drum(p, 0.012, 0.75, GOLD, hx, 0.52, hz, 0.012, 6)
+    const g: Parts = []
+    const c = ['#ffffff', '#8a6a45', '#e8d3b0', '#4a4f57'][i % 4]
+    block(g, 0.2, 0.09, 0.08, c, 0, 0.4 + (i % 2) * 0.08, 0)
+    block(g, 0.06, 0.15, 0.05, c, 0.11, 0.48 + (i % 2) * 0.08, 0)
+    block(g, 0.09, 0.03, 0.09, ['#d8463c', '#2f6fd0'][i % 2], 0, 0.455 + (i % 2) * 0.08, 0)
+    p.push(...g.map((k) => k.rotateY(-a - Math.PI / 2).translate(hx, 0, hz)))
+    block(p, 0.035, 0.035, 0.035, LAMP, x + Math.cos(a) * (r + 0.07), 0.92, z + Math.sin(a) * (r + 0.07))
+  }
+}
+
 export const CATALOG_MODELS: Record<CatalogType, Build> = {
   // ---- Golf ----
   golfmanor: (p, l) => {
@@ -356,6 +456,30 @@ export const CATALOG_MODELS: Record<CatalogType, Build> = {
     for (const x of [-1.5, 1.5]) blooms(p, x, 1.15, 0.7, 0.3)
     bag(p, 0.7, 1.1, '#103a2c')
     bag(p, 0.95, 1.1, '#d8463c')
+  },
+  linkscottages: (p, l) => {
+    const st: Style = { ...golf, wall: '#fbfaf4', roof: '#6d7277', accent: '#2f6fd0', kind: 'gable' }
+    plot(p, 4, 2, LAWN)
+    for (const [i, x] of [-1.27, 0, 1.27].entries()) {
+      const top = wing(p, { ...st, accent: ['#2f6fd0', '#d8463c', '#2f7d3b'][i] }, { x, z: -0.32, w: 1.18, d: 1.05, n: l > 1 ? 2 : 1, balcony: l > 2 })
+      chimney(p, x + 0.42, -0.32, top + 0.14)
+      if (l > 1) dormers(p, st, [x - 0.2, x + 0.2], 0.2 + 2 * STOREY + 0.04, 0.02)
+      patch(p, x, 0.58, 0.26, 0.72, PAVING)
+      for (const s of [-1, 1]) blooms(p, x + s * 0.36, 0.42, 0.34, 0.2, 5)
+      if (l > 2) lamp(p, x + 0.2, 0.8)
+    }
+    hedge(p, 0, 0.9, 3.7, 0.08, 0.12)
+    bag(p, 0.3, 0.42, '#103a2c')
+  },
+  captainshouse: (p, l) => {
+    house(p, { ...golf, wall: '#e9dcc0', roof: '#54606a' }, 3, 3, l, { front: 0.05, n: 1, ground: LAWN, inset: 0.35 })
+    if (l < 3) portico(p, golf, 0, 0.05, 0.9, 0.55 + (l - 1) * 0.5, 4, 0.3)
+    greenPatch(p, 0.85, 0.95, 0.42)
+    bunker(p, 0.2, 1.15, 0.14)
+    patch(p, -0.55, 0.75, 0.3, 1.1, PAVING)
+    hedge(p, -0.95, 1.3, 0.8, 0.12)
+    for (const x of [-1.2, -0.95]) topiary(p, x, 0.55, 0.36)
+    cart(p, -0.55, 0.85)
   },
   drivingrange: (p) => {
     plot(p, 5, 4, LAWN)
@@ -422,6 +546,89 @@ export const CATALOG_MODELS: Record<CatalogType, Build> = {
     palm(p, -1.8, 0.3, 0.9)
     fence(p, 0, 0, 3.8, 2.8, 0.2, WHITE, 0.6)
   },
+  toprange: (p, l) => {
+    plot(p, 5, 5, LAWN)
+    const decks = l + 1
+    block(p, 4.7, 0.05, 1.3, PAVING, 0, 0.06, 1.6)
+    for (let f = 0; f <= decks; f++) {
+      const y = 0.08 + f * 0.72
+      block(p, 4.7, 0.07, 1.15, f === decks ? '#26323c' : '#d8dcdb', 0, y, 1.55)
+      if (f === decks) continue
+      rows(7, -2.25, 2.25, (x) => block(p, 0.05, 0.68, 0.95, f % 2 ? '#cfd6d8' : golf.trim, x, y + 0.37, 1.6))
+      rows(6, -1.88, 1.88, (x) => {
+        block(p, 0.42, 0.012, 0.32, '#4c9a3c', x, y + 0.042, 1.3)
+        block(p, 0.5, 0.03, 0.03, LAMP, x, y + 0.62, 1.5)
+        block(p, 0.3, 0.1, 0.12, ['#1d6b8f', '#7a3f8f', '#2f7d3b'][f % 3], x, y + 0.1, 1.95)
+      })
+      block(p, 4.7, 0.03, 0.03, '#36c2d6', 0, y, 0.965)
+    }
+    const top = 0.08 + decks * 0.72
+    wing(p, { ...golf, wall: '#33424d', trim: '#e3e8e8' }, { w: 1.3, d: 0.6, z: 2.05, n: 1, shopfront: true, roof: 'none' })
+    sign(p, 0, top + 0.22, 2.1, 1.7, '#1d6b8f')
+    // Glowing targets out on the field.
+    for (const [i, [x, z, r]] of ([[-1.4, 0.1, 0.42], [0.2, -0.5, 0.5], [1.6, -0.1, 0.36], [-0.8, -1.5, 0.4], [1.2, -1.6, 0.44]] as const).entries()) {
+      const c = ['#36c2d6', '#e2566a', '#f2c33f', '#9b6be0', '#4fae4a'][i]
+      for (const [k, h] of [[1, 0.02], [0.68, 0.03], [0.34, 0.04]]) p.push(part(cylinder(r * k, r * k, h, 22), k === 0.68 ? WHITE : c, { at: [x, 0.055 + h / 2, z] }))
+      flag(p, x, z, 0.5, c)
+    }
+    rows(6, -2.4, 2.4, (x) => drum(p, 0.025, 2.1, STEEL, x, 1.05, -2.38, 0.016, 6))
+    for (const s of [-1, 1]) rows(4, -1.6, 0.6, (z) => drum(p, 0.025, 2.1, STEEL, s * 2.4, 1.05, z, 0.016, 6))
+    for (const y of [0.7, 1.4, 2.1]) block(p, 4.8, 0.012, 0.012, '#8f979b', 0, y, -2.38)
+  },
+  islandgreen: (p) => {
+    plot(p, 4, 4, LAWN)
+    p.push(part(cylinder(1.62, 1.62, 0.03, 30).scale(1.1, 1, 0.82), '#b9b19f', { at: [0, 0.055, -0.45] }))
+    pond(p, 0, -0.45, 1.4, 0.075, '#b9b19f')
+    p.push(part(cylinder(0.74, 0.82, 0.12, 26), '#8d8478', { at: [0.1, 0.1, -0.6] }))
+    p.push(part(cylinder(0.73, 0.73, 0.03, 26), '#5fa845', { at: [0.1, 0.17, -0.6] }))
+    p.push(part(cylinder(0.17, 0.17, 0.012, 16).scale(1.4, 1, 0.8), SAND, { at: [0.45, 0.187, -0.3] }))
+    flag(p, 0, -0.75, 0.6, '#d8463c', 0.17)
+    // A footbridge to the green.
+    block(p, 0.72, 0.035, 0.2, WOOD, -1.05, 0.19, -0.6)
+    for (const s of [-1, 1]) block(p, 0.72, 0.02, 0.02, WHITE, -1.05, 0.36, -0.6 + s * 0.1)
+    for (const x of [-1.38, -1.05, -0.72]) for (const s of [-1, 1]) block(p, 0.02, 0.18, 0.02, WHITE, x, 0.28, -0.6 + s * 0.1)
+    block(p, 3, 0.03, 0.42, '#4c9a3c', 0, 0.065, 1.55)
+    rows(4, -1.2, 1.2, (x) => block(p, 0.04, 0.03, 0.04, WHITE, x + 0.25, 0.09, 1.5))
+    for (const [x, z] of [[-1.7, 1.1], [1.7, 1], [1.65, -1.6], [-1.6, -1.65]]) bush(p, x, z, 0.17)
+    tree(p, 1.75, 0.35, 1.2)
+    sign(p, -1.55, 0.5, 1.75, 0.5, golf.accent)
+    block(p, 0.03, 0.42, 0.03, WOOD, -1.55, 0.25, 1.74)
+  },
+  longdrive: (p) => {
+    plot(p, 3, 6, '#5d9143')
+    patch(p, 0, -0.4, 1.7, 4.9, '#6fae4c')
+    for (let i = 0; i < 5; i++) {
+      block(p, 1.7, 0.008, 0.035, WHITE, 0, 0.069, 1.3 - i * 0.85)
+      block(p, 0.3, 0.2, 0.04, ['#2f6fd0', '#3f9a62', '#f2b632', '#ee8a45', '#d8463c'][i], -1.05, 0.2, 1.3 - i * 0.85)
+    }
+    for (const s of [-1, 1]) block(p, 0.03, 0.008, 4.9, WHITE, s * 0.85, 0.069, -0.4)
+    block(p, 2.2, 0.05, 0.5, '#26323c', 0, 0.075, 2.2)
+    rows(3, -0.8, 0.8, (x) => block(p, 0.4, 0.012, 0.36, '#4c9a3c', x, 0.106, 2.15))
+    for (const s of [-1, 1]) block(p, 0.08, 1.15, 0.08, golf.accent, s * 1.2, 0.62, 2.55)
+    block(p, 2.5, 0.3, 0.1, golf.accent, 0, 1.2, 2.55)
+    block(p, 1.8, 0.07, 0.11, GOLD, 0, 1.2, 2.556)
+    stand(p, 1.14, 0.4, 2, 2, 3, '#d8463c')
+    flag(p, 0, -2.6, 0.7, '#d8463c')
+  },
+  discgolf: (p) => {
+    plot(p, 4, 4, LAWN)
+    for (const [x, z] of [[-1.3, -1.2], [0.2, -0.75], [1.4, -1.3], [1.3, 0.55]]) {
+      p.push(part(cylinder(0.32, 0.32, 0.015, 20), '#6fae4c', { at: [x, 0.06, z] }))
+      drum(p, 0.022, 0.75, STEEL, x, 0.42, z, 0.022, 8)
+      drum(p, 0.17, 0.05, '#f2b632', x, 0.78, z, 0.17, 16)
+      drum(p, 0.17, 0.09, '#8f979b', x, 0.33, z, 0.19, 16)
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2
+        p.push(part(box(0.008, 0.4, 0.008), '#c9ced1', { at: [Math.cos(a) * 0.1, 0.57, Math.sin(a) * 0.1], turn: [Math.sin(a) * 0.25, 0, -Math.cos(a) * 0.25] }).translate(x, 0, z))
+      }
+    }
+    for (const [x, z, h] of [[-0.6, -1.5, 1.3], [0.8, -1.6, 1.1], [-1.6, 0.1, 1.4], [0.35, 0.45, 1], [1.7, -0.35, 1.2], [-0.7, 0.55, 0.9]]) tree(p, x, z, h)
+    rows(3, -1.3, 1.3, (x, i) => {
+      block(p, 0.42, 0.03, 0.42, '#b9b19f', x, 0.065, 1.4)
+      drum(p, 0.075, 0.015, ['#d8463c', '#2f6fd0', '#f2c33f'][i], x + 0.15, 0.09, 1.55, 0.075, 14)
+    })
+    bench(p, 0.65, 1.75)
+  },
   golfmuseum: (p, l) => {
     house(p, { ...golf, wall: '#ece3cf' }, 3, 3, l, { front: 0.35, roof: 'flat', n: 1 })
     portico(p, golf, 0, 0.35, 1.7, 0.6 + (l - 1) * 0.5, 6, 0.4)
@@ -442,10 +649,23 @@ export const CATALOG_MODELS: Record<CatalogType, Build> = {
     block(p, 0.03, 0.8, 0.03, '#3f2d20', 0.35, 0.45, 0.85)
     block(p, 0.26, 0.24, 0.02, '#103a2c', 0.35, 0.75, 0.86)
   },
+  fairwaygrill: eatery({ ...golf, wall: '#dfe3d2' }, 3, 3, 0.35, THREE_TABLES, '#103a2c', (p, l) => {
+    for (const s of [-1, 1]) topiary(p, s * 1.33, 0.55, 0.45)
+    if (l > 1) hedge(p, 0, 1.4, 2.7, 0.08, 0.12)
+    flag(p, 1.35, 1.3, 0.8, '#103a2c')
+  }),
   clubfitter: shop(golf, 2, 2, '#103a2c', (p) => [[-0.75, '#2f6fd0'], [0.72, '#d8463c']].forEach(([x, c]) => bag(p, x as number, 0.75, c as string))),
   golfoutlet: shop(golf, 3, 2, '#f2b632', (p) => {
     for (const [x, c] of [[-1.2, '#d8463c'], [-0.95, '#2f6fd0'], [0.95, '#f4ecd8'], [1.2, '#103a2c']] as const) bag(p, x, 0.75, c)
     drum(p, 0.16, 0.02, WHITE, 0, 1.1, 0.53, 0.16, 16)
+  }),
+  golftailor: shop({ ...golf, wall: '#5c4a3c', trim: '#efe3c8', accent: '#7d2f36', roof: '#3f4348' }, 2, 2, '#7d2f36', (p) => {
+    // Dressed figures by the window.
+    for (const [x, c] of [[-0.72, '#7d5a3a'], [0.72, '#26415e']] as const) {
+      drum(p, 0.012, 0.2, STEEL, x, 0.15, 0.72, 0.012, 6)
+      drum(p, 0.07, 0.28, c, x, 0.38, 0.72, 0.1, 10)
+      drum(p, 0.03, 0.06, '#efe3c8', x, 0.55, 0.72, 0.025, 8)
+    }
   }),
   golfacademy: (p, l) => {
     house(p, golf, 3, 3, l, { front: 0.1, n: 1, sign: golf.accent })
@@ -1079,6 +1299,25 @@ export const CATALOG_MODELS: Record<CatalogType, Build> = {
     for (const e of [-1, 1]) block(p, 2.2, 0.006, 0.02, WHITE, 0, 0.07, 0.95 + e * 0.36)
     hedge(p, 0, 0.42, 2.6, 0.08, 0.13)
   },
+  tourresidence: (p, l) => {
+    house(p, { ...racket, wall: '#e6e3da' }, 3, 3, l, { front: 0.45, n: 2, roof: 'flat', shopfront: true, sign: racket.accent })
+    const y = 0.17 + (l + 1) * STOREY + 0.2
+    crossed(p, 0, y + 0.05, 0.5)
+    patch(p, -0.8, 1.02, 1, 0.55, '#3d7fc4')
+    block(p, 0.012, 0.1, 0.55, '#e9ecec', -0.8, 0.12, 1.02)
+    pond(p, 0.95, 1, 0.24)
+    for (const x of [0.4, 1.38]) topiary(p, x, 1.25, 0.36)
+  },
+  juniorhostel: (p, l) => {
+    house(p, { ...racket, wall: '#f2d58a', roof: '#3f6f8f', accent: '#d8463c' }, 4, 2, l, { front: 0.4, n: 1, roof: 'gable' })
+    porch(p, racket, 0, 0.4, 2.6, 0.4)
+    for (const [i, x] of [-1.7, -1.52, 1.5, 1.68].entries()) p.push(part(new THREE.IcosahedronGeometry(0.06, 1), i % 2 ? '#d8f03b' : '#ee8a45', { at: [x, 0.11, 0.7] }))
+    // A basketball hoop at the side.
+    drum(p, 0.02, 0.8, STEEL, -1.75, 0.45, 0.55, 0.02, 8)
+    block(p, 0.3, 0.2, 0.02, WHITE, -1.75, 0.85, 0.57)
+    ring(p, 0.06, 0.008, '#ee8a45', -1.75, 0.78, 0.65)
+    bench(p, 1.6, 0.85, 0.4)
+  },
   centrecourt: (p, l) => {
     court(p, 7, 6, [1.5, 0.75], '#57b548', '#2f7d3b')
     const steps = [0, 3, 5, 7, 8, 9][l]
@@ -1121,6 +1360,55 @@ export const CATALOG_MODELS: Record<CatalogType, Build> = {
     for (const s of [-1, 1]) for (const z of [-1.08, -0.94]) block(p, 0.022, 0.4, 0.022, WHITE, s * 0.08, 0.26, z)
     block(p, 0.2, 0.025, 0.18, '#1f6b4a', 0, 0.46, -1.01)
     block(p, 0.2, 0.16, 0.02, '#1f6b4a', 0, 0.55, -1.09)
+  },
+  clayarena: (p, l) => {
+    court(p, 6, 5, [1.5, 0.75], '#c8623a', '#a94f2e')
+    const steps = [0, 3, 5, 7][l]
+    const st: Style = { ...racket, wall: '#e8d2ad', roof: '#a8543c', accent: '#8f3f26' }
+    for (const s of [-1, 1]) stand(p, 0, s * 1.2, 3.8, Math.min(6, steps), s < 0 ? 0 : 2, '#8f3f26')
+    if (l > 1) for (const s of [-1, 1]) stand(p, s * 2.05, 0, 2, Math.min(4, steps - 1), s < 0 ? 1 : 3, '#8f3f26')
+    // Brick corner lodges with tiled roofs.
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+      if (l > 2) tower(p, st, sx * 2.55, sz * 2.05, 0.34, 3)
+      else if (l > 1 || sz < 0) wing(p, st, { x: sx * 2.5, z: sz * 2.02, w: 0.7, d: 0.7, n: l, door: false })
+    }
+    if (l > 2) {
+      block(p, 4, 0.05, 0.9, '#a8543c', 0, 1.7, -2.02, [0.1, 0, 0])
+      rows(5, -1.9, 1.9, (x) => {
+        block(p, 0.05, 1.65, 0.05, WHITE, x, 0.86, -2.36)
+        flag(p, x, -2.38, 0.5, ['#d8463c', '#2f6fd0', '#f2b632'][Math.abs(Math.round(x)) % 3], 1.7)
+      })
+    } else rows(4, -1.6, 1.6, (x, i) => flag(p, x, -2.4, 1.1, i % 2 ? '#d8463c' : '#f2b632'))
+    for (const s of [-1, 1]) for (const z of [-1.02, -0.92]) block(p, 0.02, 0.36, 0.02, WHITE, s * 0.07, 0.24, z)
+    block(p, 0.18, 0.025, 0.14, '#8f3f26', 0, 0.43, -0.97)
+  },
+  padelarena: (p, l) => {
+    plot(p, 4, 4, '#26415e')
+    patch(p, 0, 0, 2.5, 1.44, '#2f6fd0')
+    for (const s of [-1, 1]) {
+      block(p, 2.5, 0.006, 0.02, WHITE, 0, 0.067, s * 0.72)
+      block(p, 0.02, 0.006, 1.44, WHITE, s * 0.87, 0.067, 0)
+      // Frames only: solid panes would hide the player at the near end.
+      for (const e of [-0.75, -0.37, 0.37, 0.75]) block(p, 0.026, 0.5, 0.026, STEEL, s * 1.28, 0.31, e)
+      for (const y of [0.42, 0.56]) block(p, 0.02, 0.018, 1.5, STEEL, s * 1.28, y, 0)
+      for (let i = 1; i < 20; i++) block(p, 0.006, 0.14, 0.006, STEEL, s * 1.28, 0.49, -0.75 + i * 0.075)
+      for (const e of [-1, 1]) {
+        for (const x of [0.68, 0.98]) block(p, 0.026, 0.5, 0.026, STEEL, s * x, 0.31, e * 0.76)
+        for (const y of [0.42, 0.56]) block(p, 0.6, 0.018, 0.02, STEEL, s * 0.98, y, e * 0.76)
+      }
+      stand(p, 0, s * 1.02, 2.8, Math.min(4, l + 1), s < 0 ? 0 : 2, '#f2b632')
+      if (l > 1) stand(p, s * 1.52, 0, 1.4, 2, s < 0 ? 1 : 3, '#f2b632')
+    }
+    block(p, 1.74, 0.006, 0.02, WHITE, 0, 0.067, 0)
+    strung(p, 0.72, 0.13)
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+      drum(p, 0.03, 1.7, STEEL, sx * 1.82, 0.9, sz * 1.82, 0.02, 8)
+      block(p, 0.26, 0.12, 0.06, LAMP, sx * 1.82, 1.76, sz * 1.82, [0, sx * sz * -0.8, 0])
+    }
+    if (l > 2) for (const s of [-1, 1]) {
+      block(p, 3.6, 0.04, 0.12, WHITE, 0, 1.62, s * 1.82)
+      rows(6, -1.5, 1.5, (x, i) => flag(p, x, s * 1.82, 0.4, i % 2 ? '#f2b632' : WHITE, 1.62))
+    }
   },
   pickleball: (p) => {
     court(p, 3, 2, [0.95, 0.5], '#2f7fb8', '#3f9a62', 0.15)
@@ -1168,6 +1456,33 @@ export const CATALOG_MODELS: Record<CatalogType, Build> = {
     if (l > 1) for (const s of [-1, 1]) topiary(p, s * 1.9, 1.6, 0.5)
     if (l > 2) for (const s of [-1, 1]) flag(p, s * 2.3, 1.7, 1.6, racket.accent)
   },
+  realtennis: (p, l) => {
+    const st: Style = { ...racket, wall: '#a5603f', trim: '#efe3c8', roof: '#4a5560', accent: '#26415e', kind: 'gable' }
+    plot(p, 4, 3, LAWN)
+    const h = l > 1 ? 3 : 2
+    const top = wing(p, st, { w: 3.1, d: 1.5, z: -0.55, n: h, every: 1.4, door: false, sides: 'n' })
+    // Tall arched windows between buttresses.
+    rows(5, -1.24, 1.24, (x) => {
+      glass(p, x, 0.95 + (h - 2) * 0.3, 0.212, 0.34, 0.9 + (h - 2) * 0.5)
+      p.push(part(new THREE.CircleGeometry(0.17, 12, 0, Math.PI), GLASS, { at: [x, 1.4 + (h - 2) * 0.55, 0.212] }))
+    })
+    rows(6, -1.55, 1.55, (x) => block(p, 0.1, h * STOREY - 0.1, 0.16, st.trim, x, (h * STOREY) / 2, 0.26))
+    // The sloping penthouse along the front.
+    block(p, 3.1, 0.42, 0.42, st.wall, 0, 0.26, 0.45)
+    block(p, 3.3, 0.05, 0.62, st.roof, 0, 0.58, 0.47, [0.32, 0, 0])
+    block(p, 0.4, 0.52, 0.06, st.trim, 0, 0.31, 0.67)
+    block(p, 0.3, 0.44, 0.07, st.accent, 0, 0.27, 0.675)
+    if (l > 1) for (const s of [-1, 1]) wing(p, st, { x: s * 1.6, z: 0.3, w: 0.55, d: 0.9, n: 2, door: false })
+    if (l > 2) {
+      cupola(p, st, 0, top - 0.08, -0.55, 0.2)
+      for (const s of [-1, 1]) statue(p, s * 0.6, 1.15, 0.5)
+    }
+    patch(p, 0, 1.08, 0.4, 0.7, PAVING)
+    for (const s of [-1, 1]) {
+      hedge(p, s * 1.1, 1.3, 1.3, 0.1)
+      topiary(p, s * 1.65, 1.05, 0.45)
+    }
+  },
   ballwall: (p) => {
     plot(p, 2, 2, '#3d7fc4')
     block(p, 1.7, 0.85, 0.12, '#1f6b4a', 0, 0.48, -0.8)
@@ -1186,6 +1501,14 @@ export const CATALOG_MODELS: Record<CatalogType, Build> = {
     block(p, 0.03, 0.12, 0.03, '#2f7d3b', 0, 1.42, 0.05)
     seatsAt(p, TWO_TABLES, '#f08a24')
   },
+  championsgrill: eatery({ ...racket, wall: '#f0e2c4', roof: '#2f4a3e' }, 3, 3, 0.35, THREE_TABLES, '#1f6b4a', (p, l) => {
+    // The cup over the door.
+    const y = 0.95
+    drum(p, 0.05, 0.05, GOLD, 0, y, 0.42, 0.04, 12)
+    drum(p, 0.05, 0.16, GOLD, 0, y + 0.11, 0.42, 0.1, 14)
+    for (const s of [-1, 1]) ring(p, 0.05, 0.01, GOLD, s * 0.1, y + 0.13, 0.42, [0, 0, 0])
+    for (const s of [-1, 1]) flag(p, s * 1.36, 1.32, 0.7, l > 1 ? '#f2b632' : '#1f6b4a')
+  }),
   stringer: shop({ ...racket, wall: '#dfe6da' }, 2, 2, '#1f6b4a', (p) => {
     crossed(p, 0, 0.95, 0.55)
     for (const x of [-0.75, -0.6, 0.7]) racketModel(p, x, 0.3, 0.72, 0.2)
@@ -1196,6 +1519,15 @@ export const CATALOG_MODELS: Record<CatalogType, Build> = {
       drum(p, 0.14, 0.2, STEEL, s * 1.2, 0.15, 0.75, 0.14, 12)
       for (let i = 0; i < 5; i++) p.push(part(new THREE.IcosahedronGeometry(0.045, 1), '#c8d62f', { at: [s * 1.2 + Math.cos(i * 1.3) * 0.07, 0.27, 0.75 + Math.sin(i * 1.3) * 0.07] }))
     }
+  }),
+  shoelab: shop({ ...racket, wall: '#e3e8ea', kind: 'flat', accent: '#e2566a' }, 2, 2, '#e2566a', (p) => {
+    // One giant shoe outside.
+    block(p, 0.42, 0.05, 0.17, WHITE, 0.6, 0.2, 0.75)
+    block(p, 0.2, 0.16, 0.15, '#e2566a', 0.51, 0.3, 0.75)
+    block(p, 0.2, 0.08, 0.15, '#e2566a', 0.7, 0.26, 0.75)
+    for (const f of [0, 0.05, 0.1]) block(p, 0.02, 0.015, 0.16, WHITE, 0.62 + f, 0.31 - f * 0.1, 0.75)
+    block(p, 0.4, 0.12, 0.26, '#8f979b', 0.6, 0.11, 0.75)
+    bench(p, -0.55, 0.75, 0.4)
   }),
   racketacademy: (p, l) => {
     house(p, racket, 3, 3, l, { front: 0.1, n: 1, sign: racket.accent })
@@ -1227,6 +1559,39 @@ export const CATALOG_MODELS: Record<CatalogType, Build> = {
     for (const y of [1.8, 2.2]) block(p, 0.3, 0.015, 0.015, STEEL, 0.9, y, -0.4)
     vehicle(p, 1, 0.65, WHITE, { w: 0.3, length: 0.6, h: 0.32 })
     sign(p, -0.4, 0.72, 0.4, 0.9, racket.accent)
+  },
+
+  umpires: (p) => {
+    house(p, { ...racket, wall: '#dfe6da' }, 2, 2, 1, { front: 0.3, sign: racket.accent })
+    for (const s of [-1, 1]) for (const z of [0.62, 0.76]) block(p, 0.02, 0.46, 0.02, WHITE, 0.6 + s * 0.08, 0.28, z)
+    block(p, 0.2, 0.025, 0.18, '#1f6b4a', 0.6, 0.52, 0.69)
+    block(p, 0.2, 0.17, 0.02, '#1f6b4a', 0.6, 0.61, 0.61)
+    drum(p, 0.13, 0.22, '#1f6b4a', -0.6, 0.16, 0.7, 0.15, 14)
+    for (const [x, z] of [[-0.65, 0.66], [-0.55, 0.73], [-0.62, 0.76]]) p.push(part(new THREE.IcosahedronGeometry(0.05, 1), '#d8f03b', { at: [x, 0.29, z] }))
+  },
+  performancelab: (p, l) => {
+    house(p, { ...racket, wall: '#dfe5e8', accent: '#2a6fae' }, 3, 2, l, { front: 0.35, roof: 'flat', shopfront: true, sign: '#2a6fae' })
+    patch(p, 0.7, 0.68, 1.2, 0.5, '#3d7fc4')
+    block(p, 0.42, 0.24, 0.04, '#17324a', 1.2, 0.72, 0.55)
+    block(p, 0.24, 0.1, 0.045, '#f2c33f', 1.2, 0.72, 0.552)
+    block(p, 0.03, 0.6, 0.03, STEEL, 1.2, 0.33, 0.54)
+    for (const x of [-1.2, -0.5]) {
+      for (const f of [-1, 0, 1]) block(p, 0.012, 0.42, 0.012, STEEL, x + f * 0.05, 0.25, 0.72, [f ? 0.12 : -0.2, 0, f * -0.18])
+      block(p, 0.12, 0.08, 0.16, '#26292d', x, 0.49, 0.72)
+    }
+  },
+  floodlights: (p) => {
+    plot(p, 2, 2, PAVING)
+    wing(p, { ...racket, wall: '#b9c4bd' }, { x: 0.35, z: -0.45, w: 0.95, d: 0.75, roof: 'flat', sides: 'e' })
+    for (const x of [-0.65, 0.65]) {
+      const z = x < 0 ? -0.55 : 0.6
+      drum(p, 0.05, 2.3, STEEL, x, 1.2, z, 0.03, 10)
+      block(p, 0.62, 0.42, 0.05, '#4a4f57', x, 2.35, z, [0.25, 0, 0])
+      for (let i = 0; i < 6; i++) block(p, 0.15, 0.15, 0.04, LAMP, x - 0.2 + (i % 3) * 0.2, 2.26 + Math.floor(i / 3) * 0.19, z + 0.04 + Math.floor(i / 3) * 0.045, [0.25, 0, 0])
+    }
+    block(p, 0.36, 0.42, 0.28, '#5f7f6d', -0.45, 0.26, 0.35)
+    block(p, 0.12, 0.12, 0.02, '#f2c33f', -0.45, 0.34, 0.5)
+    fence(p, 0, 0, 1.8, 1.8, 0.34, '#8f979b', 0.4)
   },
 
   // ---- Beach and water ----
@@ -1787,16 +2152,75 @@ export const CATALOG_MODELS: Record<CatalogType, Build> = {
     fence(p, 0, 1.15, 2.7, 0.5, 0.2, WHITE, 0.6)
     tree(p, -1.25, 0.8, 1.1)
   },
+  chateau: (p, l) => {
+    const st: Style = { ...farm, wall: '#eadfc4', trim: '#fbf6ea', roof: '#4d5a68', accent: '#6b2f45', kind: l > 1 ? 'mansard' : 'hip' }
+    palace(p, st, 7, 5, l, { crown: 'turrets' })
+    // Vines run right up to the house.
+    for (const s of [-1, 1]) for (const z of l > 3 ? [2.1] : [1.9, 2.12]) if (l < 3 || z > 2) vines(p, s * 2.1, z, 2.1)
+    barrels(p, l > 2 ? 2.9 : 2.2, 0.55)
+  },
+  barnlodge: (p, l) => {
+    const st: Style = { ...farm, roof: '#6b6258' }
+    const top = house(p, st, 4, 3, l, { front: 0.4, n: 1, ground: LAWN, roof: 'gable' })
+    // The old cart doors, now glass, under a hay loft.
+    for (const s of [-1, 1]) {
+      block(p, 0.5, 0.62, 0.04, '#6f2c22', s * 0.72, 0.38, 0.43)
+      block(p, 0.52, 0.04, 0.05, WHITE, s * 0.72, 0.38, 0.434, [0, 0, s * 0.88])
+    }
+    glass(p, 0, 0.38, 0.46, 0.8, 0.56)
+    dormers(p, st, [-1.1, 1.1], 0.2 + l * STOREY + 0.05, 0.1)
+    if (l < 3) cupola(p, st, 0, top - 0.06, -0.47, 0.16)
+    patch(p, 0, 0.95, 0.9, 0.95, '#b9a27e')
+    bale(p, -1.5, 1)
+    bale(p, -1.2, 1.05)
+    bench(p, 1.35, 1)
+    fence(p, 0, 1.38, 3.6, 0.02, 0.24, WHITE, 1)
+  },
+  shepherdhuts: (p, l) => {
+    plot(p, 3, 3, LAWN)
+    for (const [i, [x, z]] of ([[-0.75, -0.75], [0.78, -0.62], [-0.55, 0.7]] as const).entries()) {
+      const c = ['#7f9a86', '#c98a4a', '#8fa9b3'][i]
+      const w = l > 1 ? 1.15 : 1
+      for (const s of [-1, 1]) for (const f of [-1, 1]) p.push(part(cylinder(0.11, 0.11, 0.05, 12), '#33383d', { turn: [Math.PI / 2, 0, 0] }).translate(x + s * w * 0.34, 0.16, z + f * 0.28))
+      block(p, w, 0.05, 0.62, WOOD, x, 0.25, z)
+      block(p, w - 0.06, 0.46, 0.56, c, x, 0.5, z)
+      p.push(part(new THREE.CylinderGeometry(0.34, 0.34, w + 0.04, 14, 1, false, 0, Math.PI).rotateZ(Math.PI / 2).scale(1, 0.5, 1), '#5b6468', { at: [x, 0.72, z] }))
+      block(p, 0.2, 0.36, 0.02, WHITE, x, 0.46, z + 0.285)
+      for (const s of [-1, 1]) glass(p, x + s * 0.3, 0.54, z + 0.292, 0.18, 0.18)
+      drum(p, 0.03, 0.34, STEEL, x + 0.32, 1, z - 0.1, 0.03, 8)
+      for (const k of [0, 1]) block(p, 0.26, 0.04, 0.12, WOOD, x, 0.17 - k * 0.07, z + 0.36 + k * 0.1)
+      if (l > 1) {
+        block(p, 0.9, 0.04, 0.34, DECK, x, 0.08, z + 0.52)
+        lamp(p, x + 0.5, z + 0.5, 0.45)
+      }
+      if (l > 2) drum(p, 0.16, 0.2, '#8a5c33', x - 0.35, 0.16, z + 0.52, 0.16, 16)
+      if (l > 2) p.push(part(cylinder(0.14, 0.14, 0.02, 16), '#5cc0cf', { at: [x - 0.35, 0.27, z + 0.52] }))
+    }
+    for (let i = 0; i < 6; i++) block(p, 0.06, 0.06, 0.06, STONE, 0.85 + Math.cos(i) * 0.17, 0.08, 0.75 + Math.sin(i) * 0.17)
+    spike(p, 0.07, 0.17, LAMP, 0.85, 0.06, 0.75, 8)
+    for (const [x, z] of [[1.25, 0.2], [-1.3, 0.1]]) tree(p, x, z, 1)
+    sheep(p, 1.1, 1.2, '#f1ece1')
+  },
+  vinecottages: (p, l) => {
+    const st: Style = { ...farm, wall: '#d6c6a4', trim: '#f4ecd8', roof: '#9a5a40', accent: '#5f7f6d', kind: 'gable' }
+    plot(p, 4, 2, '#8d9a55')
+    for (const x of [-1.25, 0, 1.25]) {
+      const top = wing(p, st, { x, z: -0.38, w: 1.1, d: 1, n: l > 1 ? 2 : 1, balcony: l > 2 })
+      chimney(p, x - 0.36, -0.38, top + 0.12, '#b9a58c')
+      // A pergola heavy with grapes.
+      for (const s of [-1, 1]) block(p, 0.04, 0.55, 0.04, WOOD, x + s * 0.42, 0.32, 0.45)
+      block(p, 0.98, 0.05, 0.42, '#5f8f3a', x, 0.62, 0.32)
+      rows(5, x - 0.36, x + 0.36, (t, i) => block(p, 0.05, 0.11, 0.05, i % 2 ? '#6b2f5b' : '#7d3f6b', t, 0.54, 0.3 + (i % 2) * 0.12))
+      if (l > 2) lamp(p, x + 0.5, 0.62, 0.45)
+    }
+    for (const s of [-1, 1]) vines(p, s * 1.05, 0.85, 1.6)
+  },
   pettingfarm: (p) => {
     plot(p, 3, 3, LAWN)
     wing(p, farm, { w: 1.4, d: 0.8, x: -0.6, z: -0.95, door: false })
     fence(p, 0, 0.35, 2.7, 1.9, 0.3, WHITE, 0.6)
     horse(p, 0.7, -0.1, '#8f8a80', 2.4)
-    for (const [x, z, c] of [[-0.7, 0.2, '#f1ece1'], [-0.3, 0.6, '#f1ece1'], [0.4, 0.8, '#8a6a45'], [0.9, 0.55, '#f1ece1']] as const) {
-      p.push(part(new THREE.IcosahedronGeometry(0.1, 1).scale(1.3, 0.9, 0.9), c, { at: [x, 0.2, z] }))
-      block(p, 0.08, 0.07, 0.06, '#4a3a2c', x + 0.13, 0.25, z)
-      for (const sx of [-0.06, 0.06]) for (const sz of [-0.04, 0.04]) block(p, 0.02, 0.1, 0.02, '#4a3a2c', x + sx, 0.1, z + sz)
-    }
+    for (const [x, z, c] of [[-0.7, 0.2, '#f1ece1'], [-0.3, 0.6, '#f1ece1'], [0.4, 0.8, '#8a6a45'], [0.9, 0.55, '#f1ece1']] as const) sheep(p, x, z, c)
     for (let i = 0; i < 3; i++) p.push(part(cylinder(0.14, 0.14, 0.24, 14), '#d9b85c', { turn: [Math.PI / 2, 0, 0] }).translate(0.6 + (i % 2) * 0.3, 0.18 + (i > 1 ? 0.2 : 0), -1.15))
   },
   cookery: (p) => {
@@ -1805,6 +2229,154 @@ export const CATALOG_MODELS: Record<CatalogType, Build> = {
     for (const x of [-1, -0.5, 0.55, 1.05]) blooms(p, x, 0.72, 0.4, 0.24, 5)
     drum(p, 0.12, 0.13, WHITE, 0, 1.0, 0.42, 0.14, 12)
     dome(p, 0.16, WHITE, 0, 1.06, 0.42, 0.7)
+  },
+  tastingcellar: (p, l) => {
+    const st: Style = { ...farm, wall: '#b9ab90', trim: '#efe3c8', roof: '#8f4f3a', accent: '#6b2f45' }
+    house(p, st, 3, 2, l, { front: 0.25, n: 1, sign: '#6b2f45', roof: 'gable' })
+    // The end of one giant cask on each side of the door.
+    for (const s of [-1, 1]) {
+      p.push(part(cylinder(0.3, 0.3, 0.16, 20), WOOD, { turn: [Math.PI / 2, 0, 0] }).translate(s * 0.95, 0.38, 0.32))
+      for (const k of [0.31, 0.2]) ring(p, k, 0.014, STEEL, s * 0.95, 0.38, 0.41, [0, 0, 0])
+      drum(p, 0.09, 0.3, WOOD, s * 0.5, 0.2, 0.72, 0.09, 12)
+      drum(p, 0.16, 0.025, '#8d6a48', s * 0.5, 0.36, 0.72, 0.16, 14)
+      for (const f of [-0.05, 0.06]) drum(p, 0.016, 0.07, '#6b2f5b', s * 0.5 + f, 0.41, 0.72, 0.026, 8)
+    }
+    vines(p, -1, 0.88, 0.6)
+    vines(p, 1, 0.88, 0.6)
+  },
+  berrypatch: (p) => {
+    plot(p, 4, 3, '#7a5a3c')
+    for (const z of [-1.2, -0.85, -0.1, 0.7]) {
+      hedge(p, 0, z, 3.5, 0.2, 0.13)
+      rows(16, -1.65, 1.65, (x, i) => p.push(part(new THREE.IcosahedronGeometry(0.035, 0), i % 5 ? '#d8303c' : '#f4ecd8', { at: [x, 0.17 + (i % 3) * 0.02, z + (i % 2 ? 0.08 : -0.06)] })))
+    }
+    stall(p, -1.3, 1.18, '#d8463c', ['#d8303c', '#d8303c', '#6b2f5b'])
+    for (const x of [0, 0.35, 0.7]) {
+      crate(p, x, 1.18, 0.2)
+      p.push(part(new THREE.IcosahedronGeometry(0.08, 1).scale(1, 0.5, 1), '#d8303c', { at: [x, 0.22, 1.18] }))
+    }
+    block(p, 0.03, 0.5, 0.03, WOOD, 1.5, 0.3, 1.2)
+    block(p, 0.5, 0.2, 0.03, WHITE, 1.5, 0.52, 1.215)
+    block(p, 0.12, 0.1, 0.035, '#d8303c', 1.5, 0.52, 1.217)
+  },
+  maize: (p) => {
+    plot(p, 5, 5, '#a98d58')
+    // Walls of tall corn on a grid of nine, with gaps to walk through.
+    const plan = ['#########', '#...#...#', '#.#.#.#.#', '#.#...#.#', '#.###.#.#', '#...#.#.#', '###.#.#.#', '#.......#', '####.####']
+    plan.forEach((line, r) => [...line].forEach((cell, c) => {
+      if (cell !== '#') return
+      const [x, z] = [-2.08 + c * 0.52, -2.2 + r * 0.52]
+      hedge(p, x, z, 0.5, 0.5, 0.62)
+      for (let i = 0; i < 4; i++) block(p, 0.035, 0.12, 0.035, (r + c + i) % 3 ? '#e8c65a' : '#c9a23f', x - 0.16 + (i % 2) * 0.32, 0.7, z - 0.15 + (i >> 1) * 0.3)
+    }))
+    // The lookout in the middle.
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) block(p, 0.05, 1.25, 0.05, WOOD, 0.26 + sx * 0.24, 0.66, -0.64 + sz * 0.2)
+    block(p, 0.62, 0.05, 0.54, DECK, 0.26, 1.1, -0.64)
+    fence(p, 0.26, -0.64, 0.56, 0.48, 0.22, WHITE)
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) block(p, 0.035, 0.5, 0.035, WOOD, 0.26 + sx * 0.24, 1.35, -0.64 + sz * 0.2)
+    roof(p, 'hip', 0.26, 1.62, -0.64, 0.6, 0.52, '#93402f')
+    flag(p, 0.26, -0.64, 0.4, '#f2b632', 1.75)
+    for (const s of [-1, 1]) block(p, 0.05, 0.95, 0.05, WOOD, s * 0.27, 0.52, 2.38)
+    sign(p, 0, 0.92, 2.4, 0.75, '#93402f')
+    for (const [x, r] of [[-1.2, 0.1], [-1, 0.07], [1.1, 0.09]]) p.push(part(new THREE.IcosahedronGeometry(r, 1).scale(1.15, 0.8, 1.15), '#ee7a24', { at: [x, 0.05 + r * 0.7, 2.36] }))
+  },
+  ponypaddock: (p) => {
+    plot(p, 3, 3, LAWN)
+    p.push(part(cylinder(1.12, 1.12, 0.02, 28), SAND, { at: [0, 0.062, 0.25] }))
+    wing(p, farm, { x: -0.55, z: -1.08, w: 1.5, d: 0.6, door: false })
+    for (const x of [-0.95, -0.2]) block(p, 0.42, 0.42, 0.03, '#4a3a2c', x, 0.28, -0.77)
+    fence(p, 0, 0.32, 2.7, 1.95, 0.3, WHITE, 0.5)
+    for (const [x, z, c, a] of [[-0.7, 0.1, '#e8d3b0', 0.4], [0.7, 0.2, '#8a5a3c', 2], [0.1, 0.85, '#4a4038', 3.4]] as const) {
+      horse(p, x, z, c, a)
+      block(p, 0.13, 0.03, 0.17, '#d8463c', x, 0.435, z, [0, a, 0])
+    }
+    bale(p, 0.75, -1.1)
+    bale(p, 1.05, -1.1)
+  },
+  hayrides: (p) => {
+    plot(p, 3, 2, '#a98d62')
+    tractor(p, 0.75, 0.25, '#c93b2f')
+    // The trailer behind, with bales for seats.
+    block(p, 0.5, 0.05, 1.05, WOOD, 0.75, 0.27, -0.65)
+    for (const s of [-1, 1]) {
+      block(p, 0.12, 0.13, 0.9, '#d9b85c', 0.75 + s * 0.17, 0.36, -0.65)
+      block(p, 0.02, 0.15, 1.05, '#c93b2f', 0.75 + s * 0.26, 0.36, -0.65)
+    }
+    wheels(p, 0.75, -0.65, 0.54, 0.6, 0.09)
+    block(p, 0.03, 0.03, 0.2, STEEL, 0.75, 0.2, -0.08)
+    shelter(p, { ...farm, trim: WOOD }, -0.65, -0.3, 1.3, 1, 0.75, 'gable', '#93402f')
+    bench(p, -0.65, -0.45, 0.9)
+    for (const [x, z, y] of [[-1.2, 0.65, 0.05], [-0.92, 0.65, 0.05], [-1.06, 0.65, 0.29]]) bale(p, x, z, y)
+    sign(p, -0.65, 0.68, 0.24, 0.8, '#93402f')
+    lamp(p, 0, 0.8)
+  },
+  showring: (p, l) => {
+    plot(p, 5, 4, LAWN)
+    p.push(part(cylinder(1.12, 1.12, 0.02, 32).scale(1.65, 1, 0.95), '#c7a86e', { at: [0, 0.06, -0.05] }))
+    fence(p, 0, -0.05, 4, 2.3, 0.3, WHITE, 0.6)
+    stand(p, 0, -1.4, 3.6, l + 1, 0, '#93402f')
+    if (l > 1) {
+      rows(5, -1.75, 1.75, (x) => block(p, 0.05, 1.2, 0.05, WHITE, x, 0.65, -1.88))
+      block(p, 3.9, 0.04, 0.85, '#93402f', 0, 1.26, -1.55, [0.12, 0, 0])
+    }
+    if (l > 2) for (const s of [-1, 1]) {
+      const t = tower(p, { ...farm, wall: '#f4ecd8', trim: WHITE, roof: '#93402f' }, s * 2.15, -1.6, 0.28, 2)
+      flag(p, s * 2.15, -1.6, 0.4, '#f2b632', t - 0.2)
+    }
+    // Prize cattle on the ring.
+    for (const [x, z, c, a] of [[-1.1, -0.1, '#8a4a30', 0.5], [0.2, 0.3, '#2f2a28', 2.8], [1.2, -0.3, '#efe8dc', 1.6]] as const) {
+      const g: Parts = []
+      block(g, 0.42, 0.22, 0.2, c, 0, 0.33, 0)
+      block(g, 0.14, 0.14, 0.14, c, 0.27, 0.42, 0)
+      block(g, 0.05, 0.08, 0.12, '#e8c9b0', 0.35, 0.39, 0)
+      for (const s of [-1, 1]) block(g, 0.03, 0.03, 0.1, '#efe3c8', 0.27, 0.51, s * 0.09)
+      for (const sx of [-0.15, 0.15]) for (const sz of [-0.07, 0.07]) block(g, 0.05, 0.2, 0.05, c, sx, 0.14, sz)
+      p.push(...g.map((k) => k.rotateY(a).translate(x, 0, z)))
+    }
+    for (const s of [-1, 1]) {
+      tent(p, s * 2, 1.45, 0.6, 0.55, 0.7, WHITE)
+      flag(p, s * 0.45, 1.3, 0.75, s < 0 ? '#d8463c' : '#2f6fd0')
+    }
+    bulbs(p, -0.45, 1.3, 0.45, 1.3, 0.75, 8)
+  },
+  fairground: (p, l) => {
+    plot(p, 6, 5, '#b39a6c')
+    bigWheel(p, -1.35, -1.35, 0.95 + l * 0.27, 8 + l * 2)
+    carousel(p, 1.6, 0.35, 0.72 + l * 0.05)
+    for (const [i, x] of [-2.3, -1.4, -0.5].entries()) stall(p, x, 1.5, ['#d8463c', '#2f6fd0', '#f2b632'][i], [['#d8303c', '#f2c33f', '#5f8f35'], ['#e58fa0', '#ffffff', '#8fd0e0'], ['#ee7a24', '#f2c33f', '#d8463c']][i])
+    // The big striped tent.
+    const r = 0.62 + l * 0.05
+    drum(p, r, 0.55, '#f4ecd8', 1.7, 0.32, -1.5, r, 16)
+    for (let i = 0; i < 8; i++) p.push(part(new THREE.CylinderGeometry(r + 0.012, r + 0.012, 0.55, 2, 1, true, (i / 8) * Math.PI * 2, Math.PI / 8), '#d8463c', { at: [1.7, 0.32, -1.5] }))
+    p.push(part(cone16(r + 0.12, 0.75), '#d8463c', { at: [1.7, 0.96, -1.5] }))
+    flag(p, 1.7, -1.5, 0.4, '#f2b632', 1.3)
+    if (l > 1) slide(p, 0.25, -0.35, 1.5, '#2f9f8f', 2, 0.32)
+    if (l > 1) drum(p, 0.05, 1.6, WHITE, 0.25, 0.85, -0.35, 0.05, 10)
+    if (l > 2) {
+      fountain(p, 0.4, 1.4, 0.3)
+      for (const s of [-1, 1]) tower(p, { ...farm, wall: '#f4ecd8', trim: '#f2b632', roof: '#d8463c' }, s * 0.55 + 2, 2.12, 0.17, 2)
+    }
+    // The entrance arch.
+    for (const s of [-1, 1]) block(p, 0.09, 1, 0.09, '#d8463c', s * 0.62, 0.55, 2.3)
+    block(p, 1.4, 0.22, 0.09, '#d8463c', 0, 1.08, 2.3)
+    block(p, 0.9, 0.06, 0.1, GOLD, 0, 1.08, 2.305)
+    bulbs(p, -2.8, 2.1, -0.6, 2.3, 0.95, 14)
+    bulbs(p, 0.6, 2.3, 2.8, 2.1, 0.95, 14)
+    for (const s of [-1, 1]) block(p, 0.05, 0.95, 0.05, WOOD, s * 2.8, 0.52, 2.1)
+  },
+  balloons: (p) => {
+    plot(p, 4, 4, '#7fa04a')
+    for (const [x, z] of [[-0.95, -0.85], [0.95, -0.3]]) p.push(part(cylinder(0.5, 0.5, 0.015, 24), '#c9b98a', { at: [x, 0.058, z] }))
+    balloon(p, -0.95, -0.85, 0.78, 1.95, ['#d8463c', '#f4ecd8', '#f2b632'])
+    balloon(p, 0.95, -0.3, 0.7, 1.6, ['#2f6fd0', '#f4ecd8', '#36b0a8'])
+    // Ropes to pegs.
+    for (const [x, z] of [[-0.95, -0.85], [0.95, -0.3]]) for (const s of [-1, 1]) block(p, 0.46, 0.012, 0.012, '#d8c79a', x + s * 0.3, 0.2, z, [0, 0, s * -0.65])
+    // A third laid out for filling.
+    p.push(part(new THREE.SphereGeometry(0.42, 16, 8).scale(1.5, 0.3, 0.9), '#9b6be0', { at: [-1, 0.15, 1.15] }))
+    wing(p, { ...farm, wall: '#f4ecd8', trim: WHITE }, { x: 1.15, z: 1.2, w: 1, d: 0.6, shopfront: true })
+    vehicle(p, 0.1, 1.35, '#f2b632', { w: 0.3, length: 0.65 })
+    drum(p, 0.014, 0.9, WHITE, 0.25, 0.5, 0.6, 0.012, 6)
+    p.push(part(cylinder(0.07, 0.03, 0.3, 10), '#ee7a24', { turn: [0, 0, Math.PI / 2] }).translate(0.42, 0.92, 0.6))
   },
   farmtable: eatery(farm, 3, 3, 0.35, THREE_TABLES, '#f4ecd8', (p) => {
     bulbs(p, -1.4, 1.38, 1.4, 1.38, 1, 12)
@@ -1838,6 +2410,30 @@ export const CATALOG_MODELS: Record<CatalogType, Build> = {
     wing(p, { ...farm, wall: '#cfe0c4', trim: WHITE, accent: '#e2566a', kind: 'hip' }, { w: 1.5, d: 0.5, z: -0.18, shopfront: true })
     awning(p, 0, 0.6, 0.07, 1.4, '#e2566a')
     for (const x of [-0.75, -0.42, 0.42, 0.75]) blooms(p, x, 0.34, 0.26, 0.16, 5)
+  },
+  winemerchant: shop({ ...farm, wall: '#6b2f45', trim: '#efe3c8', accent: '#3f1f2c', roof: '#4a4f57' }, 2, 2, '#6b2f45', (p) => {
+    barrels(p, 0.52, 0.75)
+    // Bottles in a rack.
+    block(p, 0.5, 0.3, 0.14, WOOD, -0.62, 0.2, 0.75)
+    for (let i = 0; i < 8; i++) p.push(part(cylinder(0.022, 0.022, 0.06, 8), i % 3 ? '#2f4a3a' : '#c9a23f', { turn: [Math.PI / 2, 0, 0] }).translate(-0.8 + (i % 4) * 0.12, 0.14 + (i >> 2) * 0.12, 0.84))
+  }),
+  farmmarket: (p, l) => {
+    plot(p, 4, 3, PAVING)
+    const cloths = ['#d8463c', '#2f7d3b', '#f2b632', '#2f6fd0']
+    const goods = [['#d8463c', '#f2c33f', '#5f8f35'], ['#ee7a24', '#8fb04a', '#6b2f5b'], ['#e8d3a0', '#c98a4a', '#e8d3a0'], ['#f4ecd8', '#f2c33f', '#d8303c']]
+    for (let i = 0; i < 8; i++) stall(p, -1.42 + (i % 4) * 0.95, i < 4 ? -0.95 : 0.75, cloths[(i + (i >> 2)) % 4], goods[i % 4])
+    if (l > 1) {
+      // An iron and glass market hall over the stalls.
+      for (const s of [-1, 1]) rows(5, -1.85, 1.85, (x) => drum(p, 0.035, 1.05, '#2f4a3e', x, 0.57, s * 1.32, 0.03, 8))
+      const top = roof(p, 'glass', 0, 1.12, 0, 3.6, 2.5, l > 2 ? GLASS : '#7d8a8c', 0.6)
+      if (l > 2) {
+        cupola(p, { ...farm, trim: '#2f4a3e', roof: '#2f4a3e' }, 0, top - 0.06, 0, 0.24)
+        clock(p, 0, 1.3, 1.42, 0.17)
+        for (const s of [-1, 1]) flag(p, s * 1.8, 1.3, 0.5, '#f2b632', 1.1)
+      }
+    } else bulbs(p, -1.8, -0.1, 1.8, -0.1, 0.85, 14)
+    for (const x of [-0.95, 0, 0.95]) crate(p, x, 1.25, 0.18)
+    bench(p, 0, -0.1)
   },
   greenhouse: (p) => {
     plot(p, 4, 2, STONE)
@@ -1876,6 +2472,14 @@ export const CATALOG_MODELS: Record<CatalogType, Build> = {
     block(p, 0.12, 0.185, 0.165, '#26292d', 0.14, 0.3, 0.62)
     block(p, 0.13, 0.12, 0.1, '#26292d', 0.32, 0.38, 0.62)
     for (const sx of [-0.13, 0.13]) for (const sz of [-0.05, 0.05]) block(p, 0.035, 0.17, 0.035, WHITE, 0.1 + sx, 0.13, 0.62 + sz)
+  },
+  farmvet: (p) => {
+    house(p, { ...farm, wall: '#e9efe6', trim: WHITE, accent: '#2f7d3b', roof: '#6d7277' }, 2, 2, 1, { front: 0.2, ground: LAWN, sign: '#2f7d3b' })
+    block(p, 0.2, 0.06, 0.04, '#2f7d3b', 0.55, 0.92, 0.24)
+    block(p, 0.06, 0.2, 0.04, '#2f7d3b', 0.55, 0.92, 0.24)
+    fence(p, -0.45, 0.62, 0.9, 0.5, 0.26, WHITE)
+    sheep(p, -0.6, 0.65, '#f1ece1')
+    vehicle(p, 0.6, 0.6, '#3f6f4f', { w: 0.3, length: 0.6, h: 0.26 })
   },
   apiary: (p) => {
     plot(p, 2, 2, LAWN)

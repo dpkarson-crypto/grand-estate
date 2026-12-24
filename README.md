@@ -53,7 +53,7 @@ With no tool in hand, click a building or slip to see how it earns.
 
 ## Departments and levels
 
-The estate has seven departments: golf, resort, marina, racket, beach, hunting and farm. The catalogue holds 160 building types on top of the original set, and every department has five sides.
+The estate has seven departments: golf, resort, marina, racket, beach, hunting and farm. The catalogue holds 193 building types on top of the original set, and every department has five sides.
 
 | Side | Hunting, as an example |
 | --- | --- |
@@ -66,7 +66,7 @@ The estate has seven departments: golf, resort, marina, racket, beach, hunting a
 - Services help the rest of their department: more guests, higher fees, slower wear, richer habitat, lower wages or bills. Point at one in the build panel to read its effect
 - A second copy of a service helps half as much
 - A department with all five sides open earns a bonus: 12% more guests and 6% higher fees
-- 78 building types can be built up, by three levels or five: Classic, Superior, Deluxe, Grand and Royal. Click one and press **Build up**. It stays open while the builders work
+- 100 building types can be built up, by three levels or five: Classic, Superior, Deluxe, Grand and Royal. Click one and press **Build up**. It stays open while the builders work
 - Deluxe needs 2.4 stars, Grand 3.2 and Royal 4
 - **Office > Goals** lists what each department still lacks
 
@@ -102,7 +102,7 @@ Start a pier at the shore, attach slips to it, and keep a deep enough channel op
 
 ## Rackets, water sports and hunting
 
-Click a court, Centre Court, the Water Sports Shack, a stand, a blind, or a clays, skeet or trap range to play it yourself. Each pays a prize once a day. The panel on screen lists the controls.
+Click a court, Centre Court, the Red Clay Arena, the Padel Show Court, the Water Sports Shack, a stand, a blind, or a clays, skeet or trap range to play it yourself. Each pays a prize once a day. The panel on screen lists the controls.
 
 ## Tournaments and trophies
 

@@ -39,6 +39,10 @@ describe('catalogue', () => {
     }
     expect(new Set(Object.values(OBJECT_DEFS).map((d) => d.name)).size).toBe(Object.keys(OBJECT_DEFS).length)
   })
+  it('gives golf, racket and farm at least the depth of hunting on every side', () => {
+    const count = (dept: string, part: string) => CATALOG_TYPES.filter((t) => CATALOG[t].dept === dept && CATALOG[t].part === part).length
+    for (const dept of ['golf', 'racket', 'farm']) for (const part of PARTS) expect(count(dept, part), `${dept} ${part}`).toBeGreaterThanOrEqual(count('hunting', part))
+  })
   it('gives every building a job: it takes guests, makes goods or helps the estate', () => {
     for (const t of CATALOG_TYPES) {
       const e = catalogEntry(t)!
@@ -47,7 +51,7 @@ describe('catalogue', () => {
     }
   })
   it('lets one department reach its top level in each of its flagships', () => {
-    for (const dept of DEPTS.filter((d) => d !== 'farm')) expect(CATALOG_TYPES.some((t) => CATALOG[t].dept === dept && topLevel(t) === 5), dept).toBe(true)
+    for (const dept of DEPTS) expect(CATALOG_TYPES.some((t) => CATALOG[t].dept === dept && topLevel(t) === 5), dept).toBe(true)
   })
   it('stands everything on the right ground', () => {
     const kindOf = (t: ObjectType) => (OBJECT_DEFS[t].marina ? 'pier' : (OBJECT_DEFS[t].ground ?? 'any'))
