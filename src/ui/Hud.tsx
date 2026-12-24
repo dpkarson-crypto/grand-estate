@@ -3,6 +3,8 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { GameEngine } from '../game/GameEngine'
 import { BuildToolbar } from './BuildToolbar'
 import { FilePanel } from './FilePanel'
+import { toggleFullScreen } from './fullScreen'
+import { HomeScreenDialog } from './HomeScreenDialog'
 import { MiniPanel, Sight } from './MiniPanels'
 import { SailPanel } from './SailPanel'
 import { SidePanel } from './SidePanel'
@@ -38,6 +40,14 @@ export function Hud({ engine }: { engine: GameEngine }) {
   const { summary } = engine.economy.state.events
   const message = view.verdict || view.sail?.message || view.mini?.message || (view.play || view.mini ? null : view.notice?.text)
   const bottom = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key.toLowerCase() === 'f' && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && !(e.target instanceof HTMLInputElement)) void toggleFullScreen()
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [])
 
   // Tell the camera how much of the view the bottom panel hides.
   useEffect(() => {
@@ -98,6 +108,7 @@ export function Hud({ engine }: { engine: GameEngine }) {
       {building && window === 'trophies' && <TrophyDialog engine={engine} view={view} onClose={close} />}
       {building && window === 'events' && <EventsDialog engine={engine} view={view} onClose={close} />}
       {building && (window === 'resorts' || view.welcome) && <ResortsDialog engine={engine} view={view} onClose={close} />}
+      {building && window === 'homescreen' && !view.welcome && <HomeScreenDialog onClose={close} />}
       {building && window === null && !view.welcome && summary && <SummaryDialog summary={summary} onClose={() => engine.dismissSummary()} />}
     </>
   )

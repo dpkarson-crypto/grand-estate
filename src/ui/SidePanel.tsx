@@ -33,7 +33,7 @@ export function SidePanel({ engine, view, side, setSide, onOpen }: Props) {
     <div className="relative flex min-h-0 flex-col items-end gap-2.5">
       <div className="flex gap-1.5">
         <button type="button" className={tab(shown === 'office')} aria-expanded={shown === 'office'} onClick={() => open('office')}>
-          <Landmark size={17} className="compact:hidden" /> <span className="compact:hidden">Staff &amp; Finances</span><span className="hidden compact:inline">Office</span>
+          <Landmark size={17} className="compact:hidden" /> <span className="snug:hidden compact:hidden">Staff &amp; Finances</span><span className="hidden snug:inline compact:inline">Office</span>
         </button>
         {ready ? (
           <button

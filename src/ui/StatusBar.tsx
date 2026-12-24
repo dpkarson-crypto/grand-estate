@@ -1,6 +1,7 @@
-import { FastForward, Pause, Play, Star, Users } from 'lucide-react'
+import { FastForward, Maximize, Minimize, Pause, Play, Star, Users } from 'lucide-react'
 import type { GameEngine, GameView, Speed } from '../game/GameEngine'
 import { money } from './format'
+import { FULL_SCREEN, toggleFullScreen, useFullScreen } from './fullScreen'
 import { SoundControl } from './SoundControl'
 import { SkyIcon } from './Supplies'
 import { CLUB_WINDOWS } from './windows'
@@ -37,8 +38,9 @@ function timeOfDay(hour: number): string {
 /** Cash, prestige, guests, the clock and game speed. Shown in every mode. */
 export function StatusBar({ engine, view, onOpen }: { engine: GameEngine; view: GameView; onOpen: ((name: WindowName) => void) | null }) {
   const { estate, speed } = view
+  const full = useFullScreen()
   return (
-    <section aria-label="Estate status" className="panel flex items-center gap-4 snug:gap-2.5 px-4 py-2 compact:w-full compact:justify-between compact:gap-1.5 short:!w-auto short:!gap-3 compact:px-2.5 compact:py-1">
+    <section aria-label="Estate status" className="panel flex items-center gap-4 snug:gap-1.5 px-4 snug:px-2.5 py-2 compact:w-full compact:justify-between compact:gap-1.5 short:!w-auto short:!gap-3 compact:px-2.5 compact:py-1">
       <h1 className="max-w-56 truncate text-lg leading-tight font-semibold text-club snug:sr-only compact:sr-only">{view.resort || 'Grand Estate'}</h1>
       <span className={`text-lg font-semibold tabular-nums compact:text-base ${estate.cash < 0 ? 'text-flag' : ''}`} title="Cash">
         {money(estate.cash)}
@@ -80,6 +82,11 @@ export function StatusBar({ engine, view, onOpen }: { engine: GameEngine; view: 
         ))}
       </div>
       <div className="snug:hidden compact:hidden"><SoundControl engine={engine} /></div>
+      {FULL_SCREEN === 'switch' && (
+        <button type="button" aria-label={full ? 'Leave full screen' : 'Full screen'} title={`${full ? 'Leave full screen' : 'Full screen'} (F)`} onClick={() => void toggleFullScreen()} className="grid size-8 place-items-center rounded-lg hover:bg-parchment compact:hidden">
+          {full ? <Minimize size={18} /> : <Maximize size={18} />}
+        </button>
+      )}
     </section>
   )
 }

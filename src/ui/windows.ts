@@ -1,6 +1,6 @@
 import { CalendarDays, Trophy } from 'lucide-react'
 
-export type WindowName = 'events' | 'trophies' | 'resorts'
+export type WindowName = 'events' | 'trophies' | 'resorts' | 'homescreen'
 
 export const CLUB_WINDOWS = [
   { name: 'events', label: 'Events & Tournaments', Icon: CalendarDays },

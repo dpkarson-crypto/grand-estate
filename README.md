@@ -26,6 +26,7 @@ npm run dev
 | Ctrl or Cmd + Shift + Z, or Ctrl + Y | Redo | |
 | R | Turn the next building or dock | |
 | Esc | Put the tool away | Back to building |
+| F | Full screen on or off | Full screen on or off |
 
 With no tool in hand, click a building or slip to see how it earns.
 
@@ -40,7 +41,7 @@ With no tool in hand, click a building or slip to see how it earns.
 
 - Guests need a Clubhouse to arrive. They walk to golf, food, shops, leisure and rooms, pay, and leave a rating that sets how many come next
 - A day lasts two minutes at normal speed. Buildings and mown grounds cost money every day
-- **Staff & Finances** (Office on a phone) holds goals, staff, the daily books, loans, prices, the club and the report
+- **Staff & Finances** (Office on a phone or tablet) holds goals, staff, the daily books, loans, prices, the club and the report
 - **Club** sets member dues and advertising. Members join and leave over several days. Advertising builds awareness slowly, and it fades when you stop
 - **Report** shows the value of the estate, margin, income per guest and per room, and the profit and payback of every venue
 - The week and the season change demand. Weekends are busiest. Summer suits holidays and golf, and autumn suits hunting
@@ -99,7 +100,7 @@ All sound is synthesised in the browser. It starts with the first click, and the
 | One | Use the selected tool. With no tool, move the map | Set the aim |
 | Two | Move the map, pinch to zoom | Move the map, pinch to zoom |
 
-On an iPhone, **Share > Add to Home Screen** opens the game full screen.
+The **Full screen** button is in the top bar, or in the menu on a phone. An iPhone allows full screen only from the Home Screen, so there the button shows how to use **Share > Add to Home Screen**. The Home Screen game keeps its own resorts, so export any you want to bring along.
 
 ## Saving
 
