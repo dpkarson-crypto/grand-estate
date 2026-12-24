@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { AgentManager } from './AgentManager'
 import { CourseManager, tilesIn } from './CourseManager'
 import { EconomyManager, newEconomy } from './EconomyManager'
-import { layPaths, proposePaths, stopAt } from './PathPlanner'
+import { layPaths, proposePaths, stopAt, viewsOver } from './PathPlanner'
 import { canScatter, scatterOver } from './Scatter'
 import type { Density } from './Scatter'
 import { TerrainManager } from './TerrainManager'
@@ -68,6 +68,21 @@ describe('auto-connect', () => {
         for (const o of places) expect(touches(course, net, o), `${o.type} ${turn}`).toBe(true)
       }
     }
+  })
+
+  it('takes the scenic way past water and round trees, without wandering far', () => {
+    const { terrain, course, put } = setup()
+    put('clubhouse', 80, 60)
+    put('cottage', 80, 110)
+    for (let z = 74; z < 96; z++) for (let x = 90; x < 110; x++) terrain.heights[z * (GRID + 1) + x] = -1
+    for (let x = 74; x < 86; x += 2) for (let z = 80; z < 92; z += 2) course.place('oak', { x, z })
+    const scenic = proposePaths(terrain, course, Surface.Path, undefined, undefined, 'scenic')
+    const direct = proposePaths(terrain, course, Surface.Path, undefined, undefined, 'direct')
+    const views = viewsOver(terrain, course)
+    const seen = (tiles: Tile[]) => tiles.reduce((sum, t) => sum + views[t.z * GRID + t.x], 0) / tiles.length
+    expect(scenic.cleared).toBe(0)
+    expect(seen(scenic.tiles)).toBeGreaterThan(seen(direct.tiles))
+    expect(scenic.tiles.length).toBeLessThan(direct.tiles.length * 1.6)
   })
 
   it('shares branches instead of running a path to each place from the Clubhouse', () => {

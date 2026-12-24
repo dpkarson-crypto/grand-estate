@@ -31,7 +31,9 @@ npm run dev
 
 Buildings, slips and docks wait for you to press **Build**. Until then you can move, turn or cancel them, and nothing is paid. Land, paint, piers, trees and flowers go down as you drag.
 
-**Auto-Connect** (Paint and Resort tabs) works out the cheapest sensible paths from the Clubhouse to every building and pier, and shows them in yellow with the price. Choose a walkway, a cart path or a two-tile Estate Road, then press Build. Click one building or spot first to connect only that. Routes start at front doors, share branches, reuse what is already paved, and go round water, cliffs, buildings and golf turf where they can. New buildings offer the same thing with **Connect with a path**.
+**Auto-Connect** (Paint and Resort tabs) works out the best paths from the Clubhouse to every building and pier, and shows them in yellow with the price. **Scenic**, the usual choice, curves past water, trees, flowers and greens and goes round trees. **Direct** is the cheapest way. Choose a walkway, a cart path or a two-tile Estate Road, then press Build. Click one building or spot first to connect only that. Routes start at front doors, share branches, reuse what is already paved, and go round water, cliffs, buildings and golf turf where they can. New buildings offer the same thing with **Connect with a path**.
+
+**Vehicles** use Estate Roads. Guests drive in from an Entrance Gate on the road, or from the edge of the map if the road runs that far, and are dropped at the Clubhouse or a hotel. Once three places share a road, a shuttle links them and picks up guests who have a long walk.
 
 **Scatter** (Nature tab) plants an area as you drag. Pick a mix (woodland, shrub, meadow, rock garden or garden decor) or any one plant, then Sparse, Normal or Dense. **One** goes back to planting one at a time. Paths, piers, fairways, greens, bunkers and buildings are kept clear.
 
@@ -151,6 +153,7 @@ People, trees, water and materials are drawn with photo textures and real daylig
 | `types.ts` | Shared types and tuning tables for surfaces, objects and clubs |
 | `TerrainManager.ts` | Heightmap, sculpting, slope limit and painted surfaces |
 | `PathPlanner.ts` | Auto-Connect: which paths to propose, and laying them |
+| `Traffic.ts`, `VehicleRenderer.ts` | Guest cars and shuttles, and how they are drawn |
 | `Scatter.ts` | What to plant over an area, and how densely |
 | `Landforms.ts`, `noise.ts` | The five kinds of land: shape, climate, colors, trees and demand |
 | `CourseManager.ts` | Placed objects, placement rules and golf holes |

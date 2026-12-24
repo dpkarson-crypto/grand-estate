@@ -12,6 +12,8 @@ export const FAR_SIZE = (GRID + FAR_REACH * 2) / FAR_STEP + 1
 
 export interface TerrainUniforms {
   uSurface: { value: THREE.Texture }
+  /** Where walkways, cart paths and roads run, in red, green and blue. */
+  uPaved: { value: THREE.Texture }
   uPalette: { value: THREE.Color[] }
   uGrid: { value: number }
   uWild: { value: number }
@@ -40,11 +42,23 @@ export function terrainMaterial(uniforms: TerrainUniforms): THREE.MeshLambertMat
         '#include <common>',
         /* glsl */ `#include <common>
 varying vec3 vGround; varying vec3 vUp;
-uniform sampler2D uSurface; uniform vec3 uPalette[${Object.keys(SURFACES).length}]; uniform float uGrid;
+uniform sampler2D uSurface; uniform sampler2D uPaved; uniform vec3 uPalette[${Object.keys(SURFACES).length}]; uniform float uGrid;
 uniform int uWild; uniform float uSnow; uniform float uStrata; uniform vec3 uCliff;
 ${NOISE}
 ${PHOTO_PARS}
 float relief;
+/** Paving blurred over a few tiles with a cubic curve, so bends drawn on square tiles come out round. */
+vec3 pavingAt(vec2 p) {
+  vec2 q = p - 0.5; vec2 i = floor(q); vec2 f = q - i;
+  vec2 f2 = f * f, f3 = f2 * f;
+  vec2 w0 = (1.0 - 3.0 * f + 3.0 * f2 - f3) / 6.0, w1 = (4.0 - 6.0 * f2 + 3.0 * f3) / 6.0, w3 = f3 / 6.0;
+  vec2 g0 = w0 + w1, g1 = 1.0 - g0;
+  vec2 a = (i - 0.5 + w1 / g0) / ${GRID}.0, b = (i + 1.5 + w3 / g1) / ${GRID}.0;
+  vec3 v = (texture2D(uPaved, a).rgb * g0.x + texture2D(uPaved, vec2(b.x, a.y)).rgb * g1.x) * g0.y + (texture2D(uPaved, vec2(a.x, b.y)).rgb * g0.x + texture2D(uPaved, b).rgb * g1.x) * g1.y;
+  // Only a road carries on past the edge of the map, into the country.
+  vec2 out2 = max(-p, p - ${GRID}.0); float past = max(out2.x, out2.y);
+  return v * vec3(vec2(step(past, 0.0)), 1.0 - smoothstep(30.0, 60.0, past)) * step(min(out2.x, out2.y), 0.0);
+}
 int surfaceOf(ivec2 t) {
   if (t.x < 0 || t.y < 0 || t.x >= ${GRID} || t.y >= ${GRID}) return uWild;
   return int(texelFetch(uSurface, clamp(t, 0, ${GRID - 1}), 0).r * 255.0 + 0.5);
@@ -86,16 +100,12 @@ vec3 surfaceColor(vec2 p, float h, float steep, float broad, float patchy, inout
     kind.x += 0.22;
   } else if (s == 4 || s == 5) {
     kind.y += 1.0;
-  } else if (s == 6) {
-    kind.z += 1.0;
   } else if (s == 9) {
     // Pale where the wind has laid sand, darker where the ground is stony.
     c *= mix(0.86, 1.13, broad);
     c = mix(c, c * vec3(1.16, 1.13, 1.05), patchy);
     c = mix(c, uPalette[5], smoothstep(0.36, 0.08, h + (broad - 0.5) * 0.2));
     kind.y += 1.0; wild += 1.0;
-  } else if (s == 8 || s == 10) {
-    kind.w += 1.0;
   }
   // Wet sand at the waterline, then a darker bed below it.
   c = mix(c, uPalette[5] * vec3(0.55, 0.56, 0.54), smoothstep(0.07, -0.06, h));
@@ -117,6 +127,18 @@ vec3 surfaceColor(vec2 p, float h, float steep, float broad, float patchy, inout
   vec3 c = surfaceColor(q + dx + dy * 0.5, h, steep, broad, patchy, kind, wild) + surfaceColor(q - dx - dy * 0.5, h, steep, broad, patchy, kind, wild)
     + surfaceColor(q + dy - dx * 0.5, h, steep, broad, patchy, kind, wild) + surfaceColor(q - dy + dx * 0.5, h, steep, broad, patchy, kind, wild);
   c *= 0.25; kind *= 0.25; wild *= 0.25;
+  vec3 pave = pavingAt(p + (q - p) * 0.45);
+  float laid = pave.r + pave.g + pave.b;
+  float soft = clamp(fwidth(laid), 0.012, 0.3);
+  float cover = smoothstep(0.38 - soft, 0.38 + soft, laid) * smoothstep(0.0, 0.05, h);
+  if (cover > 0.0) {
+    pave /= max(laid, 0.001);
+    vec3 top = uPalette[6] * pave.r + uPalette[8] * pave.g + uPalette[10] * pave.b;
+    // A worn, slightly darker edge where paving meets the grass.
+    c = mix(c, top * mix(0.8, 1.0, smoothstep(0.38, 0.47, laid)), cover);
+    kind = mix(kind, vec4(0.0, 0.0, pave.r, pave.g + pave.b), cover);
+    wild *= 1.0 - cover;
+  }
   // Two sizes of the same photo, turned against each other, hide the repeat.
   vec2 r = mat2(0.8, 0.6, -0.6, 0.8) * p;
   vec3 turf = photo(${layer('grass')}, p * 0.62) * 0.6 + photo(${layer('grass')}, r * 0.23) * 0.4;

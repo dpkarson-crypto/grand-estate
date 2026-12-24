@@ -2,6 +2,7 @@ import { tilesIn } from './CourseManager'
 import type { CourseManager } from './CourseManager'
 import { surfaceCost } from './EconomyManager'
 import { Heap } from './Heap'
+import { noise } from './noise'
 import type { TerrainManager } from './TerrainManager'
 import { GRID, OBJECT_DEFS, Surface, isPaved } from './types'
 import type { ObjectType, PlacedObject, Tile, TileRect, Turn } from './types'
@@ -9,6 +10,9 @@ import type { ObjectType, PlacedObject, Tile, TileRect, Turn } from './types'
 /** Works out where paths and roads should run so that every place can be reached from the Clubhouse. */
 
 export type Paving = typeof Surface.Path | typeof Surface.CartPath | typeof Surface.Road
+
+/** Scenic routes curve past the best views. Direct ones are the cheapest. */
+export type RouteStyle = 'scenic' | 'direct'
 
 /** Something a path can lead to: a building with a front door, or a bare spot. */
 export interface Stop {
@@ -32,6 +36,7 @@ export interface PathProposal {
 }
 
 const STEPS: [number, number][] = [[0, 1], [-1, 0], [0, -1], [1, 0]]
+const ALL_WAYS: [number, number][] = [...STEPS, [1, 1], [-1, 1], [-1, -1], [1, -1]]
 /** Steeper than this across one tile and nobody can walk it. */
 const TOO_STEEP = 1.15
 const CELLS = GRID * GRID
@@ -87,13 +92,83 @@ function pieces(terrain: TerrainManager): { label: Int32Array; tiles: number[][]
   return { label, tiles }
 }
 
+/** What there is to look at from each tile, from 0 to 1: water, trees, flowers, fountains and golf greens. */
+export function viewsOver(terrain: TerrainManager, course: CourseManager): Float32Array {
+  const views = new Float32Array(CELLS)
+  const add = (x: number, z: number, reach: number, worth: number) => {
+    for (let dz = -reach; dz <= reach; dz++) for (let dx = -reach; dx <= reach; dx++) {
+      if (inMap(x + dx, z + dz)) views[(z + dz) * GRID + x + dx] += worth * Math.max(0, 1 - Math.hypot(dx, dz) / (reach + 1))
+    }
+  }
+  for (const o of course.objects.values()) {
+    const { scenery } = OBJECT_DEFS[o.type]
+    if (!scenery) continue
+    const c = course.centerOf(o)
+    // Woods count for less per tree, or every path would head for the forest.
+    add(Math.floor(c.x), Math.floor(c.z), 3, Math.min(1, scenery * 0.14))
+  }
+  for (let i = 0; i < CELLS; i++) {
+    const { x, z } = at(i)
+    const s = terrain.surfaces[i]
+    if (s === Surface.Green) add(x, z, 4, 0.06)
+    // Only the water's edge, seen from a few steps back.
+    else if (terrain.depthOf(x, z) > 0 && STEPS.some(([dx, dz]) => inMap(x + dx, z + dz) && terrain.depthOf(x + dx, z + dz) < 0)) add(x, z, 4, 0.2)
+  }
+  for (let i = 0; i < CELLS; i++) views[i] = Math.min(1, views[i])
+  return views
+}
+
+/** Pull a run of points into an even curve. The ends stay where they are. */
+export function smoothLine(points: { x: number; z: number }[], reach: number): { x: number; z: number }[] {
+  const last = points.length - 1
+  return points.map((p, i) => {
+    const r = Math.min(reach, i, last - i)
+    if (!r) return p
+    let [x, z, sum] = [0, 0, 0]
+    for (let k = -r; k <= r; k++) {
+      const w = r + 1 - Math.abs(k)
+      x += points[i + k].x * w
+      z += points[i + k].z * w
+      sum += w
+    }
+    return { x: x / sum, z: z / sum }
+  })
+}
+
+/** Tiles under a line, each sharing an edge with the next. */
+function tilesUnder(line: { x: number; z: number }[]): number[] {
+  const out: number[] = []
+  const push = (x: number, z: number) => {
+    const i = z * GRID + x
+    if (out[out.length - 1] !== i) out.push(i)
+  }
+  line.forEach((p, k) => {
+    const q = line[k + 1] ?? p
+    for (let s = 0; s < 4; s++) {
+      const [fx, fz] = [p.x + ((q.x - p.x) * s) / 4 + 0.5, p.z + ((q.z - p.z) * s) / 4 + 0.5]
+      const [x, z] = [Math.floor(fx), Math.floor(fz)]
+      if (out.length) {
+        const { x: px, z: pz } = at(out[out.length - 1])
+        // Across a corner, step through whichever tile the line passes nearer.
+        if (px !== x && pz !== z) push(...((Math.abs(fx - px - 0.5) > Math.abs(fz - pz - 0.5) ? [x, pz] : [px, z]) as [number, number]))
+      }
+      push(x, z)
+    }
+  })
+  return out
+}
+
 /**
- * The cheapest sensible network. It grows out from the Clubhouse and always joins the nearest place next,
+ * The best sensible network. It grows out from the Clubhouse and always joins the nearest place next,
  * so branches share what is already there. Routes favour existing paths, front doors, gentle ground and
  * straight runs, and keep off greens, bunkers and fairways.
+ * A scenic one pays a little more to pass trees, flowers, water and greens, goes round plants instead of
+ * through them, and is drawn as smooth curves.
  * With `only`, just that place is joined to the network. `planned` is a building that is not there yet.
  */
-export function proposePaths(terrain: TerrainManager, course: CourseManager, paving: Paving, only?: Stop, planned?: TileRect): PathProposal {
+export function proposePaths(terrain: TerrainManager, course: CourseManager, paving: Paving, only?: Stop, planned?: TileRect, style: RouteStyle = 'scenic'): PathProposal {
+  const scenic = style === 'scenic'
+  const views = scenic ? viewsOver(terrain, course) : null
   const solid = new Set(planned ? [...tilesIn(planned)].map(ti) : [])
   const costOf = (i: number): number => {
     const { x, z } = at(i)
@@ -107,7 +182,13 @@ export function proposePaths(terrain: TerrainManager, course: CourseManager, pav
     const drop = Math.max(...corners) - Math.min(...corners)
     if (drop > TOO_STEEP) return Infinity
     const turf = s === Surface.Green || s === Surface.Bunker ? 14 : s === Surface.Fairway ? 5 : 0
-    return 1 + turf + drop * 2.5 + (o ? 2 + OBJECT_DEFS[o.type].cost / 400 : 0)
+    if (!views) return 1 + turf + drop * 2.5 + (o ? 2 + OBJECT_DEFS[o.type].cost / 400 : 0)
+    // Room to breathe beside walls, and a slow drift from side to side where there is nothing to look at.
+    const crowded = STEPS.some(([dx, dz]) => {
+      const n = inMap(x + dx, z + dz) ? course.objectAt({ x: x + dx, z: z + dz }) : null
+      return solid.has(i + dz * GRID + dx) || (n && OBJECT_DEFS[n.type].height > 0 && OBJECT_DEFS[n.type].protected)
+    })
+    return 1.1 + turf * 1.4 + drop * 4 + (o ? 7 + OBJECT_DEFS[o.type].cost / 200 : 0) + (crowded ? 0.7 : 0) - views[i] * 0.5 + (noise(x / 11, z / 11, 91) - 0.5) * 0.9
   }
   const costs = new Float32Array(CELLS).fill(-1)
   const cost = (i: number) => (costs[i] < 0 ? (costs[i] = costOf(i)) : costs[i])
@@ -158,14 +239,40 @@ export function proposePaths(terrain: TerrainManager, course: CourseManager, pav
 
   let rooted = paved.length > 0
 
+  /** Ground a curve may cross. The route itself may use more, where there was no other way. */
+  const open = (i: number) => cost(i) < 4.5
+  /** Redraw new stretches of a route as curves, keeping off anything the route went round. */
+  const curved = (steps: number[]): number[] => {
+    const out: number[] = []
+    for (let a = 0; a < steps.length; ) {
+      let b = a
+      while (b < steps.length && !!label[steps[b]] === !!label[steps[a]]) b++
+      const run = steps.slice(a, b)
+      const line = run.map(at)
+      const own = new Set(run)
+      const tries = label[steps[a]] ? [0] : [7, 4, 2, 0]
+      for (const reach of tries) {
+        // Twice over rounds off what is left of the corners.
+        const tiles = tilesUnder(reach ? smoothLine(smoothLine(line, reach), reach) : line)
+        if (reach && !tiles.every((i) => own.has(i) || open(i))) continue
+        out.push(...tiles)
+        break
+      }
+      a = b
+    }
+    // Where two stretches meet at a corner, fill it in.
+    return tilesUnder(out.map(at)).filter((i, k, all) => all.indexOf(i) === k && cost(i) < Infinity)
+  }
+
   while (heap.size && left) {
     const [far, i] = heap.pop()
     if (i >= CELLS) {
       const g = i - CELLS
       if (reached[g] || far > best[g] + 1e-4) continue
       // Lay the route, then carry on growing from it.
-      const steps: number[] = []
+      let steps: number[] = []
       for (let n = via[g]; n >= 0; n = from[n]) steps.push(n)
+      if (scenic) steps = curved(steps)
       if (!rooted) {
         // Until now a path could leave the Clubhouse by any side. From here on, everything joins the first one.
         rooted = true
@@ -193,13 +300,15 @@ export function proposePaths(terrain: TerrainManager, course: CourseManager, pav
       heap.push(best[g], CELLS + g)
     }
     const { x, z } = at(i)
-    for (const [dx, dz] of STEPS) {
+    for (const [dx, dz] of scenic ? ALL_WAYS : STEPS) {
       if (!inMap(x + dx, z + dz)) continue
       const n = i + dz * GRID + dx
       const c = cost(n)
       if (c === Infinity) continue
-      const bend = from[i] >= 0 && i - from[i] !== n - i ? 0.2 : 0
-      const next = far + c + bend
+      const across = dx !== 0 && dz !== 0
+      if (across && (cost(i + dx) === Infinity || cost(i + dz * GRID) === Infinity)) continue
+      const bend = from[i] >= 0 && i - from[i] !== n - i ? (scenic ? 0.12 : 0.2) : 0
+      const next = far + c * (across ? 1.414 : 1) + bend
       if (next >= dist[n] - 1e-4) continue
       dist[n] = next
       from[n] = i

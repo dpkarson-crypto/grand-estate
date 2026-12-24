@@ -26,8 +26,9 @@ import { GolfRound } from './GolfRound'
 import type { RoundPhase } from './GolfRound'
 import { TerrainManager } from './TerrainManager'
 import { CLUB_ORDER, GRID, OBJECT_DEFS, ROLES, Surface, isCourt, isLodging, isSlip, isTree } from './types'
+import { Traffic } from './Traffic'
 import { layPaths, proposePaths, stopAt, wantsPath } from './PathPlanner'
-import type { PathProposal, Paving, Stop } from './PathPlanner'
+import type { PathProposal, Paving, RouteStyle, Stop } from './PathPlanner'
 import { canScatter, scatterOver } from './Scatter'
 import type { Density, Mix } from './Scatter'
 import type { BrushSize, Category, ClubId, Hole, ObjectType, PlacedObject, Result, Role, Tile, TileRect, Tool, Turn } from './types'
@@ -223,6 +224,7 @@ export interface PlanView {
   link: { on: boolean; cost: number } | null
   /** What the auto-connect tool would pave with, or null for other tools. */
   paving: Paving | null
+  style: RouteStyle
   /** Only one place is being connected. */
   single: boolean
   /** Why it cannot be built here, or null. */
@@ -298,6 +300,7 @@ export class GameEngine {
   readonly economy = new EconomyManager()
   readonly marina: MarinaManager
   readonly agents: AgentManager
+  readonly traffic: Traffic
   readonly staff: StaffManager
   readonly events: EventManager
   readonly preserve: PreserveManager
@@ -338,6 +341,7 @@ export class GameEngine {
   /** Offer a path with each new building. */
   private linking = true
   private paving: Paving = Surface.Path
+  private style: RouteStyle = 'scenic'
   private proposed: { key: string; paths: PathProposal } | null = null
   private notice: GameView['notice'] = null
   private noticeTimer = 0
@@ -372,6 +376,7 @@ export class GameEngine {
     this.course = new CourseManager(this.terrain)
     this.marina = new MarinaManager(this.terrain, this.course, this.economy)
     this.agents = new AgentManager(this.terrain, this.course, this.economy)
+    this.traffic = new Traffic(this.terrain, this.course, this.economy, this.agents)
     this.staff = new StaffManager(this.course, this.economy, this.agents, this.marina)
     this.events = new EventManager(this.course, this.economy, this.agents, this.staff)
     this.preserve = new PreserveManager(this.terrain, this.course, this.economy)
@@ -565,6 +570,11 @@ export class GameEngine {
     this.publish()
   }
 
+  setStyle(style: RouteStyle): void {
+    this.style = style
+    this.publish()
+  }
+
   toggleLink(): void {
     this.linking = !this.linking
     this.publish()
@@ -581,8 +591,8 @@ export class GameEngine {
   private proposal(only?: Stop, planned?: TileRect): PathProposal {
     const { terrain, course } = this
     const paving = planned ? Surface.Path : this.paving
-    const key = JSON.stringify([course.version, terrain.surfaceVersion, terrain.heightVersion, paving, only, !!planned])
-    if (this.proposed?.key !== key) this.proposed = { key, paths: proposePaths(terrain, course, paving, only, planned) }
+    const key = JSON.stringify([course.version, terrain.surfaceVersion, terrain.heightVersion, paving, only, !!planned, this.style])
+    if (this.proposed?.key !== key) this.proposed = { key, paths: proposePaths(terrain, course, paving, only, planned, this.style) }
     return this.proposed.paths
   }
 
@@ -688,7 +698,7 @@ export class GameEngine {
       const extras = [`${tiles.length} ${tiles.length === 1 ? 'tile' : 'tiles'}`, cleared && `clears ${cleared} ${cleared === 1 ? 'plant' : 'plants'}`, joined && cutOff && `${cutOff} cannot be reached`].filter(Boolean)
       return {
         title: single ? 'Connect this place?' : joined ? `Connect ${joined} ${joined === 1 ? 'place' : 'places'}?` : 'Auto-connect', note: `${extras.join(', ')}. ${money(cash - cost)} left after paying`,
-        hint: 'Click one place or spot to connect only that.', cost, cash, turns: false, link: null, paving: this.paving, single, block,
+        hint: 'Click one place or spot to connect only that.', cost, cash, turns: false, link: null, paving: this.paving, style: this.style, single, block,
       }
     }
     const site = this.plan && this.siteAt(this.plan)
@@ -698,7 +708,7 @@ export class GameEngine {
     const time = hours <= 0 ? 'Opens at once' : hours < 24 ? `${Math.round(hours)} hours to build` : `${Math.round((hours / 24) * 10) / 10} days to build`
     return {
       title: `Build ${site.name} here?`, note: `${time}. ${money(cash - cost)} left after paying`, hint: 'Click another spot to move it. Nothing is paid until you press Build.',
-      cost, cash, turns: site.turns, link: link && { on: link.on, cost: link.cost }, paving: null, single: false, block: site.block,
+      cost, cash, turns: site.turns, link: link && { on: link.on, cost: link.cost }, paving: null, style: this.style, single: false, block: site.block,
     }
   }
 
@@ -1245,6 +1255,7 @@ export class GameEngine {
       sail: this.sail && { boat: this.sail.boat, slipId: this.sail.slipId, flogging: this.sail.boat.efficiency < 0.12 },
       guests: this.agents.guests,
       staff: this.staff.members,
+      vehicles: this.traffic.vehicles,
       rallies: this.agents.rallies.values(),
       animals: this.preserve.animals,
       hour: this.economy.hour,
@@ -1280,6 +1291,7 @@ export class GameEngine {
     for (let left = dt * this.speed; left > 1e-6; left -= MAX_STEP_SECONDS) {
       const step = Math.min(left, MAX_STEP_SECONDS)
       this.agents.step(step)
+      this.traffic.step(step)
       this.staff.step(step)
       this.marina.step(step)
       if (!hunting) this.preserve.step(step, people)
@@ -2058,6 +2070,7 @@ export class GameEngine {
   /** Clear guests and boats when the course under them is replaced. */
   private resetLife(): void {
     this.agents.reset()
+    this.traffic.reset()
     this.preserve.reset()
     this.staff.reset()
     this.marina.reset()

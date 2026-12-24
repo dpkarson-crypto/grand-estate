@@ -305,6 +305,8 @@ export interface Guest extends Person {
   thought: { text: string; tone: Tone; age: number } | null
   sceneryJoy: number
   guided: boolean
+  /** Riding the shuttle, which moves them until they get off. */
+  aboard?: boolean
 }
 
 export interface PlaceStats {
@@ -395,6 +397,10 @@ export class AgentManager {
   private readonly random: () => number
   private nextId = 1
   private arrivals = 0
+  /** Offers a new guest a car. True means one is bringing them. */
+  onArrive: ((kind: Archetype) => boolean) | null = null
+  /** Guests in cars who have not stepped out yet. */
+  enRoute = 0
   private ratings = new Map<number, HoleRating>()
   private scenery = new Uint8Array(GRID * GRID)
   private strolls: Tile[] = []
@@ -554,7 +560,7 @@ export class AgentManager {
       this.arrivals += (this.demandPerDay * dt * (24 / 14)) / DAY_SECONDS
       while (this.arrivals >= 1) {
         this.arrivals--
-        if (this.guests.length < MAX_GUESTS) this.arrive(this.pickKind(demand))
+        if (this.guests.length + this.enRoute < MAX_GUESTS) this.arrive(this.pickKind(demand))
       }
     }
     this.stepRallies(dt)
@@ -632,9 +638,14 @@ export class AgentManager {
 
   private arrive(kind: Archetype): void {
     const door = this.entrance()
-    if (!door) return
+    if (!door || this.onArrive?.(kind)) return
     const p = toWorld(door, (this.random() - 0.5) * 0.8, door.type === 'gate' ? 0 : 1.2)
     this.admit(kind, p.x, p.z, -1)
+  }
+
+  /** Let a guest out of a car. */
+  admitAt(kind: Archetype, x: number, z: number): Guest | null {
+    return this.guests.length < MAX_GUESTS ? this.admit(kind, x, z, -1) : null
   }
 
   /** Yachting guests step ashore from a boat that has just tied up. */
@@ -763,6 +774,7 @@ export class AgentManager {
   // ---- Living ----
 
   private update(g: Guest, dt: number): void {
+    if (g.aboard) return
     g.timer -= dt
     g.moving = false
     if (g.thought && (g.thought.age += dt) > 4) g.thought = null

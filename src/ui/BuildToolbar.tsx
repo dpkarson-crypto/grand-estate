@@ -16,6 +16,7 @@ import { placeOf, topLevel } from '../game/levels'
 import { COMPLETE, effectText } from '../game/Services'
 import { OBJECT_DEFS, SURFACES, Surface } from '../game/types'
 import type { BrushSize, GroundRule, ObjectType, SculptOp, Tool } from '../game/types'
+import { Strip } from './Strip'
 import { ICONS } from './buildingIcons'
 import { money } from './format'
 import { TOUCH, useMediaQuery } from './useMediaQuery'
@@ -75,7 +76,7 @@ const CORE_ITEMS: Record<Category, Item[]> = {
     mix('woods', Trees), mix('shrubs', Leaf), mix('meadow', Flower2), mix('rocks', Mountain), mix('garden', Sparkles), place('pine', TreePine), place('oak', TreeDeciduous), place('palm', TreePalm), place('cactus', CactusIcon),
     place('shrub', Leaf), place('grasses', Wheat), place('boulder', Gem), place('wildflowers', Flower2), place('flowers', Flower2), place('topiary', TreeDeciduous), place('urn', FlowerIcon), place('bench', Armchair), place('lantern', LampFloor), place('statue', PersonStanding), place('fountain', Droplets), BULLDOZE,
   ],
-  golf: [place('tee', RectangleHorizontal), place('pin', Flag), place('pine', TreePine), place('palm', TreePalm), place('oak', TreeDeciduous), BULLDOZE],
+  golf: [place('tee', RectangleHorizontal), place('pin', Flag), BULLDOZE],
   resort: [
     CONNECT, paint(Surface.Path), paint(Surface.CartPath), paint(Surface.Road), place('gate', DoorOpen), place('clubhouse', Building2), place('restaurant', Utensils), place('hotel', Hotel), place('villa', House),
     place('proshop', ShoppingBag), place('shed', Warehouse), place('cottage', BedDouble), place('beachbar', Martini), place('pool', WavesLadder), place('spa', Bath), BULLDOZE,
@@ -93,7 +94,7 @@ const CORE_ITEMS: Record<Category, Item[]> = {
     place('cabana', Umbrella), place('volleyball', Volleyball), place('watershack', Waves), place('slalom', Spline), place('ramp', TriangleRight), { ...paint(Surface.Beach) }, BULLDOZE,
   ],
   hunting: [
-    place('lodge', Tent), place('treestand', Trees), place('duckblind', Bird), place('clays', Crosshair), place('feeder', Wheat), place('pine', TreePine), place('oak', TreeDeciduous), BULLDOZE,
+    place('lodge', Tent), place('treestand', Trees), place('duckblind', Bird), place('clays', Crosshair), place('feeder', Wheat), BULLDOZE,
   ],
   farm: [place('garden', Carrot), place('vineyard', Grape), place('winery', Wine), place('laundry', Shirt), place('storehouse', Warehouse), BULLDOZE],
 }
@@ -141,13 +142,13 @@ const HINTS: Record<Category, string> = {
   sculpt: 'Hold to keep shaping. Land below sea level floods.',
   paint: 'Drag to paint. Guests walk faster and happier on Path.',
   nature: 'Pick a mix to scatter it, or a single plant. Drag to cover an area.',
-  golf: 'A yellow outline fits and a red one does not. Drag to plant trees.',
+  golf: 'A yellow outline fits and a red one does not. Trees and flowers are in the Nature tab.',
   resort: 'Start with a Clubhouse. Click a building later to see how it earns and set its price.',
   marina: 'Start a pier from the shore, then attach slips to it.',
   racket: 'Courts need level ground. Use Flatten Land first.',
   beach: 'Most of this goes on or near the sand. Paint Beach Sand on low ground if there is none.',
   farm: 'Make your own supplies, or buy them in. See Supplies in Staff & Finances.',
-  hunting: 'Animals live where trees are thick, water is close and feeders are full.',
+  hunting: 'Animals live where trees are thick, water is close and feeders are full. Plant woods from the Nature tab.',
 }
 
 const NOTES: Partial<Record<ObjectType, string>> = {
@@ -185,6 +186,8 @@ const NOTES: Partial<Record<ObjectType, string>> = {
   feeder: 'Draws game. A Hunting Guide keeps it full.',
 }
 
+const ROAD_NOTE = 'Make roads two tiles wide. Guests drive in from an Entrance Gate on the road, or from the edge of the map, and a shuttle runs once 3 places share a road.'
+
 function DensityButton({ name, on, onClick }: { name: string; on: boolean; onClick: () => void }) {
   return (
     <button type="button" aria-pressed={on} onClick={onClick} className={`rounded-lg px-2.5 py-1 text-sm font-medium compact:h-9 compact:px-2 ${on ? 'bg-gold' : 'bg-parchment hover:brightness-95'}`}>
@@ -209,7 +212,7 @@ export function BuildToolbar({ engine, view }: { engine: GameEngine; view: GameV
   const mixing = view.tool?.kind === 'scatter'
   const plants = mixing || (view.tool?.kind === 'place' && canScatter(view.tool.object))
   const density = view.density ?? (mixing ? 'normal' : null)
-  const note = view.tool?.kind === 'scatter' ? `${MIXES[view.tool.mix].note} Drag to cover an area. Going over it again adds nothing until you pick a higher density.` : view.tool?.kind === 'place' ? noteOn(view.tool.object) : undefined
+  const note = view.tool?.kind === 'scatter' ? `${MIXES[view.tool.mix].note} Drag to cover an area. Going over it again adds nothing until you pick a higher density.` : view.tool?.kind === 'paint' && view.tool.surface === Surface.Road ? ROAD_NOTE : view.tool?.kind === 'place' ? noteOn(view.tool.object) : undefined
   const dept = category === 'sculpt' || category === 'paint' || category === 'nature' ? null : category
   const parts = dept ? view.estate.depts[dept] : []
   const progress = dept && !view.tool
@@ -219,21 +222,22 @@ export function BuildToolbar({ engine, view }: { engine: GameEngine; view: GameV
     : null
   const hint = view.tool ? (note ?? HINTS[category]) + (touch ? ' Two fingers move the map.' : '') : (progress ?? look)
   const Fold = open ? ChevronDown : ChevronUp
-  const single = (view.tool?.kind === 'place' && !(plants && density)) || view.tool?.kind === 'tdock'
+  /** Tools that cover an area. With nothing picked, only the tabs made of such tools show the sizes. */
+  const brushes = view.tool ? view.tool.kind !== 'tdock' && view.tool.kind !== 'connect' && (view.tool.kind !== 'place' || (plants && density !== null)) : dept === null
   const turns = view.tool?.kind === 'tdock' || (view.tool?.kind === 'place' && OBJECT_DEFS[view.tool.object].size[0] > 1)
   const depthTool = (view.tool?.kind === 'place' && OBJECT_DEFS[view.tool.object].marina) || (view.tool?.kind === 'sculpt' && view.tool.op === 'dredge')
 
   return (
     <section aria-label="Build tools" className="panel max-w-full min-w-0 p-2.5 compact:p-1.5">
-      <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-1 short:flex-nowrap short:gap-x-2">
-        <div className="flex max-w-full gap-1 overflow-x-auto short:min-w-0" role="group" aria-label="Tool category">
+      <Strip label="tool categories" className="gap-1">
           {CATEGORIES.map(({ id, name, short, icon: Icon }) => (
             <button
               key={id}
               type="button"
               aria-label={name}
               aria-expanded={category === id && open}
-              onClick={() => {
+              onClick={(e) => {
+                e.currentTarget.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'smooth' })
                 // Pressing the open tab folds the tools away and keeps the current one.
                 if (id === category) return setOpen(!open)
                 setCategory(id)
@@ -249,16 +253,17 @@ export function BuildToolbar({ engine, view }: { engine: GameEngine; view: GameV
               {category === id && <Fold size={15} aria-hidden="true" />}
             </button>
           ))}
-        </div>
-        <div className="flex shrink-0 flex-wrap items-center gap-1.5 compact:max-w-full compact:shrink">
+      </Strip>
+      <div className="mt-1.5 compact:mt-1">
+        <Strip label="options" className="gap-1.5 px-1">
           {plants && (
-            <div className="flex items-center gap-1" role="group" aria-label="Density">
+            <div className="flex shrink-0 items-center gap-1" role="group" aria-label="Density">
               {!mixing && <DensityButton name="One" on={density === null} onClick={() => engine.setDensity(null)} />}
               {DENSITIES.map(({ id, name }) => <DensityButton key={id} name={name} on={density === id} onClick={() => engine.setDensity(id)} />)}
             </div>
           )}
-          {!single && (
-            <div className="flex items-center gap-1" role="group" aria-label="Brush size">
+          {brushes && (
+            <div className="flex shrink-0 items-center gap-1" role="group" aria-label="Brush size">
               <span className="mr-1 text-sm compact:hidden">Brush</span>
               {BRUSHES.map((size, i) => (
                 <button
@@ -275,9 +280,32 @@ export function BuildToolbar({ engine, view }: { engine: GameEngine; view: GameV
             </div>
           )}
           {turns && (
-            <button type="button" title="Shortcut: R" onClick={() => engine.turnBuilding()} className="flex items-center gap-1 rounded-lg bg-parchment px-2.5 py-1 text-sm font-medium hover:brightness-95 compact:h-9">
+            <button type="button" title="Shortcut: R" onClick={() => engine.turnBuilding()} className="flex shrink-0 items-center gap-1 rounded-lg bg-parchment px-2.5 py-1 text-sm font-medium hover:brightness-95 compact:h-9">
               <RotateCw size={15} /> Turn
             </button>
+          )}
+          {open && dept && (
+            <div className="flex shrink-0 gap-1" role="group" aria-label={`Kinds of ${DEPT_NAMES[dept]} building`}>
+          {SIDES.map(({ id, name }) => {
+            const count = id === 'all' ? ITEMS[category].length : ITEMS[category].filter((i) => sideOf(i) === id).length
+            const done = parts.includes(id as Part)
+            return count > 0 && (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={side === id}
+                onClick={(e) => {
+                  e.currentTarget.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'smooth' })
+                  setSide(id)
+                }}
+                className={`flex shrink-0 items-center gap-1 rounded-full px-2.5 py-0.5 text-sm font-medium compact:h-8 compact:text-xs ${side === id ? 'bg-pine text-cream' : 'bg-parchment hover:brightness-95'}`}
+              >
+                {name} <span className="tabular-nums opacity-70">{count}</span>
+                {done && <Check size={13} aria-label="Open" />}
+              </button>
+            )
+          })}
+            </div>
           )}
           <button
             type="button"
@@ -285,11 +313,11 @@ export function BuildToolbar({ engine, view }: { engine: GameEngine; view: GameV
             aria-pressed={view.chart}
             title="Color the water by depth"
             onClick={() => engine.toggleChart()}
-            className={`flex items-center gap-1 rounded-lg px-2.5 py-1 text-sm font-medium whitespace-nowrap compact:h-9 ${view.chart ? 'bg-gold' : 'bg-parchment hover:brightness-95'}`}
+            className={`flex shrink-0 items-center gap-1 rounded-lg px-2.5 py-1 text-sm font-medium whitespace-nowrap compact:h-9 ${view.chart ? 'bg-gold' : 'bg-parchment hover:brightness-95'}`}
           >
-            <Layers size={15} /> Depth<span className="short:hidden"> Chart</span>
+            <Layers size={15} /> Depth Chart
           </button>
-        </div>
+        </Strip>
       </div>
       {(view.chart || depthTool) && (
         <ul className="mt-1.5 flex flex-wrap gap-x-4 gap-y-0.5 px-1 text-sm compact:text-xs" aria-label="Depth colors">
@@ -300,28 +328,8 @@ export function BuildToolbar({ engine, view }: { engine: GameEngine; view: GameV
           ))}
         </ul>
       )}
-      {open && dept && (
-        <div className="mt-1.5 flex gap-1 overflow-x-auto px-1 compact:mt-1" role="group" aria-label={`Kinds of ${DEPT_NAMES[dept]} building`}>
-          {SIDES.map(({ id, name }) => {
-            const count = id === 'all' ? ITEMS[category].length : ITEMS[category].filter((i) => sideOf(i) === id).length
-            const done = parts.includes(id as Part)
-            return count > 0 && (
-              <button
-                key={id}
-                type="button"
-                aria-pressed={side === id}
-                onClick={() => setSide(id)}
-                className={`flex shrink-0 items-center gap-1 rounded-full px-2.5 py-0.5 text-sm font-medium compact:h-8 compact:text-xs ${side === id ? 'bg-pine text-cream' : 'bg-parchment hover:brightness-95'}`}
-              >
-                {name} <span className="tabular-nums opacity-70">{count}</span>
-                {done && <Check size={13} aria-label="Open" />}
-              </button>
-            )
-          })}
-        </div>
-      )}
       {open && (
-      <div key={`${category}/${side}`} className="mt-2 flex gap-1.5 overflow-x-auto p-1 compact:mt-0.5">
+      <Strip key={`${category}/${side}`} label="tools" className="gap-1.5 p-1">
         {ITEMS[category].filter((i) => !dept || side === 'all' || sideOf(i) === side).map(({ tool, name, face, cost }) => {
           const active = sameTool(view.tool, tool)
           const stars = tool.kind === 'place' ? starsFor(tool.object) : 0
@@ -332,7 +340,7 @@ export function BuildToolbar({ engine, view }: { engine: GameEngine; view: GameV
               type="button"
               aria-pressed={active}
               onClick={() => engine.setTool(active ? null : tool)}
-              className={`flex min-w-21 shrink-0 flex-col items-center gap-1 rounded-xl border-2 px-1 py-2 text-xs font-medium compact:py-1 ${
+              className={`flex min-w-21 shrink-0 flex-col self-stretch items-center gap-1 rounded-xl border-2 px-1 py-2 text-xs font-medium compact:py-1 ${
                 active ? 'border-pine bg-gold' : 'border-transparent bg-parchment/70 hover:border-pine/40'
               }`}
             >
@@ -342,7 +350,7 @@ export function BuildToolbar({ engine, view }: { engine: GameEngine; view: GameV
             </button>
           )
         })}
-      </div>
+      </Strip>
       )}
       {open && <p className="px-1 pt-1.5 text-sm text-pine/80 compact:pt-0.5 compact:text-xs [@media(max-height:500px)]:hidden">{hint}</p>}
     </section>

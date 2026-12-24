@@ -33,6 +33,8 @@ import { FoamRenderer } from './FoamRenderer'
 import { ParticleRenderer } from './ParticleRenderer'
 import type { Animal } from './PreserveManager'
 import { WildlifeRenderer } from './WildlifeRenderer'
+import { VehicleRenderer } from './VehicleRenderer'
+import type { Vehicle } from './Traffic'
 import { PeopleRenderer } from './PeopleRenderer'
 import { padelPanes } from './sportMeshes'
 import { glowMaterial, skyMaterial, surfacePalette, terrainMaterial, waterMaterial } from './shaders'
@@ -69,6 +71,7 @@ export interface Frame {
   sail: { boat: SailingSimulator; slipId: number; flogging: boolean } | null
   guests: readonly Guest[]
   staff: readonly Person[]
+  vehicles: readonly Vehicle[]
   rallies: Iterable<Rally>
   animals: readonly Animal[]
   /** Time of day in hours. */
@@ -136,6 +139,7 @@ export class WorldRenderer {
   private readonly water: THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>
   private readonly heightTexture: THREE.DataTexture
   private readonly surfaceTexture: THREE.DataTexture
+  private readonly pavedTexture: THREE.DataTexture
   private readonly uniforms: TerrainUniforms
   private readonly waterTint = { value: new THREE.Vector3(1, 1, 1) }
   private readonly tone = new THREE.Color()
@@ -180,6 +184,7 @@ export class WorldRenderer {
   private readonly foam = new FoamRenderer()
   readonly particles = new ParticleRenderer()
   private readonly wildlife: WildlifeRenderer
+  private readonly cars: VehicleRenderer
   private readonly floaters: Floater[] = []
   private readonly chart = { value: 0 }
   /** Direction to the sun or moon. */
@@ -245,11 +250,13 @@ export class WorldRenderer {
 
     this.surfaceTexture = new THREE.DataTexture(new Uint8Array(GRID * GRID), GRID, GRID, THREE.RedFormat, THREE.UnsignedByteType)
     this.surfaceTexture.unpackAlignment = 1
+    this.pavedTexture = new THREE.DataTexture(new Uint8Array(GRID * GRID * 4), GRID, GRID)
+    this.pavedTexture.magFilter = this.pavedTexture.minFilter = THREE.LinearFilter
     this.heightTexture = new THREE.DataTexture(new Uint16Array(VERTS * VERTS), VERTS, VERTS, THREE.RedFormat, THREE.HalfFloatType)
     this.heightTexture.unpackAlignment = 1
     this.heightTexture.magFilter = this.heightTexture.minFilter = THREE.LinearFilter
 
-    this.uniforms = { uSurface: { value: this.surfaceTexture }, uPalette: { value: surfacePalette(terrain.land.kind) }, uGrid: { value: 0.07 }, uWild: { value: 0 }, uSnow: { value: 99 }, uStrata: { value: 0 }, uCliff: { value: new THREE.Color() } }
+    this.uniforms = { uSurface: { value: this.surfaceTexture }, uPaved: { value: this.pavedTexture }, uPalette: { value: surfacePalette(terrain.land.kind) }, uGrid: { value: 0.07 }, uWild: { value: 0 }, uSnow: { value: 99 }, uStrata: { value: 0 }, uCliff: { value: new THREE.Color() } }
     this.ground = new THREE.Mesh(gridGeometry(), terrainMaterial(this.uniforms))
     this.ground.castShadow = this.ground.receiveShadow = true
     this.backdrop = new Backdrop(this.ground.material)
@@ -280,7 +287,8 @@ export class WorldRenderer {
 
     this.people = new PeopleRenderer(container, (x, z) => terrain.groundAt(x, z) + courtLift(course, x, z))
     this.wildlife = new WildlifeRenderer((x, z) => terrain.groundAt(x, z))
-    this.scene.add(this.people.group, this.wildlife.group, this.particles.group)
+    this.cars = new VehicleRenderer((x, z) => terrain.groundAt(x, z))
+    this.scene.add(this.cars.group, this.people.group, this.wildlife.group, this.particles.group)
 
     this.panes = this.addInstanced(padelPanes(), 400)
     this.panes.material = new THREE.MeshLambertMaterial({ vertexColors: true, transparent: true, opacity: 0.3, depthWrite: false })
@@ -679,7 +687,7 @@ export class WorldRenderer {
     this.gl.setPixelRatio(Math.min(window.devicePixelRatio, 2) * this.sharpness)
   }
 
-  render({ round, sail, guests, staff, rallies, animals, hour, mini, weather, sites }: Frame): void {
+  render({ round, sail, guests, staff, vehicles, rallies, animals, hour, mini, weather, sites }: Frame): void {
     this.timer.update()
     const dt = Math.min(this.timer.getDelta(), 0.1)
     if (this.adaptive) this.keepPace(this.timer.getDelta())
@@ -728,6 +736,7 @@ export class WorldRenderer {
     this.updateSail(sail, time)
     this.updateGuide(mini?.guide ?? null, time)
     this.updateCamera(dt)
+    this.cars.update(vehicles)
     this.wildlife.update(animals, time, mini?.clay ?? null, this.closeness === 1 ? (mini?.weapon ?? null) : null, this.eye)
     this.particles.update(dt)
     this.updateFloaters(dt)
@@ -802,6 +811,7 @@ export class WorldRenderer {
     this.pinKit.geometries.forEach((g) => g.dispose())
     this.pinKit.materials.forEach((m) => m.dispose())
     this.surfaceTexture.dispose()
+    this.pavedTexture.dispose()
     this.heightTexture.dispose()
     this.timer.dispose()
     this.backdrop.dispose()
@@ -895,10 +905,34 @@ export class WorldRenderer {
 
   private syncSurfaces(): void {
     const data = this.surfaceTexture.image.data as Uint8Array
+    const paved = this.pavedTexture.image.data as Uint8Array
     for (let z = 0; z < GRID; z++) {
-      for (let x = 0; x < GRID; x++) data[z * GRID + x] = this.terrain.visibleSurface(x, z)
+      for (let x = 0; x < GRID; x++) {
+        const s = this.terrain.visibleSurface(x, z)
+        const i = z * GRID + x
+        const channel = s === Surface.Path ? 0 : s === Surface.CartPath ? 1 : s === Surface.Road ? 2 : -1
+        for (let c = 0; c < 3; c++) paved[i * 4 + c] = c === channel ? 255 : 0
+        data[i] = channel < 0 ? s : this.groundBeside(x, z)
+      }
     }
-    this.surfaceTexture.needsUpdate = true
+    this.surfaceTexture.needsUpdate = this.pavedTexture.needsUpdate = true
+  }
+
+  /** What shows round the rounded edge of a paved tile: the commonest ground nearby. */
+  private groundBeside(x: number, z: number): Surface {
+    const count = new Map<Surface, number>()
+    let best: Surface = TERRAINS[this.terrain.land.kind].wild as Surface
+    for (let dz = -2; dz <= 2; dz++) {
+      for (let dx = -2; dx <= 2; dx++) {
+        if (!this.terrain.inBounds(x + dx, z + dz)) continue
+        const s = this.terrain.visibleSurface(x + dx, z + dz)
+        if (isPaved(s)) continue
+        const n = (count.get(s) ?? 0) + (Math.abs(dx) < 2 && Math.abs(dz) < 2 ? 3 : 1)
+        count.set(s, n)
+        if (n > (count.get(best) ?? 0)) best = s
+      }
+    }
+    return best
   }
 
   private syncPiers(): void {
@@ -932,7 +966,7 @@ export class WorldRenderer {
         const pier = s === Surface.Pier
         // Street lamps stand along the edge of a road, not down the middle.
         if (s === Surface.Road && x && z && this.terrain.tileSurface(x - 1, z) === s && this.terrain.tileSurface(x, z - 1) === s) continue
-        if (!isPaved(s) || (x * 2 + z * 3) % 5 || this.course.objectAt({ x, z })) continue
+        if (!isPaved(s) || (x + z * 2) % 5 || this.course.objectAt({ x, z })) continue
         // Stand at the corner, out of the way of anyone walking through.
         const y = pier ? this.terrain.deckHeight(x, z) : this.terrain.heightAt(x + 0.1, z + 0.1)
         if (!pier && y < 0.05) continue
