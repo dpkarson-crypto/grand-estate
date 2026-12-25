@@ -4,7 +4,7 @@ import { tilesIn, toWorld } from './CourseManager'
 import type { CourseManager } from './CourseManager'
 import type { EconomyManager } from './EconomyManager'
 import {
-  CLINIC_FEE, DAY_SECONDS, GOODS, GRADES, GUIDED_FEE, MAX_GUESTS, NEED_DECAY, PAVILION_FEE, SHABBY, VIP_STARS, VISIT_WEAR, WALK_FATIGUE, WALK_SPEED, WALLETS, greenFee,
+  CLINIC_FEE, DAY_SECONDS, GOODS, GRADES, GUIDED_FEE, NEED_DECAY, PAVILION_FEE, SHABBY, VIP_STARS, VISIT_WEAR, WALK_FATIGUE, WALK_SPEED, WALLETS, crowdLimit, greenFee,
 } from './GameBalanceConfig'
 import { Heap } from './Heap'
 import { rateHole } from './HoleRating'
@@ -556,6 +556,18 @@ export class AgentManager {
     return { total, taken }
   }
 
+  /** The most guests the estate takes at once, which grows with what there is for them. */
+  get limit(): number {
+    const { course } = this
+    const open = this.running()
+    if (this.sized.open !== open || this.sized.holes !== course.holes.length) {
+      const places = open.reduce((sum, o) => sum + (this.termsOf(o)?.capacity ?? 0), course.holes.length * GOLFERS_PER_HOLE)
+      this.sized = { open, holes: course.holes.length, limit: crowdLimit(places) }
+    }
+    return this.sized.limit
+  }
+  private sized: { open: PlacedObject[] | null; holes: number; limit: number } = { open: null, holes: 0, limit: 0 }
+
   /** Expected arrivals per day by kind. Yachting guests come by boat instead. */
   get demand(): Record<'member' | 'vacationer' | 'outdoorsman' | 'spectator' | 'athlete', number> {
     const none = { member: 0, vacationer: 0, outdoorsman: 0, spectator: 0, athlete: 0 }
@@ -644,7 +656,7 @@ export class AgentManager {
       this.arrivals += (this.demandPerDay * dt * (24 / 14)) / DAY_SECONDS
       while (this.arrivals >= 1) {
         this.arrivals--
-        if (this.guests.length + this.enRoute < MAX_GUESTS) this.arrive(this.pickKind(demand))
+        if (this.guests.length + this.enRoute < this.limit) this.arrive(this.pickKind(demand))
       }
     }
     this.stepRallies(dt)
@@ -693,9 +705,14 @@ export class AgentManager {
   }
 
   /** Places that are finished, as against building sites. */
-  private *running(): Generator<PlacedObject> {
-    for (const o of this.course.built) if (!this.economy.unfinished(o.id)) yield o
+  private running(): PlacedObject[] {
+    const { built } = this.course
+    const works = Object.keys(this.economy.state.works).length
+    // Asked for by every guest who decides something, so it is kept until something is built or finished.
+    if (this.open.built !== built || this.open.works !== works) this.open = { built, works, list: built.filter((o) => !this.economy.unfinished(o.id)) }
+    return this.open.list
   }
+  private open: { built: readonly PlacedObject[] | null; works: number; list: PlacedObject[] } = { built: null, works: 0, list: [] }
 
   /** Guests come through the gate if there is one, or else by the Clubhouse door. */
   private entrance(): PlacedObject | undefined {
@@ -780,7 +797,7 @@ export class AgentManager {
 
   /** Let a guest out of a car. */
   admitAt(kind: Archetype, x: number, z: number): Guest | null {
-    return this.guests.length < MAX_GUESTS ? this.admit(kind, x, z, -1) : null
+    return this.guests.length < this.limit ? this.admit(kind, x, z, -1) : null
   }
 
   /** Yachting guests step ashore from a boat that has just tied up. */
@@ -793,7 +810,7 @@ export class AgentManager {
       .sort((a, b) => Math.hypot(a.x + 0.5 - middle.x, a.z + 0.5 - middle.z) - Math.hypot(b.x + 0.5 - middle.x, b.z + 0.5 - middle.z))
     if (!pier) return
     const c = { x: pier.x + 0.5, z: pier.z + 0.5 }
-    for (let i = 0; i < party && this.guests.length < MAX_GUESTS; i++) this.admit('yachter', c.x, c.z, slip.id)
+    for (let i = 0; i < party && this.guests.length < this.limit; i++) this.admit('yachter', c.x, c.z, slip.id)
   }
 
   private admit(kind: Archetype, x: number, z: number, slipId: number): Guest {

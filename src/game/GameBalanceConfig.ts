@@ -217,7 +217,9 @@ export const GUIDED_FEE = 1.4
 // ---- Staff ----
 
 export const WAGES: Record<Role, number> = { groundskeeper: 130, housekeeper: 120, dockhand: 140, pro: 220, guide: 200, grower: 120 }
-export const MAX_PER_ROLE = 12
+/** Staff in one team: enough for a small resort, then one more for every so many places that need care. */
+export const TEAM = { base: 12, free: 100, each: 12, most: 40 }
+export const teamLimit = (cared: number): number => Math.min(TEAM.most, TEAM.base + Math.floor(Math.max(0, cared - TEAM.free) / TEAM.each))
 
 // ---- Wear and care. Condition runs from 100 down to WORN_OUT. ----
 
@@ -234,7 +236,9 @@ export const GOOD_ENOUGH = 88
 
 // ---- Guests ----
 
-export const MAX_GUESTS = 220
+/** Guests on the estate at once: a share of all it has room for, in beds, tables, holes and courts. */
+export const CROWD = { least: 220, share: 1 / 3, most: 1000 }
+export const crowdLimit = (places: number): number => Math.round(Math.min(CROWD.most, Math.max(CROWD.least, places * CROWD.share)))
 /** Tiles per second. Paths are half as fast again as grass, and carts are quicker still. */
 export const WALK_SPEED = { grass: 1.6, path: 2.4, cart: 3.5, bike: 5 }
 /** Points lost per second. Walking adds a little to energy. */

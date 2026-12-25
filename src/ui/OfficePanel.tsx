@@ -1,7 +1,7 @@
 import { Minus, Plus } from 'lucide-react'
 import { useState } from 'react'
 import { CATEGORIES, incomeOf, profitOf } from '../game/EconomyManager'
-import { CAMPAIGNS, DUES, JOINING_FEE, LOAN_STEP, SHUTTLE_COST, MAX_PRICE, MIN_PRICE, WAGES } from '../game/GameBalanceConfig'
+import { CAMPAIGNS, DUES, JOINING_FEE, LOAN_STEP, SHUTTLE_COST, MAX_PRICE, MIN_PRICE, TEAM, WAGES } from '../game/GameBalanceConfig'
 import { AUDIENCES } from '../game/Club'
 import type { Budget } from '../game/Club'
 import { ROLE_INFO } from '../game/StaffManager'
@@ -81,6 +81,7 @@ function Goals({ estate }: { estate: EstateView }) {
       <dl className="flex flex-col gap-0.5 text-sm">
         <Row name={estate.season.name}>{estate.season.daysLeft} {estate.season.daysLeft === 1 ? 'day' : 'days'} left</Row>
         <Row name="Expected arrivals">{Math.round(estate.arrivals)} a day</Row>
+        <Row name="Guests here">{estate.guests} of {estate.crowd} at most</Row>
         <Row name="Rooms taken">{estate.rooms.taken} of {estate.rooms.total}</Row>
         <Row name="Boats visiting">{estate.boats} for {estate.slips} slips</Row>
         <Row name="Guest reviews">{(estate.rating / 20).toFixed(1)} of 5</Row>
@@ -109,23 +110,24 @@ function Goals({ estate }: { estate: EstateView }) {
 }
 
 function Staff({ engine, estate }: { engine: GameEngine; estate: EstateView }) {
-  const step = 'grid size-8 shrink-0 place-items-center rounded-lg bg-parchment enabled:hover:brightness-95 disabled:opacity-40 compact:size-10'
+  const step = 'grid size-8 shrink-0 place-items-center rounded-lg bg-parchment enabled:hover:brightness-95 disabled:opacity-40 compact:size-9'
   const first = estate.staff.find((s) => s.block)?.block
   return (
     <>
       <p className="text-sm">
-        Wages are {money(estate.wages)} a day, paid at midnight. {estate.staff.every((s) => s.block === first) && first && <span className="font-semibold text-flag">{first}.</span>}
+        Wages are {money(estate.wages)} a day, paid at midnight. Teams hold up to {estate.team} for a resort this size. {estate.staff.every((s) => s.block === first) && first && <span className="font-semibold text-flag">{first}.</span>}
       </p>
       <ul className="flex flex-col gap-2">
         {estate.staff.map(({ role, count, block }) => {
           const { name, duty } = ROLE_INFO[role]
           return (
             <li key={role} className="rounded-lg bg-parchment/60 px-2 py-1.5">
-              <div className="flex items-center gap-1.5">
+              <div className="flex items-center gap-1">
                 <span className="flex-1 text-sm leading-tight font-semibold">{name}<span className="block font-normal">{money(WAGES[role])} a day</span></span>
                 <button type="button" className={step} aria-label={`Let a ${name} go`} disabled={!count} onClick={() => engine.fire(role)}><Minus size={15} /></button>
                 <span className="w-5 text-center font-semibold tabular-nums">{count}</span>
                 <button type="button" className={step} aria-label={`Hire a ${name}`} title={block ?? undefined} disabled={block !== null} onClick={() => engine.hire(role)}><Plus size={15} /></button>
+                {estate.team > TEAM.base && <button type="button" className={`${step} text-sm font-semibold`} aria-label={`Hire five ${name} staff`} title={block ?? undefined} disabled={block !== null} onClick={() => engine.hire(role, 5)}>+5</button>}
               </div>
               <p className="text-xs">{block && block !== first ? block : duty}</p>
             </li>

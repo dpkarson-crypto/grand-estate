@@ -85,6 +85,7 @@ The estate has seven departments: golf, resort, marina, racket, beach, hunting a
 
 ## Supplies, weather and news
 
+- A small resort takes up to 220 guests at once and 12 staff in each team. Both grow with it, to 1,000 guests and 40 in a team. The Goals and Staff pages show today's limits
 - Every visit uses goods: food, wine, linen, sports gear, turf care or fuel. A truck comes at 6 am and brings what **Supplies** asks for. If something runs out, guests are turned away
 - Prices move from day to day. Each good comes in three grades, and finer goods please guests more. Food spoils overnight, and less so with a Storehouse
 - The Farm tab has gardens, vineyards, a dairy, a brewery, a laundry, stores and more. Grapes become wine, and what the estate cannot use can be sold

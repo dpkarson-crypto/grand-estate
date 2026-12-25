@@ -3,7 +3,7 @@ import type { AgentManager, Guest, Person } from './AgentManager'
 import { toWorld } from './CourseManager'
 import type { CourseManager } from './CourseManager'
 import type { EconomyManager } from './EconomyManager'
-import { DAILY_WEAR, DAY_SECONDS, GOOD_ENOUGH, MAX_PER_ROLE, PERFECT } from './GameBalanceConfig'
+import { DAILY_WEAR, DAY_SECONDS, GOOD_ENOUGH, PERFECT, TEAM, teamLimit } from './GameBalanceConfig'
 import type { MarinaManager } from './MarinaManager'
 import { OBJECT_DEFS, ROLES, isCourt } from './types'
 import type { ObjectType, PlacedObject, Result, Role, TileRect } from './types'
@@ -80,17 +80,22 @@ export class StaffManager {
     return this.economy.state.staff[role]
   }
 
+  /** The most in any one team, which grows with what there is to look after. */
+  get limit(): number {
+    return teamLimit(this.course.built.reduce((sum, o) => sum + (OBJECT_DEFS[o.type].care ? 1 : 0), this.course.holes.length))
+  }
+
   canHire(role: Role): Result {
     const { needs, name } = ROLE_INFO[role]
     if (!this.find('shed')) return { ok: false, reason: 'Build a Staff Maintenance Shed first' }
     if (needs && !needs.some((t) => this.find(t))) return { ok: false, reason: `A ${name} needs a ${OBJECT_DEFS[needs[0]].name}` }
-    if (this.count(role) >= MAX_PER_ROLE) return { ok: false, reason: 'That team is full' }
+    if (this.count(role) >= this.limit) return { ok: false, reason: this.limit < TEAM.most ? 'That team is full. A larger resort can have more' : 'That team is full' }
     return { ok: true }
   }
 
-  hire(role: Role): Result {
+  hire(role: Role, count = 1): Result {
     const check = this.canHire(role)
-    if (check.ok) this.economy.state.staff[role]++
+    if (check.ok) this.economy.state.staff[role] = Math.min(this.limit, this.count(role) + count)
     return check
   }
 

@@ -1,13 +1,17 @@
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import type { Guest, Person, Tone } from './AgentManager'
-import { MAX_GUESTS, MAX_PER_ROLE } from './GameBalanceConfig'
+import { CROWD } from './GameBalanceConfig'
 import { Humans, type Character, type Dress } from './Humans'
 import { golfing, racket, standing, walking, type Stance } from './humanPose'
 import { blob, ringOf, rod, slab, smoothMaterial, tube } from './organic'
-import { ROLES, type Archetype, type Role } from './types'
+import type { Archetype, Role } from './types'
 
-const CAPACITY = MAX_GUESTS + MAX_PER_ROLE * ROLES.length + 8
+/** People drawn in full at once. Anyone beyond that, or too small to make out, is a plain figure. */
+const CAPACITY = 420
+const CROWDS = CROWD.most + 300
+/** People shorter than this on screen, in pixels, are plain figures. */
+const PLAIN = 10
 const MAX_BUBBLES = 9
 /** Map units per metre of a person. They are drawn larger than life so they can be seen from the air. */
 const METRE = 0.36
@@ -271,10 +275,26 @@ const FACES: Record<Tone, string> = {
   info: '<circle cx="9" cy="9" r="8" fill="#ffd23f"/><circle cx="6.2" cy="7" r="1.1"/><circle cx="11.8" cy="7" r="1.1"/><path d="M5.5 11.8 H12.5" fill="none" stroke="#103a2c" stroke-width="1.5" stroke-linecap="round"/>',
 }
 
+/** Someone too far off for a face: a shirt with arms in one mesh, and head and legs in the other, in metres. */
+function plainFigure(): THREE.BufferGeometry[] {
+  const box = (w: number, h: number, d: number, x: number, y: number, z: number, color: string) => {
+    const g = new THREE.BoxGeometry(w, h, d).toNonIndexed().translate(x, y, z)
+    const { r, g: green, b } = new THREE.Color(color)
+    g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(Array.from({ length: g.getAttribute('position').count }, () => [r, green, b]).flat()), 3))
+    return g
+  }
+  return [
+    mergeGeometries([box(0.24, 0.62, 0.36, 0, 1.13, 0, '#ffffff'), box(0.13, 0.55, 0.1, 0.02, 1.12, -0.24, '#e8e8e8'), box(0.13, 0.55, 0.1, 0.02, 1.12, 0.24, '#e8e8e8')]),
+    mergeGeometries([box(0.17, 0.82, 0.14, 0.03, 0.41, -0.1, '#ffffff'), box(0.17, 0.82, 0.14, -0.03, 0.41, 0.1, '#ffffff'), box(0.21, 0.27, 0.19, 0.01, 1.6, 0, '#c99a78')]),
+  ]
+}
+
 /** Draws every guest and staff member with what they carry, and the thoughts of the nearest few. */
 export class PeopleRenderer {
   readonly group = new THREE.Group()
   readonly humans = new Humans(CAPACITY)
+  /** Shirts, and the rest of the plain figures. */
+  private readonly plain: THREE.InstancedMesh[]
   private readonly things = {} as Record<Thing, THREE.InstancedMesh>
   private readonly bubbles: { element: HTMLDivElement; text: string }[] = []
   private readonly root = new THREE.Matrix4()
@@ -305,6 +325,14 @@ export class PeopleRenderer {
     }
     this.group.add(this.humans.group)
     for (const [name, build] of Object.entries(THINGS)) this.things[name as Thing] = add(build(), CAPACITY)
+    this.plain = plainFigure().map((geometry) => {
+      const mesh = new THREE.InstancedMesh(geometry, new THREE.MeshLambertMaterial({ vertexColors: true }), CROWDS)
+      mesh.setColorAt(0, new THREE.Color())
+      mesh.frustumCulled = false
+      mesh.count = 0
+      this.group.add(mesh)
+      return mesh
+    })
     for (let i = 0; i < MAX_BUBBLES; i++) {
       const element = document.createElement('div')
       element.className = 'thought'
@@ -338,6 +366,15 @@ export class PeopleRenderer {
       if (this.steps.size > CAPACITY * 2) for (const [id, step] of this.steps) if (time - step.seen > 20) this.steps.delete(id)
     }
     this.humans.end()
+    for (const mesh of this.plain) {
+      mesh.count = this.counts.get(mesh) ?? 0
+      if (!mesh.count) continue
+      for (const a of [mesh.instanceMatrix, mesh.instanceColor!]) {
+        a.clearUpdateRanges()
+        a.addUpdateRange(0, mesh.count * a.itemSize)
+        a.needsUpdate = true
+      }
+    }
     for (const mesh of Object.values(this.things)) {
       mesh.count = this.counts.get(mesh) ?? 0
       if (mesh.count) mesh.instanceMatrix.needsUpdate = true
@@ -368,7 +405,8 @@ export class PeopleRenderer {
     // Never faster than two strides a second, however quick the clock runs.
     if (p.moving) step.phase = (step.phase + Math.min(metres / 1.45, dt * 1.9)) % 1
     Object.assign(step, { x: p.shownX, z: p.shownZ, seen: time })
-    const s = stanceOf(p, time, step.phase, step.pace)
+    const plain = pixels < PLAIN || this.humans.full
+    const s = plain ? null : stanceOf(p, time, step.phase, step.pace)
 
     const y = p.y ?? (afloat ? 0.03 + Math.sin(time * 2 + p.id) * 0.03 : this.heightAt(p.shownX, p.shownZ) + 0.005)
     const golf = p.pose === 'golf' || p.pose === 'swing' || p.pose === 'putt'
@@ -387,6 +425,19 @@ export class PeopleRenderer {
     }
     place(facing, size)
     if (golf) root.multiply(turn.makeTranslation(-GOLF_REACH, 0, 0))
+    if (!s) {
+      const low = p.pose === 'lounge' ? 0.35 : p.pose === 'sit' || p.pose === 'cart' || p.pose === 'jetski' ? 0.72 : 1
+      body.copy(root).multiply(turn.makeScale(1, low, 1))
+      const { top, bottom } = dressOf(p, who, this.dress)
+      this.plain.forEach((mesh, i) => {
+        const n = this.counts.get(mesh) ?? 0
+        if (n >= CROWDS) return
+        mesh.setMatrixAt(n, body)
+        mesh.setColorAt(n, i ? bottom : top)
+        this.counts.set(mesh, n + 1)
+      })
+      return
+    }
     // The characters are modelled facing +z.
     body.copy(root).multiply(turn.makeRotationY(Math.PI / 2))
     const palm = this.humans.add(who, s, body, dressOf(p, who, this.dress), pixels > DETAIL, !afloat && pixels > 9)
@@ -432,6 +483,7 @@ export class PeopleRenderer {
 
   dispose(): void {
     this.humans.dispose()
+    for (const mesh of this.plain) mesh.geometry.dispose()
     for (const b of this.bubbles) b.element.remove()
   }
 }

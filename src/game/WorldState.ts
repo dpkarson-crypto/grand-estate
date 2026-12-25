@@ -4,7 +4,7 @@ import { CourseManager, sizeOf } from './CourseManager'
 import { CATEGORIES, HISTORY_DAYS, SHELF_SIZE, TIERS, emptyDay, newEconomy } from './EconomyManager'
 import type { DayRecord, EconomyManager, EconomyState } from './EconomyManager'
 import { parseEvents } from './EventManager'
-import { MAX_LOAN, MAX_PER_ROLE, MAX_PRICE, MIN_PRICE, PARTIES, PERFECT, WORN_OUT } from './GameBalanceConfig'
+import { MAX_LOAN, MAX_PRICE, MIN_PRICE, PARTIES, PERFECT, TEAM, WORN_OUT } from './GameBalanceConfig'
 import type { MarinaManager } from './MarinaManager'
 import type { News, Party, Work } from './Operations'
 import { GOOD_LIST, newSupplies } from './Supplies'
@@ -457,7 +457,7 @@ function parseEconomy(v: unknown): EconomyState {
     today: day(v.today),
     past: listOf(v.past, isRecord).slice(-HISTORY_DAYS).map(day),
     goalsDone: listOf(v.goalsDone, (g): g is string => typeof g === 'string'),
-    staff: Object.fromEntries(ROLES.map((r) => [r, Math.round(within(staff[r] ?? 0, 0, MAX_PER_ROLE))])) as EconomyState['staff'],
+    staff: Object.fromEntries(ROLES.map((r) => [r, Math.round(within(staff[r] ?? 0, 0, TEAM.most))])) as EconomyState['staff'],
     condition: table(v.condition, (n) => within(n, WORN_OUT, PERFECT)),
     tiers: table(v.tiers, (t) => TIERS.find((known) => known === t) ?? 'fair'),
     trophies,

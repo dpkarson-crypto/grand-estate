@@ -66,8 +66,8 @@ function run(sim: GolfSimulator): number {
 const farCup = { x: 999, z: 999 }
 
 describe('TerrainManager', () => {
-  it('generates a sound island from any seed', () => {
-    for (let seed = 7; seed < 1e6; seed += 66667) {
+  it.each([0, 1, 2])('generates a sound island from any seed, part %i', (part) => {
+    for (let seed = 7 + part * 66667; seed < 1e6; seed += 3 * 66667) {
       const t = new TerrainManager({ kind: 'islands', seed })
       let edge = -9
       for (let i = 0; i <= GRID; i++) edge = Math.max(edge, t.vertexHeight(0, i), t.vertexHeight(GRID, i), t.vertexHeight(i, 0), t.vertexHeight(i, GRID))

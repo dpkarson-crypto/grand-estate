@@ -3,14 +3,15 @@ import { AgentManager } from './AgentManager'
 import { CATALOG, CATALOG_TYPES, DEPTS, PARTS, catalogEntry } from './catalog'
 import { CourseManager } from './CourseManager'
 import { EconomyManager, demolitionRefund, upkeepPerDay } from './EconomyManager'
-import { DAY_SECONDS } from './GameBalanceConfig'
+import { CROWD, DAY_SECONDS, TEAM } from './GameBalanceConfig'
 import { MarinaManager } from './MarinaManager'
 import { Operations, hoursToBuild, starsFor } from './Operations'
 import { COMPLETE, boostOf, effectText } from './Services'
+import { StaffManager } from './StaffManager'
 import { TerrainManager } from './TerrainManager'
 import { captureWorld, parseWorld, restoreWorld, sameWorld, serializeWorld } from './WorldState'
 import { levelStars, paidFor, placeOf, standingAt, termsAt, topLevel, upgradeCost } from './levels'
-import { OBJECT_DEFS, Surface, VERTS } from './types'
+import { GRID, OBJECT_DEFS, Surface, VERTS } from './types'
 import type { ObjectType, PlacedObject, Tile } from './types'
 
 function setup(height = 1) {
@@ -249,5 +250,27 @@ describe('guests', () => {
   it('keep the building list in step with stars', () => {
     for (const t of CATALOG_TYPES) expect(starsFor(t)).toBeLessThanOrEqual(2.7)
     expect(placeOf('forestpatrol')).toEqual({ dept: 'hunting', part: 'service' })
+  })
+
+  it('takes more guests and staff as the resort grows, up to a limit', () => {
+    const { terrain, course, economy, marina, agents } = setup()
+    const staff = new StaffManager(course, economy, agents, marina)
+    expect([agents.limit, staff.limit]).toEqual([CROWD.least, TEAM.base])
+    // Four hundred hotels stand in for a vast resort.
+    let built = 0
+    for (let z = 5; z < GRID - 5 && built < 400; z += 6) for (let x = 5; x < GRID - 5 && built < 400; x += 7) if (course.place('hotel', { x, z }).ok) built++
+    expect(terrain.inBounds(5, 5)).toBe(true)
+    expect([agents.limit, staff.limit]).toEqual([CROWD.most, Math.min(TEAM.most, TEAM.base + 25)])
+    // Building sites do not count until they open.
+    for (const o of course.built.slice(20)) economy.state.works[o.id] = { start: 0, done: 9 }
+    const some = agents.limit
+    expect(some).toBeLessThan(CROWD.most)
+    economy.state.works = {}
+    expect(agents.limit).toBe(CROWD.most)
+    course.place('shed', { x: GRID - 4, z: GRID - 4 })
+    for (let k = 0; k < 20; k++) staff.hire('groundskeeper', 5)
+    expect(staff.count('groundskeeper')).toBe(staff.limit)
+    // A large team survives saving.
+    expect(parseWorld(serializeWorld(captureWorld({ terrain, course, marina, economy }))).economy!.staff.groundskeeper).toBe(staff.limit)
   })
 })

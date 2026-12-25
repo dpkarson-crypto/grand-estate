@@ -86,6 +86,10 @@ export interface EstateView {
   /** Club Prestige, 1 to 5. */
   stars: number
   staff: { role: Role; count: number; block: string | null }[]
+  /** The most staff in one team. */
+  team: number
+  /** The most guests at once. */
+  crowd: number
   wages: number
   rating: number
   reviews: number
@@ -745,8 +749,8 @@ export class GameEngine {
     this.publish()
   }
 
-  hire(role: Role): void {
-    const result = this.staff.hire(role)
+  hire(role: Role, count = 1): void {
+    const result = this.staff.hire(role, count)
     if (!result.ok) this.say(result.reason)
     this.publish()
   }
@@ -2292,11 +2296,13 @@ export class GameEngine {
         const check = this.staff.canHire(role)
         return { role, count: s.staff[role], block: check.ok ? null : check.reason }
       }),
+      team: this.staff.limit,
       wages: this.economy.wagesPerDay,
       rating: s.rating,
       reviews: s.totalGuests,
       prestige: this.economy.prestigePoints,
       guests: this.agents.guests.length,
+      crowd: this.agents.limit,
       rooms: this.agents.rooms,
       arrivals: this.agents.demandPerDay,
       boats: this.marina.boats.length,

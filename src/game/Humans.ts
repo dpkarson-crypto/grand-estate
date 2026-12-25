@@ -179,6 +179,11 @@ void main() {
     }
   }
 
+  /** No room for anyone else in this frame. */
+  get full(): boolean {
+    return this.rows >= this.capacity
+  }
+
   /** Returns where the right palm is, in metres from the feet of the character. */
   add(who: Character, stance: Stance, matrix: THREE.Matrix4, dress: Dress, near: boolean, shaded: boolean): THREE.Vector3 | null {
     const lods = this.batches.get(who)
