@@ -1,7 +1,6 @@
 import { AUDIENCES, newClub } from './Club'
 import type { Budget, ClubState } from './Club'
-import { sizeOf } from './CourseManager'
-import type { CourseManager } from './CourseManager'
+import { CourseManager, sizeOf } from './CourseManager'
 import { CATEGORIES, HISTORY_DAYS, SHELF_SIZE, TIERS, emptyDay, newEconomy } from './EconomyManager'
 import type { DayRecord, EconomyManager, EconomyState } from './EconomyManager'
 import { parseEvents } from './EventManager'
@@ -10,12 +9,13 @@ import type { MarinaManager } from './MarinaManager'
 import type { News, Party, Work } from './Operations'
 import { GOOD_LIST, newSupplies } from './Supplies'
 import type { Cover, Grade, SupplyState } from './Supplies'
-import { DEFAULT_LAND, TERRAINS } from './Landforms'
+import { DEFAULT_LAND, TERRAINS, sameLand } from './Landforms'
 import type { Land } from './Landforms'
 import { topLevel } from './levels'
-import { fbm, smoothstep } from './noise'
+import { clamp, fbm, smoothstep } from './noise'
+import { SMALL_GRID } from './OldLandforms'
 import { MAX_HEIGHT, MIN_HEIGHT, TerrainManager } from './TerrainManager'
-import { GRID, OBJECT_DEFS, ROLES, SURFACES, Surface, VERTS, isSlip } from './types'
+import { GRID, OBJECT_DEFS, ROLES, SURFACES, VERTS, isSlip } from './types'
 import type { Category, Hole, ObjectType, PlacedObject, Turn } from './types'
 
 /** Everything the player has built. New systems add their data here to gain undo and saving. */
@@ -66,8 +66,7 @@ const sameList = <T>(a: ArrayLike<T>, b: ArrayLike<T>, same: (x: T, y: T) => boo
 /** Ignores best scores and money, which are results rather than edits. */
 export function sameWorld(a: WorldState, b: WorldState): boolean {
   return (
-    a.land.kind === b.land.kind &&
-    a.land.seed === b.land.seed &&
+    sameLand(a.land, b.land) &&
     sameList(a.heights, b.heights) &&
     sameList(a.surfaces, b.surfaces) &&
     sameList(a.owned, b.owned) &&
@@ -76,7 +75,7 @@ export function sameWorld(a: WorldState, b: WorldState): boolean {
   )
 }
 
-/** Undo and redo stacks of whole-world states. A state is about 170 KB. */
+/** Undo and redo stacks of whole-world states. A state is about 650 KB, and as much again for its trees. */
 export class History {
   private readonly past: WorldState[] = []
   private readonly future: WorldState[] = []
@@ -97,6 +96,10 @@ export class History {
   /** Record an edit. Returns false when nothing changed. */
   record(before: WorldState, after: WorldState): boolean {
     if (sameWorld(before, after)) return false
+    // Most edits leave the ground alone, so it is kept once rather than every time.
+    const last = this.past[this.past.length - 1]
+    if (last && sameList(last.heights, before.heights)) before.heights = last.heights
+    if (last && sameList(last.surfaces, before.surfaces)) before.surfaces = last.surfaces
     this.past.push(before)
     if (this.past.length > this.limit) this.past.shift()
     this.future.length = 0
@@ -121,27 +124,90 @@ export class History {
 // ---- Save format ----
 
 const FORMAT = 'grand-estate'
-const VERSION = 4
+const VERSION = 5
 /** Width of the map in each older version. Those maps are pasted into the middle of today's. Version 2 also lacks staff, trophies and events. */
-const OLD_GRIDS: Record<number, number> = { 1: 64, 2: 96, 3: 96 }
+const OLD_GRIDS: Record<number, number> = { 1: 64, 2: 96, 3: 96, 4: SMALL_GRID }
 
-/** Whole numbers as text, two bytes each. A resort with thousands of trees then fits in about 100 KB. */
-function pack(values: ArrayLike<number>): string {
-  let bytes = ''
-  for (let i = 0; i < values.length; i++) {
-    const v = values[i] & 0xffff
-    bytes += String.fromCharCode(v & 255, v >> 8)
+const HEX_RUN = 4
+
+/**
+ * Heights in hundredths of a tile, as text. Land is smooth, so each height is close to what its neighbours suggest
+ * and most of them fit in half a byte: 0 to 12 is a step of -6 to 6, 13 and 14 lead a longer step of two or four
+ * half bytes, and 15 leads the length of a stretch with nothing to add.
+ */
+function packHeights(heights: Float32Array): string {
+  const v = Int32Array.from(heights, (h) => Math.round(h * 100))
+  const out: number[] = []
+  let still = 0
+  const flush = () => {
+    while (still >= HEX_RUN) {
+      const n = Math.min(255, still - HEX_RUN)
+      out.push(15, n >> 4, n & 15)
+      still -= n + HEX_RUN
+    }
+    for (; still > 0; still--) out.push(6)
   }
+  for (let i = 0; i < v.length; i++) {
+    const step = v[i] - suggest(v, i)
+    if (!step) {
+      still++
+      continue
+    }
+    flush()
+    if (Math.abs(step) <= 6) out.push(step + 6)
+    else if (Math.abs(step) < 128) out.push(13, (step + 128) >> 4, (step + 128) & 15)
+    else for (const k of [14, ...[12, 8, 4, 0].map((by) => ((step + 32_768) >> by) & 15)]) out.push(k)
+  }
+  flush()
+  if (out.length % 2) out.push(6)
+  let bytes = ''
+  for (let i = 0; i < out.length; i += 2) bytes += String.fromCharCode((out[i] << 4) | out[i + 1])
   return btoa(bytes)
 }
 
-function unpack(text: string): number[] {
-  let bytes: string
+/** The height that carries on the slope of the three neighbours already known. */
+function suggest(v: Int32Array, i: number): number {
+  const x = i % VERTS
+  if (i < VERTS) return x ? v[i - 1] : 0
+  return x ? v[i - 1] + v[i - VERTS] - v[i - VERTS - 1] : v[i - VERTS]
+}
+
+function unpackHeights(text: string): Float32Array {
+  const bytes = decode(text)
+  const v = new Int32Array(VERTS * VERTS)
+  let at = 0
+  const next = () => {
+    if (at >= bytes.length * 2) throw damaged()
+    const byte = bytes.charCodeAt(at >> 1)
+    return at++ % 2 ? byte & 15 : byte >> 4
+  }
+  for (let i = 0; i < v.length; ) {
+    const k = next()
+    if (k === 15) {
+      const n = next() * 16 + next() + HEX_RUN
+      if (i + n > v.length) throw damaged()
+      for (let j = 0; j < n; j++, i++) v[i] = suggest(v, i)
+      continue
+    }
+    const step = k < 13 ? k - 6 : k === 13 ? next() * 16 + next() - 128 : ((next() << 12) | (next() << 8) | (next() << 4) | next()) - 32_768
+    v[i] = suggest(v, i) + step
+    if (v[i] < MIN_HEIGHT * 100 || v[i] > MAX_HEIGHT * 100) throw damaged()
+    i++
+  }
+  return Float32Array.from(v, (h) => h / 100)
+}
+
+function decode(text: string): string {
   try {
-    bytes = atob(text)
+    return atob(text)
   } catch {
     throw damaged()
   }
+}
+
+/** Whole numbers as text, two bytes each, as version 4 kept its heights. */
+function unpack(text: string): number[] {
+  const bytes = decode(text)
   return Array.from({ length: bytes.length >> 1 }, (_, i) => ((bytes.charCodeAt(i * 2) | (bytes.charCodeAt(i * 2 + 1) << 8)) << 16) >> 16)
 }
 
@@ -155,16 +221,22 @@ function runs(values: ArrayLike<number>): number[] {
   return out
 }
 
-/** Heights are stored as whole thousandths of a tile, and objects in groups by type, turn and level as id, x, z. */
+/** Objects are kept in groups by type, turn and level, each as steps in id and tile from the one before. */
 export function serializeWorld(state: Omit<WorldState, 'holes'> & { holes: SavedHole[] }, name?: string): string {
   const objects: Record<string, number[]> = {}
-  for (const { id, type, x, z, turn, level } of state.objects) (objects[level ? `${type}/${turn}/${level}` : `${type}/${turn}`] ??= []).push(id, x, z)
+  const last: Record<string, [number, number]> = {}
+  for (const { id, type, x, z, turn, level } of [...state.objects].sort((a, b) => a.id - b.id)) {
+    const key = level ? `${type}/${turn}/${level}` : `${type}/${turn}`
+    const [before, tile] = last[key] ?? [0, 0]
+    ;(objects[key] ??= []).push(id - before, z * GRID + x - tile)
+    last[key] = [id, z * GRID + x]
+  }
   return JSON.stringify({
     format: FORMAT,
     version: VERSION,
     name,
     land: state.land,
-    heights: pack(Float32Array.from(state.heights, (h) => Math.round(h * 1000))),
+    heights: packHeights(state.heights),
     surfaces: runs(state.surfaces),
     objects,
     // Yardage and par follow from the objects, so they are worked out again on load.
@@ -199,8 +271,11 @@ export function parseWorld(text: string): ParsedWorld {
   const old = grid !== GRID
   const shift = (GRID - grid) / 2
 
-  const heights = listOf(typeof data.heights === 'string' ? unpack(data.heights) : data.heights, (h) => isInt(h, MIN_HEIGHT * 1000, MAX_HEIGHT * 1000))
-  const surfaces = listOf(old ? data.surfaces : unrun(data.surfaces), (s) => isInt(s, 0, Object.keys(SURFACES).length - 1))
+  if (!old && typeof data.heights !== 'string') throw damaged()
+  const heights = old
+    ? Float32Array.from(listOf(typeof data.heights === 'string' ? unpack(data.heights) : data.heights, (h) => isInt(h, MIN_HEIGHT * 1000, MAX_HEIGHT * 1000)), (h) => h / 1000)
+    : unpackHeights(data.heights as string)
+  const surfaces = listOf(version < 4 ? data.surfaces : unrun(data.surfaces), (s) => isInt(s, 0, Object.keys(SURFACES).length - 1))
   if (heights.length !== (grid + 1) ** 2 || surfaces.length !== grid * grid) throw damaged()
 
   const ids = new Set<number>()
@@ -211,7 +286,7 @@ export function parseWorld(text: string): ParsedWorld {
   }
 
   const used = new Set<number>()
-  const objects = listOf(old ? data.objects : ungroup(data.objects), isRecord).map((o): PlacedObject => {
+  const objects = listOf(version < 4 ? data.objects : version === 4 ? ungroupOld(data.objects) : ungroup(data.objects), isRecord).map((o): PlacedObject => {
     if (typeof o.type !== 'string' || !Object.hasOwn(OBJECT_DEFS, o.type)) throw damaged()
     const type = o.type as ObjectType
     const turn = (version === 1 ? 0 : o.turn) as Turn
@@ -240,9 +315,14 @@ export function parseWorld(text: string): ParsedWorld {
     return { id: claimId(h.id), teeId, pinId, best }
   })
 
-  const ground = { heights: Float32Array.from(heights, (h) => h / 1000), surfaces: Uint8Array.from(surfaces) }
-  const land = parseLand(data.land)
-  const base = { land, ...(old ? enlarge(ground, grid, land) : ground), objects, holes }
+  const land = parseLand(data.land, old)
+  let ground: Pick<WorldState, 'heights' | 'surfaces'> = { heights, surfaces: Uint8Array.from(surfaces) }
+  if (old) {
+    const { trees, ...larger } = enlarge(ground, grid, land, [...ids].reduce((most, id) => Math.max(most, id), 0) + 1)
+    ground = larger
+    for (const t of trees) objects.push(t)
+  }
+  const base = { land, ...ground, objects, holes }
   if (version === 1) return { ...base, owned: [], economy: null }
   const owned = listOf(data.owned, (id): id is number => typeof id === 'number' && isSlip(typeOf.get(id) ?? 'tee'))
   const economy = parseEconomy(data.economy)
@@ -251,10 +331,11 @@ export function parseWorld(text: string): ParsedWorld {
   return { ...base, owned, economy }
 }
 
-/** Older saves were all made on islands. */
-function parseLand(v: unknown): Land {
-  if (!isRecord(v) || typeof v.kind !== 'string' || !Object.hasOwn(TERRAINS, v.kind) || !isInt(v.seed, 0, 1e9)) return DEFAULT_LAND
-  return { kind: v.kind as Land['kind'], seed: v.seed }
+/** The oldest saves were all made on islands. */
+function parseLand(v: unknown, old: boolean): Land {
+  const small = old || (isRecord(v) && v.small === true) ? { small: true as const } : {}
+  if (!isRecord(v) || typeof v.kind !== 'string' || !Object.hasOwn(TERRAINS, v.kind) || !isInt(v.seed, 0, 1e9)) return { ...DEFAULT_LAND, ...small }
+  return { kind: v.kind as Land['kind'], seed: v.seed, ...small }
 }
 
 function unrun(v: unknown): number[] {
@@ -267,41 +348,71 @@ function unrun(v: unknown): number[] {
   return out
 }
 
-function ungroup(v: unknown): Record<string, unknown>[] {
+type Grouped = { id: number; type: string; x: number; z: number; turn: number; level?: number }
+
+/** Take groups of objects apart, reading so many numbers for each. */
+function ungroupBy(v: unknown, each: number, read: (numbers: number[], last: number[]) => { id: number; x: number; z: number }): Grouped[] {
   if (!isRecord(v)) throw damaged()
-  const out: { id: number; type: string; x: number; z: number; turn: number; level?: number }[] = []
+  const out: Grouped[] = []
   for (const [key, list] of Object.entries(v)) {
     const [type, turn, level] = key.split('/')
-    const values = listOf(list, (n) => isInt(n, 0, 1e9))
-    if (values.length % 3) throw damaged()
-    for (let i = 0; i < values.length; i += 3) out.push({ id: values[i], type, x: values[i + 1], z: values[i + 2], turn: Number(turn), ...(level === undefined ? {} : { level: Number(level) }) })
+    const values = listOf(list, (n) => isInt(n, -1e9, 1e9))
+    if (values.length % each) throw damaged()
+    const last = [0, 0]
+    for (let i = 0; i < values.length; i += each) out.push({ ...read(values.slice(i, i + each), last), type, turn: Number(turn), ...(level === undefined ? {} : { level: Number(level) }) })
   }
   // Ids only ever grow, so this is the order they were placed in.
   return out.sort((a, b) => a.id - b.id)
 }
 
-/** Set an older, smaller map in the middle of open sea, with new islands around it. */
-function enlarge(small: Pick<WorldState, 'heights' | 'surfaces'>, grid: number, land: Land): Pick<WorldState, 'heights' | 'surfaces'> {
-  const offset = (GRID - grid) / 2
-  const terrain = new TerrainManager(land)
-  // New land keeps to the corners, so boats can still leave on every side.
+const ungroup = (v: unknown) => ungroupBy(v, 2, ([id, tile], last) => {
+  last[0] += id
+  last[1] += tile
+  return { id: last[0], x: last[1] % GRID, z: Math.floor(last[1] / GRID) }
+})
+const ungroupOld = (v: unknown) => ungroupBy(v, 3, ([id, x, z]) => ({ id, x, z }))
+
+/** A map from before version 4, on open sea with an island in each corner. Heights have one more on each side than tiles. */
+function toSmall(heights: Float32Array, grid: number, seed: number): Float32Array {
+  const [size, offset] = [SMALL_GRID + 1, (SMALL_GRID - grid) / 2]
+  const out = new Float32Array(size * size)
+  // The islands keep to the corners, so boats can leave on every side.
   const isles = [[17, 18, 15], [142, 20, 17], [19, 141, 17], [141, 142, 15]]
-  terrain.heights.forEach((_, i) => {
-    const [x, z] = [i % VERTS, Math.floor(i / VERTS)]
+  for (let i = 0; i < out.length; i++) {
+    const [x, z] = [i % size, Math.floor(i / size)]
     let d = -99
-    for (const [cx, cz, size] of isles) d = Math.max(d, size - Math.hypot(x - cx, z - cz) + (fbm(x / 9, z / 9, land.seed) - 0.5) * 11)
-    d = Math.min(d, Math.min(x, z, GRID - x, GRID - z) - 1.5)
-    terrain.heights[i] = d < 0 ? Math.max(-2.6, d * 0.45) : 0.3 * Math.min(1, d / 2) + smoothstep(2, 9, d) * (0.4 + 3 * fbm(x / 12, z / 12, land.seed + 1))
-  })
-  for (let z = 0; z <= grid; z++) {
-    for (let x = 0; x <= grid; x++) terrain.heights[(z + offset) * VERTS + x + offset] = small.heights[z * (grid + 1) + x]
+    for (const [cx, cz, wide] of isles) d = Math.max(d, wide - Math.hypot(x - cx, z - cz) + (fbm(x / 9, z / 9, seed) - 0.5) * 11)
+    d = Math.min(d, Math.min(x, z, SMALL_GRID - x, SMALL_GRID - z) - 1.5)
+    out[i] = d < 0 ? Math.max(-2.6, d * 0.45) : 0.3 * Math.min(1, d / 2) + smoothstep(2, 9, d) * (0.4 + 3 * fbm(x / 12, z / 12, seed + 1))
+  }
+  for (let z = 0; z <= grid; z++) for (let x = 0; x <= grid; x++) out[(z + offset) * size + x + offset] = heights[z * (grid + 1) + x]
+  return out
+}
+
+/** Set an older, smaller map in the middle of today's. The same land carries on around it, woods and all. */
+function enlarge(small: Pick<WorldState, 'heights' | 'surfaces'>, grid: number, land: Land, nextId: number): Pick<WorldState, 'heights' | 'surfaces'> & { trees: PlacedObject[] } {
+  const core = grid === SMALL_GRID ? small.heights : toSmall(small.heights, grid, land.seed)
+  const [size, by, offset] = [SMALL_GRID + 1, (GRID - SMALL_GRID) / 2, (GRID - grid) / 2]
+  const terrain = new TerrainManager(land)
+  const natural = terrain.heights.slice()
+  for (let z = 0; z < VERTS; z++) {
+    for (let x = 0; x < VERTS; x++) {
+      const [cx, cz] = [clamp(x - by, 0, SMALL_GRID), clamp(z - by, 0, SMALL_GRID)]
+      const out = Math.max(Math.abs(x - by - cx), Math.abs(z - by - cz))
+      // Meet the old edge at whatever height the player left it.
+      if (out < 10) terrain.heights[z * VERTS + x] += (core[cz * size + cx] - natural[(cz + by) * VERTS + cx + by]) * (1 - smoothstep(0, 9, out))
+    }
   }
   terrain.settle()
-  for (let z = 0; z < GRID; z++) for (let x = 0; x < GRID; x++) terrain.surfaces[z * GRID + x] = terrain.tileHeight(x, z) < 0.3 ? Surface.Beach : Surface.Grass
-  for (let z = 0; z < grid; z++) {
-    for (let x = 0; x < grid; x++) terrain.surfaces[(z + offset) * GRID + x + offset] = small.surfaces[z * grid + x]
-  }
-  return { heights: terrain.heights, surfaces: terrain.surfaces }
+  const inside = (x: number, z: number) => x >= offset && z >= offset && x < offset + grid && z < offset + grid
+  terrain.paintWild()
+  for (let z = 0; z < grid; z++) for (let x = 0; x < grid; x++) terrain.surfaces[(z + offset) * GRID + x + offset] = small.surfaces[z * grid + x]
+  // The old land keeps the trees it had, or lost.
+  const grower = new CourseManager(terrain)
+  let s = land.seed + 5
+  grower.plantStarterTrees(() => (s = (s * 48271) % 2147483647) / 2147483647)
+  const trees = [...grower.objects.values()].filter((t) => !inside(t.x, t.z)).map((t, i) => ({ ...t, id: nextId + i }))
+  return { heights: terrain.heights, surfaces: terrain.surfaces, trees }
 }
 
 function parseEconomy(v: unknown): EconomyState {

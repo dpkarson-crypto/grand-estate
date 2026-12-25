@@ -6,6 +6,7 @@ import { SHADES, readSketch, sketchLand } from './mapSketch'
 import { MAX_FILES, MAX_NAME, ResortFiles, adoptOldSaves } from './ResortFiles'
 import type { FileFacts } from './ResortFiles'
 import { MAX_HEIGHT, MAX_STEP, MIN_HEIGHT, TerrainManager } from './TerrainManager'
+import { SMALL_GRID, oldLandform } from './OldLandforms'
 import { GRID, Surface, VERTS } from './types'
 import { weatherAt } from './Weather'
 import { parseWorld, serializeWorld } from './WorldState'
@@ -59,11 +60,11 @@ describe.each(TERRAIN_KINDS)('%s land', (kind) => {
       expect(high).toBeGreaterThan(4)
       expect(steep).toBeLessThanOrEqual(MAX_STEP + 1e-4)
 
-      // More level building land than the whole of the old island, which had about 1,700 tiles.
+      // Five times what a map had to have when it was 160 tiles across.
       const flat = (x: number, z: number) => Math.min(...t.corners(x, z)) > 0.3 && Math.max(...t.corners(x, z)) - Math.min(...t.corners(x, z)) < 0.35
       let level = 0
       for (let i = 0; i < GRID * GRID; i++) if (flat(i % GRID, Math.floor(i / GRID))) level++
-      expect(level).toBeGreaterThan(3600)
+      expect(level).toBeGreaterThan(18_000)
 
       // Water deep enough for the largest yacht runs to the edge of the map.
       const sea = largest((x, z) => t.depthOf(x, z) >= 1.8)
@@ -198,7 +199,71 @@ describe('ResortFiles', () => {
   })
 })
 
-describe('save format 4', () => {
+describe('desert and mountain', () => {
+  it.each(['desert', 'mountain'] as const)('%s is level through the middle, with the high ground in the top corners', (kind) => {
+    for (let seed = 7; seed < 1e6; seed += 142_857) {
+      const t = new TerrainManager({ kind, seed })
+      const highest = (x0: number, z0: number, w: number, d: number) => {
+        let most = -9
+        for (let z = z0; z < z0 + d; z++) for (let x = x0; x < x0 + w; x++) most = Math.max(most, t.vertexHeight(x, z))
+        return most
+      }
+      expect(highest(110, 130, 140, 140), `${kind} ${seed} middle`).toBeLessThan(2.2)
+      expect(highest(0, 180, GRID, 180), `${kind} ${seed} south`).toBeLessThan(3.5)
+      expect(highest(0, 0, 100, 100), `${kind} ${seed} top left`).toBeGreaterThan(7)
+      expect(highest(GRID - 100, 0, 100, 100), `${kind} ${seed} top right`).toBeGreaterThan(7)
+    }
+  })
+})
+
+/** Whole numbers as version 4 wrote its heights. */
+const pack = (values: ArrayLike<number>) => {
+  let bytes = ''
+  for (let i = 0; i < values.length; i++) bytes += String.fromCharCode(values[i] & 255, (values[i] >> 8) & 255)
+  return btoa(bytes)
+}
+
+describe('saves', () => {
+  it.each(TERRAIN_KINDS)('sets a version 4 %s resort in the middle of larger land that carries on from it', (kind) => {
+    const old = oldLandform({ kind, seed: 5 })
+    // The same land, kept within the steepest slope as the game did.
+    const smooth = new TerrainManager({ kind, seed: 5, small: true })
+    const by = (GRID - SMALL_GRID) / 2
+    const at = (i: number) => [i % 161, Math.floor(i / 161)] as const
+    const heights = Array.from({ length: 161 * 161 }, (_, i) => Math.round(smooth.vertexHeight(at(i)[0] + by, at(i)[1] + by) * 1000))
+    expect(Math.abs(old.height(80, 80) - smooth.vertexHeight(180, 180))).toBeLessThan(2)
+    // The player raised a corner of the map.
+    heights[0] += 300
+    const save = {
+      format: 'grand-estate', version: 4, land: { kind, seed: 5 }, heights: pack(heights), surfaces: [0, 160 * 160],
+      objects: { 'hotel/1/2': [9, 40, 50], 'pine/0': [3, 7, 8, 12, 0, 0] }, holes: [], owned: [], economy: newEconomy(),
+    }
+    const back = parseWorld(JSON.stringify(save))
+    expect(back.land).toEqual({ kind, seed: 5, small: true })
+    expect(back.objects.slice(0, 3)).toMatchObject([{ id: 3, x: 107, z: 108 }, { id: 9, type: 'hotel', x: 140, z: 150, turn: 1, level: 2 }, { id: 12, x: 100, z: 100 }])
+    expect(new Set(back.objects.map((o) => o.id)).size).toBe(back.objects.length)
+    expect(back.objects.slice(3).some((o) => o.x >= by && o.z >= by && o.x < by + SMALL_GRID && o.z < by + SMALL_GRID)).toBe(false)
+    let worst = 0
+    let steep = 0
+    for (let i = 0; i < heights.length; i++) worst = Math.max(worst, Math.abs(back.heights[(at(i)[1] + by) * VERTS + at(i)[0] + by] - heights[i] / 1000))
+    for (let i = 0; i < back.heights.length - VERTS; i++) steep = Math.max(steep, Math.abs(back.heights[i] - back.heights[i + VERTS]), (i + 1) % VERTS ? Math.abs(back.heights[i] - back.heights[i + 1]) : 0)
+    expect(worst, kind).toBeLessThan(0.31)
+    expect(steep, kind).toBeLessThanOrEqual(MAX_STEP + 1e-4)
+    // Saved again, it comes back the same.
+    const again = parseWorld(serializeWorld({ ...back, economy: back.economy ?? newEconomy() }))
+    expect(again.land).toEqual(back.land)
+    expect(again.objects).toEqual(back.objects)
+  })
+
+  it('refuses heights that were cut short or damaged', () => {
+    const terrain = new TerrainManager({ kind: 'lakes', seed: 4 })
+    const text = serializeWorld({ land: terrain.land, heights: terrain.heights, surfaces: terrain.surfaces, objects: [], holes: [], owned: [], economy: newEconomy() })
+    const save = JSON.parse(text)
+    expect(() => parseWorld(JSON.stringify({ ...save, heights: save.heights.slice(0, 4000) }))).toThrow()
+    expect(() => parseWorld(JSON.stringify({ ...save, heights: 'AAAA'.repeat(40_000) }))).toThrow()
+    expect(() => parseWorld(JSON.stringify({ ...save, heights: Array(VERTS * VERTS).fill(0) }))).toThrow()
+  })
+
   it('remembers the land and stays small with thousands of trees', () => {
     const land = { kind: 'mountain', seed: 12 } as const
     const terrain = new TerrainManager(land)
@@ -210,19 +275,18 @@ describe('save format 4', () => {
     const back = parseWorld(text)
     expect(back.land).toEqual(land)
     expect(back.objects).toEqual([...course.objects.values()].map(({ id, type, x, z, turn }) => ({ id, type, x, z, turn })))
-    expect(Math.max(...back.heights.map((h, i) => Math.abs(h - terrain.heights[i])))).toBeLessThan(0.001)
+    expect(back.heights.reduce((most, h, i) => Math.max(most, Math.abs(h - terrain.heights[i])), 0)).toBeLessThan(0.0051)
   })
 
   it('moves a 96-wide estate to the middle, with its regatta buoys and new islands around it', () => {
     const economy = { ...newEconomy(), cash: 777, regatta: { course: '25.5,71.5 19.5,68.5', best: 40, prizeDay: 1 } }
     const old = { format: 'grand-estate', version: 3, heights: Array(97 * 97).fill(1000), surfaces: Array(96 * 96).fill(1), objects: [{ id: 1, type: 'hotel', x: 10, z: 20, turn: 1 }], holes: [], owned: [], economy }
     const back = parseWorld(JSON.stringify(old))
-    expect(back.objects[0]).toMatchObject({ x: 42, z: 52, turn: 1 })
-    expect(back.economy).toMatchObject({ cash: 777, regatta: { course: '57.5,103.5 51.5,100.5' } })
-    const height = (x: number, z: number) => back.heights[z * VERTS + x]
+    expect(back.objects[0]).toMatchObject({ x: 142, z: 152, turn: 1 })
+    expect(back.economy).toMatchObject({ cash: 777, regatta: { course: '157.5,203.5 151.5,200.5' } })
+    const height = (x: number, z: number) => back.heights[(z + 100) * VERTS + x + 100]
     expect(height(80, 80)).toBe(1)
     expect([height(17, 18), height(142, 20), height(19, 141), height(141, 142)].every((h) => h > 0.5)).toBe(true)
-    for (let i = 0; i <= GRID; i++) expect(Math.max(height(0, i), height(i, 0), height(GRID, i), height(i, GRID))).toBeLessThan(0)
     // Boats can still leave from the middle of each side.
     for (const [x, z] of [[80, 4], [80, 156], [4, 80], [156, 80]]) expect(height(x, z)).toBeLessThan(-2)
   })

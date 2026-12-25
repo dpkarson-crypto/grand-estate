@@ -34,24 +34,28 @@ function workOut(terrain: TerrainManager): Streets {
   const surface = (x: number, z: number): number => (x < 0 || z < 0 || x >= GRID || z >= GRID ? -1 : terrain.surfaces[z * GRID + x])
   const kept = new Uint8Array(GRID * GRID)
   let walks = 0
-  terrain.surfaces.forEach((s, i) => {
-    if (s === Surface.Sidewalk) walks++
-    if (s !== Surface.Road) return
+  // Only a few tiles are road, so they are picked out once.
+  const road: number[] = []
+  for (let i = 0; i < terrain.surfaces.length; i++) {
+    if (terrain.surfaces[i] === Surface.Sidewalk) walks++
+    else if (terrain.surfaces[i] === Surface.Road) road.push(i)
+  }
+  for (const i of road) {
     const { x, z } = at(i)
     if (SIDES.some(([dx, dz]) => [Surface.Sidewalk, Surface.BikeLane].includes(surface(x + dx, z + dz) as 11 | 12))) kept[i] = 1
-  })
+  }
 
   // Every straight way over a road from one side to the other.
   const spans = new Map<string, { axis: number; x: number; z: number; length: number }>()
   for (const axis of [0, 1]) {
     const [dx, dz] = axis ? [0, 1] : [1, 0]
-    terrain.surfaces.forEach((s, i) => {
+    for (const i of road) {
       const { x, z } = at(i)
-      if (s !== Surface.Road || !forPeople(surface(x - dx, z - dz))) return
+      if (!forPeople(surface(x - dx, z - dz))) continue
       let length = 1
       while (length < 4 && surface(x + dx * length, z + dz * length) === Surface.Road) length++
       if (length < 4 && forPeople(surface(x + dx * length, z + dz * length))) spans.set(`${axis}/${x}/${z}`, { axis, x, z, length })
-    })
+    }
   }
   const ranked = [...spans.values()].map((s) => {
     const [dx, dz] = s.axis ? [0, 1] : [1, 0]

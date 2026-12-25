@@ -69,13 +69,13 @@ describe('TerrainManager', () => {
   it('generates a sound island from any seed', () => {
     for (let seed = 7; seed < 1e6; seed += 66667) {
       const t = new TerrainManager({ kind: 'islands', seed })
-      for (let i = 0; i <= GRID; i++) {
-        for (const h of [t.vertexHeight(0, i), t.vertexHeight(GRID, i), t.vertexHeight(i, 0), t.vertexHeight(i, GRID)]) expect(h).toBeLessThan(-1.8)
-      }
+      let edge = -9
+      for (let i = 0; i <= GRID; i++) edge = Math.max(edge, t.vertexHeight(0, i), t.vertexHeight(GRID, i), t.vertexHeight(i, 0), t.vertexHeight(i, GRID))
+      expect(edge).toBeLessThan(-1.8)
       const land = t.heights.filter((h) => h > 0.3).length / t.heights.length
       expect(land).toBeGreaterThan(0.18)
       expect(land).toBeLessThan(0.55)
-      expect(Math.max(...t.heights)).toBeGreaterThan(3)
+      expect(t.heights.reduce((a, b) => Math.max(a, b))).toBeGreaterThan(3)
       expect(steepest(t)).toBeLessThanOrEqual(MAX_STEP + 1e-4)
     }
   })

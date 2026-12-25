@@ -95,13 +95,13 @@ The estate has seven departments: golf, resort, marina, racket, beach, hunting a
 
 | Land | What is there | What it changes |
 | --- | --- | --- |
-| Island Chain | Four large islands and small cays, a volcano, sheltered channels | Deep water on every side |
+| Island Chain | Five islands and small cays, a volcano, sheltered channels | Deep water on every side |
 | Beach Coast | A long beach, a river lagoon, dunes, hills, barrier islands | Holiday guests +12% |
-| Desert Canyon | Mesas, dunes, a palm oasis, a gulf coast | Golfers +12%, little rain, turf costs 60% more to keep |
-| Mountain Valley | Snow peaks, a fjord, meadows, pine forest | Hunting and sport guests +15%, more cloud and rain |
-| Lakes and Woods | Four lakes, a wide river, oak groves, a ridge | Most open building land, turf costs 20% less |
+| Desert Flats | Level flats, a palm oasis, a gulf coast, red table mountains in the top corners | Golfers +12%, little rain, turf costs 60% more to keep |
+| Mountain Valley | A wide level valley, a fjord, pine woods, snow peaks in the top corners | Hunting and sport guests +15%, more cloud and rain |
+| Lakes and Woods | Five lakes, a wide river, oak groves, a ridge | Most open building land, turf costs 20% less |
 
-Each map is 160 tiles (1,600 yards) across, and the country carries on beyond it as scenery. **Show different maps** draws new versions of all five. **Bare Earth** in the Paint tab lays desert ground anywhere.
+Each map is 360 tiles (3,600 yards) across, five times the area of the first large maps, and the country carries on beyond it as scenery. **Show different maps** draws new versions of all five. **Bare Earth** in the Paint tab lays desert ground anywhere.
 
 ## Marina
 
@@ -138,7 +138,7 @@ The **Full screen** button is in the top bar, or in the menu on a phone. An iPho
 
 **My Resorts** holds up to 12 resorts in the browser. Each can be opened, renamed, copied, restarted, deleted, or exported to a file. The open resort saves after every edit and every 10 seconds, and reopens on the next visit. Restarting keeps the same land and goes back to day 1, and Undo brings the old resort back until you switch resorts or close the page. Deleting cannot be undone.
 
-Saves from the first version move into My Resorts by themselves. Their 96-tile map sits in the middle of the larger one, with new islands around it.
+Saves from the first version move into My Resorts by themselves. Older, smaller maps sit in the middle of today's larger one, with everything on them as it was, and the land carries on around them. The **Map** button by the turn buttons shows the whole estate, and pressing a spot takes the view there.
 
 ## Look and performance
 
@@ -161,6 +161,7 @@ People, trees, water and materials are drawn with photo textures and real daylig
 | `Streets.ts`, `Parking.ts` | Crossings and cycling, and the way in and out of each parking bay |
 | `Scatter.ts` | What to plant over an area, and how densely |
 | `Landforms.ts`, `noise.ts` | The five kinds of land: shape, climate, colors, trees and demand |
+| `OldLandforms.ts` | The land as it was on 160-tile maps, for resorts begun then. Do not change it |
 | `CourseManager.ts` | Placed objects, placement rules and golf holes |
 | `GolfSimulator.ts` | Ball flight, bounce, roll and collisions |
 | `GolfRound.ts` | One playthrough: strokes, clubs, swing meter and penalties |

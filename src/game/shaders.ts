@@ -192,13 +192,19 @@ vec3 surfaceColor(vec2 p, float h, float steep, float broad, float patchy, inout
   float bare = smoothstep(mix(0.62, 0.46, uStrata), mix(1.0, 0.7, uStrata), steep) * min(1.0, kind.x + wild);
   bare = max(bare * 0.9, wild * smoothstep(uSnow - 3.2, uSnow - 0.4, h + (broad - 0.5) * 2.4) * 0.85);
   float layers = vnoise(vec2(h * 3.1 + vnoise(p * 0.12) * 1.6, 3.0)) * 0.65 + vnoise(vec2(h * 9.0 + vnoise(p * 0.3), 9.0)) * 0.35;
-  vec3 crag = photo(${layer('stone')}, vec2(p.x + p.y, h * 1.3) * 0.21) * 0.6 + photo(${layer('stone')}, r * 0.13) * 0.4;
+  // Seen from the side it faces, so the rock is as sharp on a cliff as on the flat.
+  vec3 facing = pow(abs(normalize(vUp)), vec3(4.0)); facing /= facing.x + facing.y + facing.z;
+  vec3 crag = photo(${layer('stone')}, vec2(p.y, h) * 0.42) * facing.x + photo(${layer('stone')}, p * 0.42) * facing.y + photo(${layer('stone')}, vec2(p.x, h) * 0.42) * facing.z;
+  crag = crag * 0.65 + photo(${layer('stone')}, r * 0.11) * 0.35;
+  // Dry high country is redder than the flats, so the heights stand out from above.
+  c = mix(c, uCliff * mix(1.25, 1.6, broad), wild * step(0.9, uStrata) * smoothstep(3.0, 9.0, h) * 0.6);
   c = mix(c, uCliff * mix(1.0, 0.62 + 0.85 * layers, uStrata) * mix(0.8, 1.15, broad), bare);
   float white = wild * smoothstep(uSnow - 0.3, uSnow + 0.7, h + (broad - 0.5) * 2.2 + (patchy - 0.5) * 0.8) * smoothstep(0.72, 0.4, steep + (broad - 0.5) * 0.3);
-  c = mix(c, vec3(0.80, 0.84, 0.90), white);
+  c = mix(c, vec3(0.60, 0.65, 0.72), white);
   vec3 detail = vec3(1.0) + (turf - 1.0) * min(1.0, kind.x * 1.15) + (grain - 1.0) * kind.y + (stones - 1.0) * kind.z * 0.95 + (tar - 1.0) * kind.w;
   detail = mix(detail, crag, bare * 0.85);
-  detail = mix(detail, vec3(1.0) + (grain - 1.0) * 0.25, white);
+  // Wind-packed snow, with the rock showing through in places.
+  detail = mix(detail, vec3(1.0) + (grain - 1.0) * 0.45 + (crag - 1.0) * (0.16 + 0.3 * smoothstep(0.2, 0.7, steep)), white);
   c *= clamp(detail, 0.42, 1.75);
   relief = dot(stones, vec3(0.333)) * 0.02 * kind.z;
   diffuseColor.rgb = c;

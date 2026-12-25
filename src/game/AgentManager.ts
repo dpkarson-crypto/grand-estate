@@ -694,7 +694,7 @@ export class AgentManager {
 
   /** Places that are finished, as against building sites. */
   private *running(): Generator<PlacedObject> {
-    for (const o of this.course.objects.values()) if (!this.economy.unfinished(o.id)) yield o
+    for (const o of this.course.built) if (!this.economy.unfinished(o.id)) yield o
   }
 
   /** Guests come through the gate if there is one, or else by the Clubhouse door. */
@@ -722,7 +722,7 @@ export class AgentManager {
   private roomFor(key: NeedKey, planned = false): number {
     if (key === 'holes') return this.course.holes.length * GOLFERS_PER_HOLE
     let room = 0
-    for (const o of planned ? this.course.objects.values() : this.running()) {
+    for (const o of planned ? this.course.built : this.running()) {
       if (OBJECT_DEFS[o.type].building && needOf(o.type) === key) room += this.termsOf(o).capacity
     }
     return room
@@ -1575,7 +1575,7 @@ export class AgentManager {
   }
 
   private freeBench(g: Guest): PlacedObject | null {
-    const near = [...this.course.objects.values()].filter((o) => o.type === 'bench' && Math.hypot(o.x - g.x, o.z - g.z) < 18 && !this.guests.some((other) => other.benchId === o.id))
+    const near = this.course.built.filter((o) => o.type === 'bench' && Math.hypot(o.x - g.x, o.z - g.z) < 18 && !this.guests.some((other) => other.benchId === o.id))
     return near.length ? near[Math.floor(this.random() * near.length)] : null
   }
 

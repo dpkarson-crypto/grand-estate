@@ -33,6 +33,8 @@ const NEIGHBOURS = [[1, 0], [-1, 0], [0, 1], [0, -1]]
 const VACANCY_SECONDS = 40
 const ROUTE_RETRY_SECONDS = 4
 const TRIP_LIMIT = 150
+/** Boats come from and leave for a point this far off, or the edge of the map if that is nearer. */
+const OFFING = 110
 
 // ---- Placement rules ----
 
@@ -72,7 +74,7 @@ export function checkMarinaPlacement(type: ObjectType, rect: TileRect, terrain: 
     return { ok: false, reason: rule.kind === 'course' ? 'That floats on open water' : `Every tile needs ${deep}. Dredge first` }
   }
   if (rule.onPier && !onPier(rect, terrain)) return { ok: false, reason: 'That must touch a pier' }
-  if (type === 'slipsuper' && ![...course.objects.values()].some((o) => o.type === 'yachtclub')) {
+  if (type === 'slipsuper' && !course.built.some((o) => o.type === 'yachtclub')) {
     return { ok: false, reason: 'Superyachts need a Yacht Club first' }
   }
   return { ok: true }
@@ -185,7 +187,7 @@ export class MarinaManager {
     for (const t of tilesIn(rect)) {
       if (!this.terrain.inBounds(t.x, t.z) || this.terrain.tileSurface(t.x, t.z) !== Surface.Pier) continue
       this.terrain.setPier(t, false)
-      const stranded = [...this.course.objects.values()].some((o) => OBJECT_DEFS[o.type].marina?.onPier && !onPier(this.course.rectOf(o), this.terrain))
+      const stranded = this.course.built.some((o) => OBJECT_DEFS[o.type].marina?.onPier && !onPier(this.course.rectOf(o), this.terrain))
       if (stranded) {
         this.terrain.setPier(t, true)
         blocked = true
@@ -200,12 +202,12 @@ export class MarinaManager {
   }
 
   get slips(): PlacedObject[] {
-    return [...this.course.objects.values()].filter((o) => isSlip(o.type))
+    return this.course.built.filter((o) => isSlip(o.type))
   }
 
   /** Buoys in the order they were placed. */
   get buoys(): { x: number; z: number }[] {
-    return [...this.course.objects.values()].filter((o) => o.type === 'buoy').sort((a, b) => a.id - b.id).map((o) => this.course.centerOf(o))
+    return this.course.built.filter((o) => o.type === 'buoy').sort((a, b) => a.id - b.id).map((o) => this.course.centerOf(o))
   }
 
   get hasClub(): boolean {
@@ -322,7 +324,7 @@ export class MarinaManager {
   }
 
   private has(type: ObjectType): boolean {
-    for (const o of this.course.objects.values()) if (o.type === type && !this.economy.unfinished(o.id)) return true
+    for (const o of this.course.built) if (o.type === type && !this.economy.unfinished(o.id)) return true
     return false
   }
 
@@ -446,7 +448,7 @@ export class MarinaManager {
       if (d > distance[i]) continue
       const x = i % GRID
       const z = Math.floor(i / GRID)
-      if (x === 0 || z === 0 || x === GRID - 1 || z === GRID - 1) {
+      if (x === 0 || z === 0 || x === GRID - 1 || z === GRID - 1 || (d >= OFFING && Math.hypot(x - c.x, z - c.z) > OFFING * 0.6)) {
         const route: Tile[] = []
         for (let n = i; n >= 0; n = from[n]) route.push({ x: n % GRID, z: Math.floor(n / GRID) })
         return route.reverse()

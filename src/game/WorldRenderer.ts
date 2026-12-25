@@ -132,10 +132,12 @@ export class WorldRenderer {
   private insetGoal = 0
   /** Radius last asked of lookAt, kept while the panel below changes size. Null once the player zooms. */
   private framed: number | null = null
-  private azimuth = (Math.PI * 3) / 4
+  /** North is towards the top of the screen, as it is on the maps in the resort list. */
+  private azimuth = Math.PI * 0.64
   private azimuthGoal = this.azimuth
 
-  private readonly ground: THREE.Mesh<THREE.BufferGeometry, THREE.Material>
+  /** The map in square pieces, so that only those in view are drawn. They share their heights and normals. */
+  private readonly ground: THREE.Mesh<THREE.BufferGeometry, THREE.Material>[]
   private readonly backdrop: Backdrop
   private readonly water: THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>
   private readonly heightTexture: THREE.DataTexture
@@ -260,14 +262,18 @@ export class WorldRenderer {
     this.heightTexture.magFilter = this.heightTexture.minFilter = THREE.LinearFilter
 
     this.uniforms = { uSurface: { value: this.surfaceTexture }, uPaved: { value: this.pavedTexture }, uMarks: { value: this.marksTexture }, uPalette: { value: surfacePalette(terrain.land.kind) }, uGrid: { value: 0.07 }, uWild: { value: 0 }, uSnow: { value: 99 }, uStrata: { value: 0 }, uCliff: { value: new THREE.Color() } }
-    this.ground = new THREE.Mesh(gridGeometry(), terrainMaterial(this.uniforms))
-    this.ground.castShadow = this.ground.receiveShadow = true
-    this.backdrop = new Backdrop(this.ground.material)
+    const soil = terrainMaterial(this.uniforms)
+    this.ground = gridGeometries().map((g) => {
+      const piece = new THREE.Mesh(g, soil)
+      piece.castShadow = piece.receiveShadow = true
+      return piece
+    })
+    this.backdrop = new Backdrop(soil)
     this.water = new THREE.Mesh(new THREE.PlaneGeometry(5000, 5000).rotateX(-Math.PI / 2), waterMaterial(this.heightTexture, this.backdrop.far, this.waterTint, this.chart, { value: this.daylight.sea }, { value: this.daylight.air }, this.sunward, { value: this.daylight.sun.color }))
     this.water.position.set(GRID / 2, 0, GRID / 2)
     this.water.renderOrder = 1
     this.flora = new Flora(terrain, course, coarse)
-    this.scene.add(this.ground, this.backdrop.mesh, this.water, this.flora.group)
+    this.scene.add(...this.ground, this.backdrop.mesh, this.water, this.flora.group)
 
     const cursorGeometry = new THREE.BufferGeometry()
     cursorGeometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(MAX_CURSOR_TILES * 8 * 3), 3))
@@ -711,12 +717,9 @@ export class WorldRenderer {
     const [ax, az] = close && this.close ? [this.close.x, this.close.z] : [this.focus.x, this.focus.z]
     const wide = this.zoom * Math.max(1, this.container.clientWidth / Math.max(1, this.container.clientHeight))
     const reach = close ? 95 : Math.min(190, wide * 1.35 + 8)
-    if (this.flora.look(ax, az, reach, close || this.zoom < 22, this.sharpness > 0.55 && (this.zoom < 24 || close))) this.gl.shadowMap.needsUpdate = true
+    if (this.flora.look(ax, az, reach, close || this.zoom < 22, this.sharpness > 0.55 && (this.zoom < 24 || close), !close && this.zoom > 48)) this.gl.shadowMap.needsUpdate = true
     const span = close ? 42 : Math.min(118, wide * 1.15 + 6)
-    // A wide view covers the whole map, so its shadows centre on the map.
-    const pull = Math.max(0, span + (GRID / 2) * 1.42 - 160) / 71
-    const toward = (v: number) => v + (GRID / 2 - v) * Math.min(1, pull)
-    if (this.daylight.cover(toward(ax), Math.max(0, this.terrain.groundAt(ax, az)), toward(az), span)) {
+    if (this.daylight.cover(ax, Math.max(0, this.terrain.groundAt(ax, az)), az, span)) {
       this.gl.shadowMap.needsUpdate = true
       this.daylight.update(hour, weather, this.clouds.flash)
     }
@@ -885,8 +888,8 @@ export class WorldRenderer {
 
   private syncHeights(): void {
     const { heights } = this.terrain
-    const pos = this.ground.geometry.getAttribute('position') as THREE.BufferAttribute
-    const normal = this.ground.geometry.getAttribute('normal') as THREE.BufferAttribute
+    const pos = this.ground[0].geometry.getAttribute('position') as THREE.BufferAttribute
+    const normal = this.ground[0].geometry.getAttribute('normal') as THREE.BufferAttribute
     const half = this.heightTexture.image.data as Uint16Array
     const n = new THREE.Vector3()
     for (let z = 0; z < VERTS; z++) {
@@ -903,7 +906,6 @@ export class WorldRenderer {
       }
     }
     pos.needsUpdate = normal.needsUpdate = this.heightTexture.needsUpdate = true
-    this.ground.geometry.computeBoundingSphere()
     this.backdrop.sync(this.terrain)
   }
 
@@ -1489,24 +1491,39 @@ function setSails(model: BoatModel, degrees: number, side: number): void {
   if (model.jib) model.jib.rotation.set(0, angle * 0.4, model.jib.userData.rake)
 }
 
-/** Indexed grid. Heights and normals are filled in by the first sync. */
-function gridGeometry(): THREE.BufferGeometry {
+/** Tiles along each side of a piece of ground. */
+const PIECE = 40
+
+/** The ground in pieces that share one set of points. Heights and normals are filled in by the first sync. */
+function gridGeometries(): THREE.BufferGeometry[] {
   const pos = new Float32Array(VERTS * VERTS * 3)
-  const index: number[] = []
-  for (let z = 0; z < VERTS; z++) {
-    for (let x = 0; x < VERTS; x++) {
-      const i = z * VERTS + x
-      pos[i * 3] = x
-      pos[i * 3 + 2] = z
-      // Same diagonal as TerrainManager.heightAt.
-      if (x < GRID && z < GRID) index.push(i, i + VERTS, i + 1, i + 1, i + VERTS, i + VERTS + 1)
+  for (let i = 0; i < VERTS * VERTS; i++) {
+    pos[i * 3] = i % VERTS
+    pos[i * 3 + 2] = Math.floor(i / VERTS)
+  }
+  const position = new THREE.BufferAttribute(pos, 3)
+  const normal = new THREE.BufferAttribute(new Float32Array(pos.length), 3)
+  const out: THREE.BufferGeometry[] = []
+  for (let z0 = 0; z0 < GRID; z0 += PIECE) {
+    for (let x0 = 0; x0 < GRID; x0 += PIECE) {
+      const index: number[] = []
+      for (let z = z0; z < Math.min(GRID, z0 + PIECE); z++) {
+        for (let x = x0; x < Math.min(GRID, x0 + PIECE); x++) {
+          const i = z * VERTS + x
+          // Same diagonal as TerrainManager.heightAt.
+          index.push(i, i + VERTS, i + 1, i + 1, i + VERTS, i + VERTS + 1)
+        }
+      }
+      const g = new THREE.BufferGeometry()
+      g.setAttribute('position', position)
+      g.setAttribute('normal', normal)
+      g.setIndex(index)
+      // Tall enough for any height the land can have.
+      g.boundingSphere = new THREE.Sphere(new THREE.Vector3(x0 + PIECE / 2, (MIN_HEIGHT + MAX_HEIGHT) / 2, z0 + PIECE / 2), Math.hypot(PIECE / 2, PIECE / 2, (MAX_HEIGHT - MIN_HEIGHT) / 2))
+      out.push(g)
     }
   }
-  const g = new THREE.BufferGeometry()
-  g.setAttribute('position', new THREE.BufferAttribute(pos, 3))
-  g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(pos.length), 3))
-  g.setIndex(index)
-  return g
+  return out
 }
 
 /** Flat arrow along +x, starting just ahead of the ball. */

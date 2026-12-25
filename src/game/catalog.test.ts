@@ -10,7 +10,7 @@ import { COMPLETE, boostOf, effectText } from './Services'
 import { TerrainManager } from './TerrainManager'
 import { captureWorld, parseWorld, restoreWorld, sameWorld, serializeWorld } from './WorldState'
 import { levelStars, paidFor, placeOf, standingAt, termsAt, topLevel, upgradeCost } from './levels'
-import { OBJECT_DEFS, Surface } from './types'
+import { OBJECT_DEFS, Surface, VERTS } from './types'
 import type { ObjectType, PlacedObject, Tile } from './types'
 
 function setup(height = 1) {
@@ -58,7 +58,7 @@ describe('catalogue', () => {
     for (const kind of new Set(CATALOG_TYPES.map(kindOf))) {
       const { terrain, course, put } = setup(kind === 'sand' || kind === 'shore' ? 0.3 : 1)
       if (kind === 'sand') terrain.surfaces.fill(Surface.Beach)
-      if (['shore', 'waterfront', 'pier'].includes(kind)) for (let z = 84; z < 120; z++) for (let x = 40; x < 120; x++) terrain.heights[z * 161 + x] = -1.5
+      if (['shore', 'waterfront', 'pier'].includes(kind)) for (let z = 84; z < 120; z++) for (let x = 40; x < 120; x++) terrain.heights[z * VERTS + x] = -1.5
       if (kind === 'woods') for (const [x, z] of [[77, 77], [77, 83], [83, 77], [83, 83], [80, 77]]) put('pine', { x, z })
       if (kind === 'pier') for (let z = 83; z < 92; z++) terrain.setPier({ x: 77, z }, true)
       for (const t of CATALOG_TYPES.filter((c) => kindOf(c) === kind)) {

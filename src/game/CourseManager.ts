@@ -3,7 +3,7 @@ import { checkMarinaPlacement, checkMarinaTerrain } from './MarinaManager'
 import { treeAt } from './Landforms'
 import { termsAt } from './levels'
 import type { TerrainManager } from './TerrainManager'
-import { GRID, OBJECT_DEFS, Surface, WATER_LEVEL, YARDS_PER_TILE, isTree } from './types'
+import { GRID, OBJECT_DEFS, Surface, WATER_LEVEL, YARDS_PER_TILE, isTree, isWild } from './types'
 import type { BuildingDef, Hole, ObjectType, PlacedObject, Result, Tile, TileRect, Turn } from './types'
 import type { SavedHole } from './WorldState'
 
@@ -26,6 +26,18 @@ export class CourseManager {
   constructor(terrain: TerrainManager) {
     this.terrain = terrain
   }
+
+  /** Everything but trees, plants and rocks, in the order it was built. There can be thousands of those. */
+  get built(): readonly PlacedObject[] {
+    const key = this.version * 100_000 + this.objects.size
+    if (key !== this.builtAt) {
+      this.builtAt = key
+      this.builtList = [...this.objects.values()].filter((o) => !isTree(o.type) && !isWild(o.type))
+    }
+    return this.builtList
+  }
+  private builtAt = -1
+  private builtList: PlacedObject[] = []
 
   /** The trees that grow on this land. */
   plantStarterTrees(random: () => number): void {

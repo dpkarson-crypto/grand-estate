@@ -8,7 +8,7 @@ import { modelMaterial, part } from './modelParts'
 import { GRID, Surface, TREE_TYPES, isTree, isWild } from './types'
 import type { PlacedObject, TreeType } from './types'
 
-const TREES: Record<TreeType, (light?: boolean) => THREE.BufferGeometry> = { pine: pineGeometry, palm: palmGeometry, oak: oakGeometry, cactus: cactusGeometry }
+const TREES: Record<TreeType, (light?: boolean, tiny?: boolean) => THREE.BufferGeometry> = { pine: pineGeometry, palm: palmGeometry, oak: oakGeometry, cactus: cactusGeometry }
 const LIMITS = { tufts: 14000, bushes: 6400, reeds: 6500, rocks: 3800 }
 type Scatter = keyof typeof LIMITS
 /** How far past the map trees are drawn. */
@@ -30,7 +30,7 @@ interface Tree {
 /** Everything that grows, and the rocks. Only what is near the view is sent to be drawn, with distant trees in a lighter form. */
 export class Flora {
   readonly group = new THREE.Group()
-  private readonly trees: Record<'full' | 'light' | 'far', Record<TreeType, THREE.InstancedMesh>>
+  private readonly trees: Record<'full' | 'light' | 'far' | 'tiny', Record<TreeType, THREE.InstancedMesh>>
   private readonly scatter: Record<Scatter, THREE.InstancedMesh>
   private readonly terrain: TerrainManager
   private readonly course: CourseManager
@@ -40,7 +40,7 @@ export class Flora {
   private wild: Tree[] = []
   private wildOf: unknown = null
   private readonly density: number
-  private drawn = { x: -999, z: -999, reach: 0, full: true, tufts: true }
+  private drawn = { x: -999, z: -999, reach: 0, full: true, tufts: true, tiny: false }
 
   constructor(terrain: TerrainManager, course: CourseManager, coarse: boolean) {
     this.terrain = terrain
@@ -57,8 +57,8 @@ export class Flora {
       this.group.add(mesh)
       return mesh
     }
-    const each = (light: boolean, casts = true) => Object.fromEntries(TREE_TYPES.map((t) => [t, add(TREES[t](light), leafy, casts)])) as Record<TreeType, THREE.InstancedMesh>
-    this.trees = { full: each(false), light: each(true), far: each(true, false) }
+    const each = (light: boolean, casts = true, tiny = false) => Object.fromEntries(TREE_TYPES.map((t) => [t, add(TREES[t](light, tiny), leafy, casts)])) as Record<TreeType, THREE.InstancedMesh>
+    this.trees = { full: each(false), light: each(true), far: each(true, false), tiny: each(true, true, true) }
     this.scatter = { tufts: add(tuftGeometry(), leafy, false), reeds: add(tuftGeometry(), leafy, false), bushes: add(bushGeometry(), leafy, true), rocks: add(rockGeometry(), modelMaterial(true), true) }
     const white = new THREE.Color(1, 1, 1)
     for (const mesh of Object.values(this.scatter)) mesh.setColorAt(0, white)
@@ -100,32 +100,31 @@ export class Flora {
   }
 
   /** Choose what to draw for a view centred here. Returns true when shadows need drawing again. */
-  look(x: number, z: number, reach: number, full: boolean, tufts: boolean): boolean {
+  look(x: number, z: number, reach: number, full: boolean, tufts: boolean, tiny = false): boolean {
     const d = this.drawn
     // A margin around the view means small moves cost nothing.
-    if (d.reach && Math.hypot(d.x - x, d.z - z) < (full ? 7 : 18) && reach <= d.reach && d.reach < reach * 1.7 + 30 && d.full === full && d.tufts === tufts) return false
-    this.drawn = { x, z, reach: reach + (full ? 9 : 24), full, tufts }
+    if (d.reach && Math.hypot(d.x - x, d.z - z) < (full ? 7 : 18) && reach <= d.reach && d.reach < reach * 1.7 + 30 && d.full === full && d.tufts === tufts && d.tiny === tiny) return false
+    this.drawn = { x, z, reach: reach + (full ? 9 : 24), full, tufts, tiny }
     this.placeTrees()
     this.placeWild()
     return true
   }
 
   private placeTrees(): void {
-    const { x, z, reach, full } = this.drawn
-    const lists = { full: new Map<TreeType, Tree[]>(), light: new Map<TreeType, Tree[]>(), far: new Map<TreeType, Tree[]>() }
+    const { x, z, reach, full, tiny } = this.drawn
+    const sizes = ['full', 'light', 'far', 'tiny'] as const
+    const lists = { full: new Map<TreeType, Tree[]>(), light: new Map<TreeType, Tree[]>(), far: new Map<TreeType, Tree[]>(), tiny: new Map<TreeType, Tree[]>() }
     for (const t of TREE_TYPES) {
-      lists.full.set(t, [])
-      lists.light.set(t, [])
-      lists.far.set(t, [])
+      for (const s of sizes) lists[s].set(t, [])
     }
     for (const list of [this.planted, this.wild]) {
       for (const tree of list) {
         const far = Math.hypot(tree.x - x, tree.z - z)
-        if (far < reach) lists[!full ? 'light' : far < NEAR ? 'full' : far < SHADED ? 'light' : 'far'].get(tree.type)!.push(tree)
+        if (far < reach) lists[tiny ? 'tiny' : !full ? 'light' : far < NEAR ? 'full' : far < SHADED ? 'light' : 'far'].get(tree.type)!.push(tree)
       }
     }
     const [m, q, up, at, size] = [new THREE.Matrix4(), new THREE.Quaternion(), new THREE.Vector3(0, 1, 0), new THREE.Vector3(), new THREE.Vector3()]
-    for (const kind of ['full', 'light', 'far'] as const) {
+    for (const kind of sizes) {
       for (const type of TREE_TYPES) {
         const mesh = this.trees[kind][type]
         const list = lists[kind].get(type)!

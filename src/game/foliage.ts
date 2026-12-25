@@ -88,15 +88,17 @@ function dice(seed: number): () => number {
 }
 
 /** Each tree comes in full, and in a light version for the distance. */
-export function pineGeometry(light = false): THREE.BufferGeometry {
+/** `tiny` is for the widest views, where a tree is a few pixels tall: fewer, broader boughs and no trunk. */
+export function pineGeometry(light = false, tiny = false): THREE.BufferGeometry {
   const roll = dice(11)
   const parts = [trunk([v(0, -0.1, 0), v(0.01, 0.5, 0), v(0, 1.2, 0.01), v(0, 1.95, 0)], [0.075, 0.055, 0.034, 0.006], '#5e4734')]
-  const whorls = light ? 8 : 19
+  if (tiny) parts.pop()
+  const whorls = tiny ? 5 : light ? 8 : 19
   for (let i = 0; i < whorls; i++) {
     const t = i / (whorls - 1)
     const y = 0.32 + t * 1.55
     const reach = 0.6 * (1 - t) ** 0.8 + 0.1
-    const count = light ? 5 : Math.round(8 - t * 3.5)
+    const count = tiny ? 4 : light ? 5 : Math.round(8 - t * 3.5)
     for (let k = 0; k < count; k++) {
       const a = ((k + roll() * 0.6) / count) * Math.PI * 2 + i * 1.1
       const r = reach * (0.78 + roll() * 0.4)
@@ -105,7 +107,7 @@ export function pineGeometry(light = false): THREE.BufferGeometry {
       const points = (light ? [0, 1] : [0, 0.5, 1]).map((s) => dir.clone().multiplyScalar(r * s).setY(y + r * (lift * s - (0.55 - t * 0.35) * s * s)))
       const side = v(-dir.z, (roll() - 0.5) * 0.7, dir.x).normalize()
       const shade = (0.62 + t * 0.4) * (0.88 + roll() * 0.24)
-      parts.push(card('pine', points, side, r * (light ? 1.35 : 0.95) + 0.06, new THREE.Color(shade * 1.3, shade * 1.12, shade * 0.85), v(0, y - 0.25, 0), 0.35))
+      parts.push(card('pine', points, side, r * (tiny ? 1.9 : light ? 1.35 : 0.95) + 0.06, new THREE.Color(shade * 1.3, shade * 1.12, shade * 0.85), v(0, y - 0.25, 0), 0.35))
     }
   }
   return mergeGeometries(parts)

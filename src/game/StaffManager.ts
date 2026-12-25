@@ -115,7 +115,7 @@ export class StaffManager {
   }
 
   private find(type: ObjectType): PlacedObject | undefined {
-    for (const o of this.course.objects.values()) if (o.type === type && !this.economy.unfinished(o.id)) return o
+    for (const o of this.course.built) if (o.type === type && !this.economy.unfinished(o.id)) return o
     return undefined
   }
 
@@ -138,7 +138,7 @@ export class StaffManager {
       if (!this.course.objects.has(Number(id)) && !this.course.holes.some((h) => h.id === Number(id))) delete condition[Number(id)]
     }
     const share = (seconds / DAY_SECONDS) * this.agents.wear
-    for (const o of this.course.objects.values()) {
+    for (const o of this.course.built) {
       const { care } = OBJECT_DEFS[o.type]
       if (care && !this.economy.unfinished(o.id)) this.economy.changeCondition(o.id, -DAILY_WEAR[care] * share * (1 - this.agents.careFor(o.type)))
     }
@@ -266,7 +266,7 @@ export class StaffManager {
         if (boat.state === 'docked' && slip && free(slip.id)) offer(30 + need(slip.id), () => ({ kind: 'dock', id: slip.id, stops: [this.course.rectOf(slip)] }))
       }
     }
-    for (const o of this.course.objects.values()) {
+    for (const o of this.course.built) {
       const def = OBJECT_DEFS[o.type]
       if (def.care !== m.role || !free(o.id) || this.economy.conditionOf(o.id) > GOOD_ENOUGH) continue
       const rooms = def.building?.lodging ? 1.6 : 1
@@ -280,7 +280,7 @@ export class StaffManager {
 
   /** Go where people are playing or waiting. */
   private coaching(free: (id: number) => boolean): Job | null {
-    const courts = [...this.course.objects.values()].filter((o) => isCourt(o.type) && free(o.id))
+    const courts = this.course.built.filter((o) => isCourt(o.type) && free(o.id))
     if (!courts.length) return null
     const busy = (o: PlacedObject) => this.agents.statsOf(o.id).inUse
     const court = courts.reduce((a, b) => (busy(b) > busy(a) ? b : a))

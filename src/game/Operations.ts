@@ -104,7 +104,7 @@ export class Operations {
     const key = `${this.course.version}/${Object.keys(works).length}`
     if (key === this.seen) return
     this.seen = key
-    const ready = [...this.course.objects.values()].filter((o) => !this.economy.unfinished(o.id))
+    const ready = this.course.built.filter((o) => !this.economy.unfinished(o.id))
     this.types = ready.map((o) => o.type)
     this.makers = ready.filter((o) => MAKES[o.type])
     this.economy.boost = boostOf(ready.map((o) => ({ type: o.type, level: this.course.levelOf(o) })))
@@ -306,7 +306,7 @@ export class Operations {
   // ---- The unexpected ----
 
   private pick(test: (o: PlacedObject) => boolean): PlacedObject | undefined {
-    const all = [...this.course.objects.values()].filter((o) => !this.economy.unfinished(o.id) && test(o))
+    const all = this.course.built.filter((o) => !this.economy.unfinished(o.id) && test(o))
     return all[Math.floor(this.random() * all.length)]
   }
 

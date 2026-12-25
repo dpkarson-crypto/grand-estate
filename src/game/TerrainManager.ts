@@ -1,4 +1,4 @@
-import { DEFAULT_LAND, TERRAINS, landform } from './Landforms'
+import { DEFAULT_LAND, TERRAINS, landform, sameLand } from './Landforms'
 import type { Land, Landform } from './Landforms'
 import { clamp, smoothstep } from './noise'
 import { GRID, PIER_HEIGHT, Surface, VERTS } from './types'
@@ -41,16 +41,21 @@ export class TerrainManager {
       for (let x = 0; x < VERTS; x++) this.heights[vi(x, z)] = clamp(this.shape.height(x, z), -2.6, PEAK)
     }
     this.spread(Array.from(this.heights.keys()), 1)
-    const { wild } = TERRAINS[land.kind]
-    for (let z = 0; z < GRID; z++) {
-      for (let x = 0; x < GRID; x++) this.surfaces[ti(x, z)] = this.tileHeight(x, z) < 0.3 ? Surface.Beach : wild === Surface.Dirt && this.shape.lush(x, z) > 0.5 ? Surface.Grass : wild
-    }
+    this.paintWild()
     this.heightVersion++
     this.surfaceVersion++
   }
 
+  /** Give every tile the surface it has in nature. */
+  paintWild(): void {
+    const { wild } = TERRAINS[this.land.kind]
+    for (let z = 0; z < GRID; z++) {
+      for (let x = 0; x < GRID; x++) this.surfaces[ti(x, z)] = this.tileHeight(x, z) < 0.3 ? Surface.Beach : wild === Surface.Dirt && this.shape.lush(x, z) > 0.5 ? Surface.Grass : wild
+    }
+  }
+
   private setLand(land: Land): void {
-    if (land.kind === this.land.kind && land.seed === this.land.seed) return
+    if (sameLand(land, this.land)) return
     this.land = land
     this.shape = landform(land)
   }

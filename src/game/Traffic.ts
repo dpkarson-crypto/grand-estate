@@ -255,7 +255,7 @@ export class Traffic {
     const { course, economy } = this
     const all: Stop[] = []
     let gate: PlacedObject | undefined
-    for (const o of course.objects.values()) {
+    for (const o of course.built) {
       if (!wantsPath(o.type) || o.type === 'tee' || economy.unfinished(o.id)) continue
       const rect = course.rectOf(o)
       const tile = this.doorstep(o)
@@ -299,7 +299,7 @@ export class Traffic {
       const o = course.objectAt({ x, z })
       return (o && OBJECT_DEFS[o.type].protected) || terrain.tileHeight(x, z) <= 0.01 ? -1 : null
     }
-    for (const o of course.objects.values()) {
+    for (const o of course.built) {
       if (economy.unfinished(o.id)) continue
       if (o.type === 'valetstand') {
         this.valet = o.id

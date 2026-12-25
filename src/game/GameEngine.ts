@@ -27,7 +27,7 @@ import type { Medal, Sea } from './SailingSimulator'
 import { GolfRound } from './GolfRound'
 import type { RoundPhase } from './GolfRound'
 import { TerrainManager } from './TerrainManager'
-import { CLUB_ORDER, GRID, OBJECT_DEFS, ROLES, Surface, isCourt, isLodging, isSlip, isTree } from './types'
+import { CLUB_ORDER, GRID, OBJECT_DEFS, ROLES, Surface, isCourt, isLodging, isPaved, isSlip, isTree } from './types'
 import { Traffic } from './Traffic'
 import { layPaths, proposePaths, stopAt, wantsPath } from './PathPlanner'
 import type { PathProposal, Paving, RouteStyle, Stop } from './PathPlanner'
@@ -484,7 +484,7 @@ export class GameEngine {
     this.endStroke()
     const { kind, name, id } = event
     const { skill } = EVENT_TIERS[event.tier]
-    const pick = (...types: string[]) => [...this.course.objects.values()].filter((o) => types.includes(o.type)).sort((a, b) => this.economy.conditionOf(b.id) - this.economy.conditionOf(a.id))[0]
+    const pick = (...types: string[]) => [...this.course.built].filter((o) => types.includes(o.type)).sort((a, b) => this.economy.conditionOf(b.id) - this.economy.conditionOf(a.id))[0]
     this.verdict = ''
     if (kind === 'golf') {
       const best = [...this.course.holes].sort((a, b) => this.agents.ratingOf(b.id).quality - this.agents.ratingOf(a.id).quality)[0]
@@ -780,6 +780,17 @@ export class GameEngine {
   }
 
   /** Move the camera to a place and select it. */
+  /** Today's map as text, with the middle of the view as a share of its width and height. */
+  overview(): { map: string; kind: Land['kind']; x: number; z: number } {
+    const { x, z } = this.renderer.center
+    return { map: this.drawMap(this.capture(), 120), kind: this.terrain.land.kind, x: x / GRID, z: z / GRID }
+  }
+
+  /** Move the view to a place on the map, given as shares of its width and height. */
+  goTo(x: number, z: number): void {
+    this.renderer.lookAt(x * GRID, z * GRID, 34)
+  }
+
   showPlace(id: number): void {
     const o = this.course.objects.get(id)
     if (!o) return
@@ -1043,7 +1054,7 @@ export class GameEngine {
     if (this.playing || (id !== this.fileId && !this.openResort(id))) return
     this.endStroke()
     const before = this.capture()
-    this.layOut(this.terrain.land)
+    this.layOut({ kind: this.terrain.land.kind, seed: this.terrain.land.seed })
     this.recordEdit(before)
     this.saveNow()
     this.showResort()
@@ -1101,18 +1112,26 @@ export class GameEngine {
   }
 
   private factsOf(state: Pick<WorldState, 'land' | 'heights' | 'surfaces' | 'objects' | 'economy'> & { holes: unknown[] }): FileFacts {
-    const { land, heights, surfaces, objects, economy } = state
+    const { land, economy } = state
+    return { land, day: Math.floor(economy.time) + 1, cash: Math.round(economy.cash), stars: economy === this.economy.state ? this.economy.stars : economy.bestStars, holes: state.holes.length, map: this.drawMap(state, SKETCH_SIZE) }
+  }
+
+  private drawMap({ land, heights, surfaces, objects }: Pick<WorldState, 'land' | 'heights' | 'surfaces' | 'objects'>, size: number): string {
     const on = new Map<number, boolean>()
     for (const o of objects) {
       if (!isTree(o.type) && !OBJECT_DEFS[o.type].protected) continue
       const [w, d] = sizeOf(o.type, o.turn)
       for (let z = o.z; z < o.z + d; z++) for (let x = o.x; x < o.x + w; x++) on.set(z * GRID + x, isTree(o.type))
     }
-    const map = sketch(SKETCH_SIZE, TERRAINS[land.kind].snow, (x, z) => {
-      const here = on.get(z * GRID + x)
-      return { height: heights[z * (GRID + 1) + x], surface: surfaces[z * GRID + x] as Surface, tree: here === true, built: here === false }
+    return sketch(size, TERRAINS[land.kind].snow, (x, z) => {
+      // One dot covers several tiles, so look for buildings and paths over all of them.
+      const half = Math.floor(GRID / size / 2)
+      let built = false
+      for (let b = Math.max(0, z - half); b <= Math.min(GRID - 1, z + half) && !built; b++) {
+        for (let a = Math.max(0, x - half); a <= Math.min(GRID - 1, x + half) && !built; a++) built = on.get(b * GRID + a) === false || isPaved(surfaces[b * GRID + a] as Surface)
+      }
+      return { height: heights[z * (GRID + 1) + x], surface: surfaces[z * GRID + x] as Surface, tree: on.get(z * GRID + x) === true, built }
     })
-    return { land, day: Math.floor(economy.time) + 1, cash: Math.round(economy.cash), stars: economy === this.economy.state ? this.economy.stars : economy.bestStars, holes: state.holes.length, map }
   }
 
   /** Untouched land with the opening money. */
@@ -1150,7 +1169,7 @@ export class GameEngine {
 
   /** Point the camera at the buildings, or at good open ground when there are none. */
   private showResort(jump = false): void {
-    const built = [...this.course.objects.values()].filter((o) => OBJECT_DEFS[o.type].protected).map((o) => this.course.centerOf(o))
+    const built = this.course.built.filter((o) => OBJECT_DEFS[o.type].protected).map((o) => this.course.centerOf(o))
     const mean = (k: 'x' | 'z') => built.reduce((sum, c) => sum + c[k], 0) / built.length
     const { x, z } = built.length ? { x: mean('x'), z: mean('z') } : this.terrain.clearing()
     this.renderer.lookAt(x, z, 34)
@@ -1337,7 +1356,7 @@ export class GameEngine {
     const key = event ? `${event.id}/${this.course.version}` : ''
     if (key === this.dressed) return
     this.dressed = key
-    const club = event ? [...this.course.objects.values()].find((o) => o.type === 'clubhouse') : undefined
+    const club = event ? this.course.built.find((o) => o.type === 'clubhouse') : undefined
     this.renderer.dressEvent(event ? [...(club ? [this.course.rectOf(club)] : []), ...this.events.venues(event.kind)].slice(0, 14) : [])
   }
 
@@ -1360,7 +1379,7 @@ export class GameEngine {
     const recent = past.slice(-7)
     const average = recent.length ? recent.reduce((sum, d) => sum + profitOf(d), 0) / recent.length : 0
     let buildings = 0
-    for (const o of this.course.objects.values()) buildings += Math.max(0, this.refundOf(o))
+    for (const o of this.course.built) buildings += Math.max(0, this.refundOf(o))
     this.value = enterpriseValue(buildings, average)
     this.economy.credit = creditLimit(this.value)
   }
@@ -1431,7 +1450,7 @@ export class GameEngine {
       const s = this.agents.statsOf(h.id)
       return { id: h.teeId, name: `Hole ${i + 1}`, income: s.lastIncome, cost: 0, visits: s.lastVisits, payback: null }
     })
-    for (const o of this.course.objects.values()) {
+    for (const o of this.course.built) {
       const def = OBJECT_DEFS[o.type]
       if ((!def.building && !isSlip(o.type)) || this.economy.unfinished(o.id)) continue
       const s = this.agents.statsOf(o.id)
@@ -1446,7 +1465,7 @@ export class GameEngine {
     const { state } = this.economy
     const buildings = new Set<string>()
     let slips = 0
-    for (const o of this.course.objects.values()) {
+    for (const o of this.course.built) {
       if (OBJECT_DEFS[o.type].building && !this.economy.unfinished(o.id)) buildings.add(o.type)
       if (isSlip(o.type)) slips++
     }
@@ -2347,7 +2366,7 @@ export class GameEngine {
     if (def.building) {
       const b = this.course.termsOf(o)!
       const rooms = isLodging(o.type)
-      const club = isCourt(o.type) && [...this.course.objects.values()].some((c) => c.type === 'racketclub') ? PAVILION_FEE : 1
+      const club = isCourt(o.type) && this.course.built.some((c) => c.type === 'racketclub') ? PAVILION_FEE : 1
       if (catalogEntry(o.type)) facts.push(...this.effectFacts(o))
       facts.push(
         [rooms ? 'Rooms taken' : 'Guests', `${s.inUse} of ${b.capacity}`],

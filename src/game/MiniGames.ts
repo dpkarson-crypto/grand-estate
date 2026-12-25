@@ -268,7 +268,7 @@ export class MatchGame implements MiniGame {
 // ---- Jet ski slalom ----
 
 export function slalomGates(course: CourseManager): Gate[] {
-  return [...course.objects.values()].filter((o) => o.type === 'slalom').map((o) => {
+  return course.built.filter((o) => o.type === 'slalom').map((o) => {
     const c = toWorld(o, 0, 0)
     const right = toWorld(o, 1, 0)
     return { ...c, ax: right.x - c.x, az: right.z - c.z }
@@ -312,7 +312,7 @@ export class SkiGame implements MiniGame {
     this.final = final
     const { terrain, course } = world
     const gates = slalomGates(course)
-    const ramps = [...course.objects.values()].filter((o) => o.type === 'ramp').map((o) => {
+    const ramps = course.built.filter((o) => o.type === 'ramp').map((o) => {
       const c = toWorld(o, 0, 0)
       const top = toWorld(o, 0, -1)
       return { ...c, ux: top.x - c.x, uz: top.z - c.z }

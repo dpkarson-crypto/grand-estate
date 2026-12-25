@@ -5,7 +5,7 @@ import type { CatalogType } from './catalog'
 import { COST, STANDING, SURFACE_COST, TRADE } from './GameBalanceConfig'
 
 /** Tiles per side of the map. Vertices per side is GRID + 1. */
-export const GRID = 160
+export const GRID = 360
 export const VERTS = GRID + 1
 /** One tile is 10 yards. World units are tiles on every axis. */
 export const YARDS_PER_TILE = 10

@@ -1,10 +1,11 @@
-import { RotateCcw, RotateCw } from 'lucide-react'
+import { Map as MapIcon, RotateCcw, RotateCw } from 'lucide-react'
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { GameEngine } from '../game/GameEngine'
 import { BuildToolbar } from './BuildToolbar'
 import { FilePanel } from './FilePanel'
 import { toggleFullScreen } from './fullScreen'
 import { HomeScreenDialog } from './HomeScreenDialog'
+import { MapDialog } from './MapDialog'
 import { MiniPanel, Sight } from './MiniPanels'
 import { PlanBar } from './PlanBar'
 import { SailPanel } from './SailPanel'
@@ -99,6 +100,11 @@ export function Hud({ engine }: { engine: GameEngine }) {
               )}
             </div>
             <div className={`flex flex-col gap-2.5 compact:flex-row short:!flex-col ${covered || view.mini || (view.play && !view.play.overhead) ? 'hidden' : ''}`}>
+              {building && (
+                <button type="button" className={round} title="Map" aria-label="Map" onClick={() => setWindow('map')}>
+                  <MapIcon size={20} />
+                </button>
+              )}
               <button type="button" className={round} title="Rotate view left (Q)" aria-label="Rotate view left" onClick={() => engine.rotateCamera(1)}>
                 <RotateCw size={20} />
               </button>
@@ -116,6 +122,7 @@ export function Hud({ engine }: { engine: GameEngine }) {
         </div>
       )}
       {building && window === 'trophies' && <TrophyDialog engine={engine} view={view} onClose={close} />}
+      {building && window === 'map' && <MapDialog engine={engine} onClose={close} />}
       {building && window === 'events' && <EventsDialog engine={engine} view={view} onClose={close} />}
       {building && (window === 'resorts' || view.welcome) && <ResortsDialog engine={engine} view={view} onClose={close} />}
       {building && window === 'homescreen' && !view.welcome && <HomeScreenDialog onClose={close} />}
