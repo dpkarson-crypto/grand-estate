@@ -187,13 +187,18 @@ export function landform(land: Land): Landform {
 
   if (kind === 'desert') {
     const oasis = { x: 238 + jitter(1, 12), z: 150 + jitter(2, 12) }
+    const creek = 84 + jitter(3, 8)
     const phase = r(4) * 6.28
     const ring = (x: number, z: number) => Math.hypot((x - oasis.x) / 1.25, z - oasis.z) + (n(x, z, 11, 3) - 0.5) * 9
     return {
       lush: (x, z) => smoothstep(24, 17, ring(x, z)),
       height(x, z) {
         const coast = 300 + 13 * Math.sin(x / 50 + phase) + (n(x, 0, 42, 4) - 0.5) * 32
-        const d = coast - z + (n(x, z, 12, 5) - 0.5) * 5
+        // A creek winds in from the gulf to a lagoon, for a second waterfront well inland.
+        const bend = creek + 14 * Math.sin(z / 24 + phase)
+        const lagoon = 21 - Math.hypot((x - bend) / 1.3, z - 206) + (n(x, z, 15, 12) - 0.5) * 14
+        const wet = Math.max(lagoon, z > 206 ? 9 - Math.abs(x - bend) + (n(x, z, 10, 13) - 0.5) * 4 : -99)
+        const d = Math.min(coast - z + (n(x, z, 12, 5) - 0.5) * 5, -wet)
         const pond = 12 - ring(x, z)
         const beach = 2.6 + 4 * noise(x / 16, z / 16, seed + 6)
         if (d < 0) return shore(d, beach)
@@ -220,15 +225,23 @@ export function landform(land: Land): Landform {
   if (kind === 'mountain') {
     const phase = r(1) * 6.28
     const head = 196 + jitter(3, 12)
+    const arm = 298 + jitter(4, 8)
     return {
       lush: dry,
       height(x, z) {
         // A fjord comes in from the south and ends short of the middle.
         const axis = 262 + 15 * Math.sin(z / 52 + phase) + jitter(2, 10)
         const across = Math.abs(x - axis) + (n(x, z, 16, 3) - 0.5) * 9
-        const wet = Math.min(13 + 9 * Math.exp(-(((z - head - 24) / 17) ** 2)) + smoothstep(330, 520, z) * 30 - across, (z - head) * 0.9 + (n(x, z, 12, 4) - 0.5) * 9)
+        const main = Math.min(13 + 9 * Math.exp(-(((z - head - 24) / 17) ** 2)) + smoothstep(330, 520, z) * 30 - across, (z - head) * 0.9 + (n(x, z, 12, 4) - 0.5) * 9)
+        // A second arm turns west across the south of the valley and opens into a lake.
+        const line = arm + 12 * Math.sin(x / 33 + phase)
+        const west = 11 - Math.abs(z - line) + (n(x, z, 16, 13) - 0.5) * 8
+        const lake = 25 - Math.hypot((x - 76) / 1.25, z - arm - 12 * Math.sin(76 / 33 + phase)) + (n(x, z, 17, 14) - 0.5) * 16
+        const wet = Math.max(main, lake, x > 76 && x < axis ? west : -99)
         if (wet > 0) return shore(-wet, 1)
-        const floor = shore(-wet, 1.4) + smoothstep(1, 11, -wet) * (0.35 + rolling(x, z, 0.8))
+        // Broad sand at the head of the fjord and in coves along it, with room for a beach club.
+        const beach = 1.4 + 6 * Math.exp(-(((z - head - 14) / 34) ** 2)) + 6 * smoothstep(0.5, 0.62, n(x, z, 34, 12))
+        const floor = shore(-wet, beach) + smoothstep(beach, beach + 10, -wet) * (0.35 + rolling(x, z, 0.8))
         const up = corners(x, z, 162)
         if (up <= 0) return floor
         // Meadows first, then ridges that build towards the corner, with spurs running down from them.
@@ -260,7 +273,9 @@ export function landform(land: Land): Landform {
       if (out > MID + 20) wet = Math.max(wet, (n(x, z, 60, 4) - 0.68) * 150 - 60 * smoothstep(MID + 75, MID + 20, out))
       if (wet > 0) return shore(-wet, 1)
       const hills = smoothstep(0.46, 0.82, n(x, z, 66, 5) + 0.3 * smoothstep(120, 20, z) * smoothstep(130, 220, x)) * 6.5 * smoothstep(5, 38, -wet)
-      return shore(-wet, 0.9) + smoothstep(0.6, 10, -wet) * (0.4 + rolling(x, z, 1.5)) + hills
+      // A bathing beach round one side of the largest lake, and sandy coves on the others.
+      const beach = 0.9 + 6.5 * Math.exp(-((Math.hypot(x - main.x - 30, z - main.z - 22) / 34) ** 2)) + 5 * smoothstep(0.52, 0.64, n(x, z, 34, 12))
+      return shore(-wet, beach) + smoothstep(beach, beach + 9, -wet) * (0.4 + rolling(x, z, 1.5)) + hills
     },
   }
 }

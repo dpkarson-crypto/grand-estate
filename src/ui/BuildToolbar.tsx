@@ -118,7 +118,7 @@ function sideOf({ tool }: Item): Side {
 }
 
 const GROUND: Record<GroundRule, string> = {
-  waterfront: 'Within 4 tiles of the water.',
+  waterfront: 'Within 7 tiles of the water.',
   shore: 'On low ground within 2 tiles of the water.',
   sand: 'Low Beach Sand only.',
   flat: 'Level ground only.',
@@ -167,7 +167,7 @@ const NOTES: Partial<Record<ObjectType, string>> = {
   buoy: 'Set out 3 or more on open water, in race order. Then press Sail.',
   hotel: 'Weekend guests stay the night here, rest and spend more.',
   gate: 'Guests on foot arrive here instead of at the Clubhouse door.',
-  villa: 'Within 4 tiles of the water. Yacht owners pay the most to stay here.',
+  villa: 'Within 7 tiles of the water. Yacht owners pay the most to stay here.',
   shed: 'Hire staff in Staff & Finances once this is up. They start work from here.',
   proshop: 'Gear, souvenirs and treatments. Every sale adds a little prestige.',
   restaurant: 'Food at a high margin. Guests sit out at the tables.',

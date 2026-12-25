@@ -7,6 +7,9 @@ import { GRID, OBJECT_DEFS, Surface, WATER_LEVEL, YARDS_PER_TILE, isTree, isWild
 import type { BuildingDef, Hole, ObjectType, PlacedObject, Result, Tile, TileRect, Turn } from './types'
 import type { SavedHole } from './WorldState'
 
+/** How far back from the water a waterfront building may stand: a second row behind the first, with a path between. */
+export const WATERFRONT = 7
+
 export function parForYards(yards: number): 3 | 4 | 5 {
   if (yards <= 250) return 3
   return yards <= 470 ? 4 : 5
@@ -98,7 +101,7 @@ export class CourseManager {
       const high = Math.max(...[...tilesIn(rect)].map((t) => this.terrain.tileHeight(t.x, t.z)))
       if (high > 0.7 || !this.waterWithin(rect, 2)) return { ok: false, reason: `The ${name} goes on low ground within 2 tiles of the water` }
     } else if (rule === 'waterfront') {
-      if (!this.waterWithin(rect, 4)) return { ok: false, reason: `The ${name} must be within 4 tiles of the water` }
+      if (!this.waterWithin(rect, WATERFRONT)) return { ok: false, reason: `The ${name} must be within ${WATERFRONT} tiles of the water` }
     } else if (rule === 'woods') {
       const near = { x: rect.x - 4, z: rect.z - 4, w: rect.w + 8, d: rect.d + 8 }
       let trees = 0

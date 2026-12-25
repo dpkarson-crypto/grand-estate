@@ -97,11 +97,11 @@ The estate has seven departments: golf, resort, marina, racket, beach, hunting a
 | --- | --- | --- |
 | Island Chain | Five islands and small cays, a volcano, sheltered channels | Deep water on every side |
 | Beach Coast | A long beach, a river lagoon, dunes, hills, barrier islands | Holiday guests +12% |
-| Desert Flats | Level flats, a palm oasis, a gulf coast, red table mountains in the top corners | Golfers +12%, little rain, turf costs 60% more to keep |
-| Mountain Valley | A wide level valley, a fjord, pine woods, snow peaks in the top corners | Hunting and sport guests +15%, more cloud and rain |
+| Desert Flats | Level flats, a palm oasis, a gulf coast with a creek and lagoon, red table mountains in the top corners | Golfers +12%, little rain, turf costs 60% more to keep |
+| Mountain Valley | A wide level valley, a fjord with a western arm, pine woods, snow peaks in the top corners | Hunting and sport guests +15%, more cloud and rain |
 | Lakes and Woods | Five lakes, a wide river, oak groves, a ridge | Most open building land, turf costs 20% less |
 
-Each map is 360 tiles (3,600 yards) across, five times the area of the first large maps, and the country carries on beyond it as scenery. **Show different maps** draws new versions of all five. **Bare Earth** in the Paint tab lays desert ground anywhere.
+Each map is 360 tiles (3,600 yards) across, five times the area of the first large maps, and the country carries on beyond it as scenery. Every kind of land has room for at least three of every building in the game, with gaps for paths, and 36 golf holes. **Show different maps** draws new versions of all five. **Bare Earth** in the Paint tab lays desert ground anywhere.
 
 ## Marina
 
