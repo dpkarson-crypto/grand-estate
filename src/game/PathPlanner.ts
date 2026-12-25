@@ -291,7 +291,8 @@ export function proposePaths(terrain: TerrainManager, course: CourseManager, pav
   }
 
   while (heap.size && left) {
-    const [far, i] = heap.pop()
+    const far = heap.least
+    const i = heap.pop()
     if (i >= CELLS) {
       const g = i - CELLS
       if (reached[g] || far > best[g] + 1e-4) continue

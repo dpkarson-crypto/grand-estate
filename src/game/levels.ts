@@ -8,14 +8,14 @@ import type { BuildingDef, ObjectType } from './types'
 
 export const LEVEL_NAMES = ['', 'Classic', 'Superior', 'Deluxe', 'Grand', 'Royal']
 
-/** Share of the first price paid to reach each level, and what the place is then worth against a new one. */
+/** Share of the first price paid to reach each level, and what the place is then worth against a new one. Running costs keep pace with price times capacity. */
 const STEPS = [
   { cost: 0, stars: 0, price: 1, capacity: 1, upkeep: 1, draw: 1, standing: 1, effect: 1 },
   { cost: 0, stars: 0, price: 1, capacity: 1, upkeep: 1, draw: 1, standing: 1, effect: 1 },
   { cost: 0.7, stars: 0, price: 1.25, capacity: 1.35, upkeep: 1.5, draw: 1.4, standing: 1.8, effect: 1.5 },
-  { cost: 1.2, stars: 2.4, price: 1.6, capacity: 1.8, upkeep: 2.2, draw: 1.9, standing: 3, effect: 2 },
-  { cost: 2, stars: 3.2, price: 2.1, capacity: 2.3, upkeep: 3.3, draw: 2.5, standing: 4.8, effect: 2.5 },
-  { cost: 3.4, stars: 4, price: 3, capacity: 3, upkeep: 5, draw: 3.4, standing: 7.5, effect: 3 },
+  { cost: 1.2, stars: 2.4, price: 1.6, capacity: 1.8, upkeep: 2.6, draw: 1.9, standing: 3, effect: 2 },
+  { cost: 2, stars: 3.2, price: 2.1, capacity: 2.3, upkeep: 4.5, draw: 2.5, standing: 4.8, effect: 2.5 },
+  { cost: 3.4, stars: 4, price: 3, capacity: 3, upkeep: 8.5, draw: 3.4, standing: 7.5, effect: 3 },
 ]
 
 /** First buildings that can be built up too. */

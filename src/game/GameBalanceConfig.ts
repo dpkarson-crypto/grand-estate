@@ -237,7 +237,7 @@ export const GOOD_ENOUGH = 88
 // ---- Guests ----
 
 /** Guests on the estate at once: a share of all it has room for, in beds, tables, holes and courts. */
-export const CROWD = { least: 220, share: 1 / 3, most: 1000 }
+export const CROWD = { least: 220, share: 1 / 3, most: 1600 }
 export const crowdLimit = (places: number): number => Math.round(Math.min(CROWD.most, Math.max(CROWD.least, places * CROWD.share)))
 /** Tiles per second. Paths are half as fast again as grass, and carts are quicker still. */
 export const WALK_SPEED = { grass: 1.6, path: 2.4, cart: 3.5, bike: 5 }

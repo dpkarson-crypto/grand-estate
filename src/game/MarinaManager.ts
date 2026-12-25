@@ -444,7 +444,8 @@ export class MarinaManager {
     distance[start] = 0
     heap.push(0, start)
     while (heap.size) {
-      const [d, i] = heap.pop()
+      const d = heap.least
+      const i = heap.pop()
       if (d > distance[i]) continue
       const x = i % GRID
       const z = Math.floor(i / GRID)

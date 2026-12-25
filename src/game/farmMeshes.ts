@@ -11,7 +11,7 @@ const BOARD = '#8a6846'
 
 /** A clipped mass of leaves, longer than it is tall. */
 const foliage = (w: number, h: number, d: number) => {
-  const g = shrub(0.5)
+  const g = shrub(0.5, 1)
   const { kind } = g.userData
   g.scale(w, h, d)
   g.userData.kind = kind

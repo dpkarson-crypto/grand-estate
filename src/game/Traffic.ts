@@ -1,3 +1,4 @@
+import { areaOf } from './AgentManager'
 import type { AgentManager, Guest } from './AgentManager'
 import { tilesIn, toWorld } from './CourseManager'
 import type { CourseManager } from './CourseManager'
@@ -383,7 +384,8 @@ export class Traffic {
       heap.push(cost, from * 4 + d)
     }
     while (heap.size) {
-      const [far, state] = heap.pop()
+      const far = heap.least
+      const state = heap.pop()
       if (far > score.get(state)! + 1e-6) continue
       const i = state >> 2
       if (i === to) {
@@ -930,8 +932,7 @@ export class Traffic {
     if (Math.hypot(g.x - v.x, g.z - v.z) > reach) return false
     const left = g.route.length - g.leg
     if (left < WORTH_RIDING) return false
-    const [x, z, w, d] = g.goal.split(',').map(Number)
-    const goal = centre({ x, z, w, d })
+    const goal = centre(areaOf(g.goal))
     let stop = -1
     let near = left * 0.45
     this.stops.forEach((s, i) => {
@@ -948,7 +949,7 @@ export class Traffic {
 
   private setDown(v: Vehicle, g: Guest): void {
     const { x, z } = this.kerb(v)
-    Object.assign(g, { aboard: false, visible: true, x, z, shownX: x, shownZ: z, route: null, goal: '' })
+    Object.assign(g, { aboard: false, visible: true, x, z, shownX: x, shownZ: z, route: null, goal: -1 })
     g.mood += 2
   }
 

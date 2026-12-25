@@ -1,36 +1,55 @@
-/** Small binary heap of [priority, value] pairs. */
+/** Small binary heap of values by priority. Plain arrays of numbers, so that long searches leave nothing to clean up. */
 export class Heap {
-  private readonly items: [number, number][] = []
+  private readonly keys: number[] = []
+  private readonly values: number[] = []
 
   get size(): number {
-    return this.items.length
+    return this.keys.length
+  }
+
+  clear(): void {
+    this.keys.length = this.values.length = 0
   }
 
   push(priority: number, value: number): void {
-    const a = this.items
-    let i = a.push([priority, value]) - 1
+    const { keys, values } = this
+    let i = keys.length
     while (i > 0) {
       const parent = (i - 1) >> 1
-      if (a[parent][0] <= a[i][0]) break
-      ;[a[parent], a[i]] = [a[i], a[parent]]
+      if (keys[parent] <= priority) break
+      keys[i] = keys[parent]
+      values[i] = values[parent]
       i = parent
     }
+    keys[i] = priority
+    values[i] = value
   }
 
-  pop(): [number, number] {
-    const a = this.items
-    const top = a[0]
-    const last = a.pop()!
-    if (a.length) {
-      a[0] = last
-      for (let i = 0; ; ) {
-        let least = i
-        for (const child of [i * 2 + 1, i * 2 + 2]) if (child < a.length && a[child][0] < a[least][0]) least = child
-        if (least === i) break
-        ;[a[least], a[i]] = [a[i], a[least]]
-        i = least
-      }
+  /** The lowest priority waiting. */
+  get least(): number {
+    return this.keys[0]
+  }
+
+  /** Takes out the value with the lowest priority. */
+  pop(): number {
+    const { keys, values } = this
+    const top = values[0]
+    const key = keys.pop()!
+    const value = values.pop()!
+    const n = keys.length
+    if (!n) return top
+    let i = 0
+    for (;;) {
+      let child = i * 2 + 1
+      if (child >= n) break
+      if (child + 1 < n && keys[child + 1] < keys[child]) child++
+      if (keys[child] >= key) break
+      keys[i] = keys[child]
+      values[i] = values[child]
+      i = child
     }
+    keys[i] = key
+    values[i] = value
     return top
   }
 }

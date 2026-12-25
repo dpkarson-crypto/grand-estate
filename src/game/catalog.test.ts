@@ -1,5 +1,8 @@
+import * as THREE from 'three'
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { describe, expect, it } from 'vitest'
 import { AgentManager } from './AgentManager'
+import type { Guest } from './AgentManager'
 import { CATALOG, CATALOG_TYPES, DEPTS, PARTS, catalogEntry } from './catalog'
 import { CourseManager } from './CourseManager'
 import { EconomyManager, demolitionRefund, upkeepPerDay } from './EconomyManager'
@@ -10,6 +13,7 @@ import { COMPLETE, boostOf, effectText } from './Services'
 import { StaffManager } from './StaffManager'
 import { TerrainManager } from './TerrainManager'
 import { captureWorld, parseWorld, restoreWorld, sameWorld, serializeWorld } from './WorldState'
+import { bigPartsFirst } from './instances'
 import { levelStars, paidFor, placeOf, standingAt, termsAt, topLevel, upgradeCost } from './levels'
 import { GRID, OBJECT_DEFS, Surface, VERTS } from './types'
 import type { ObjectType, PlacedObject, Tile } from './types'
@@ -272,5 +276,39 @@ describe('guests', () => {
     expect(staff.count('groundskeeper')).toBe(staff.limit)
     // A large team survives saving.
     expect(parseWorld(serializeWorld(captureWorld({ terrain, course, marina, economy }))).economy!.staff.groundskeeper).toBe(staff.limit)
+  })
+
+  it('keeps the last places of a busy resort for people who will use its empty beds', () => {
+    const { course, economy, agents } = setup()
+    course.place('clubhouse', { x: 100, z: 100 })
+    for (let k = 0; k < 4; k++) course.place('hotel', { x: 120 + k * 7, z: 100 })
+    economy.state.works = {}
+    const { total } = agents.rooms
+    expect(total).toBe(96)
+    const day = (n: number) => { for (let k = 0; k < n; k++) agents.guests.push({ roomId: -1 } as Guest) }
+    day(agents.limit - total - 1)
+    expect(agents.dayFull).toBe(false)
+    day(40)
+    expect(agents.dayFull).toBe(true)
+    // With every bed taken there is nothing to keep places for.
+    for (const o of course.built) if (o.type === 'hotel') agents.statsOf(o.id).inUse = 24
+    expect(agents.dayFull).toBe(false)
+  })
+
+  it('charges more to run a grander place, in line with what it can take', () => {
+    for (let l = 2; l <= 5; l++) {
+      const [now, grand] = [termsAt('hotel', 1)!, termsAt('hotel', l)!]
+      const share = (grand.upkeep / now.upkeep) / ((grand.price * grand.capacity) / (now.price * now.capacity))
+      expect(share).toBeGreaterThan(0.8)
+      expect(share).toBeLessThan(1)
+    }
+  })
+
+  it('moves small parts of a model to the end without losing any', () => {
+    const g = mergeGeometries([new THREE.BoxGeometry(0.05, 0.05, 0.05).toNonIndexed(), new THREE.BoxGeometry(2, 2, 2).toNonIndexed(), new THREE.IcosahedronGeometry(0.05, 1)])
+    const before = g.getAttribute('position').count
+    expect(bigPartsFirst(g, 0.3)).toBe(36)
+    expect(g.getIndex()!.count).toBe(before)
+    expect(new Set(g.getIndex()!.array).size).toBe(before)
   })
 })

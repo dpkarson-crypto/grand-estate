@@ -42,7 +42,11 @@ export class PathFinder {
   private readonly score = new Float32Array(GRID * GRID)
   private readonly from = new Int32Array(GRID * GRID)
   private readonly stamp = new Uint32Array(GRID * GRID)
+  private readonly done = new Uint32Array(GRID * GRID)
+  private readonly heap = new Heap()
   private run = 0
+  /** The least any tile costs to cross. */
+  private smoothest = 0
   private seen = -1
   private budget = ROUTES_PER_FRAME
   /** Crossings with a vehicle on them. */
@@ -121,19 +125,19 @@ export class PathFinder {
     const guess = (x: number, z: number) => {
       const dx = Math.max(goal.x - x, 0, x - goal.x - goal.w + 1)
       const dz = Math.max(goal.z - z, 0, z - goal.z - goal.d + 1)
-      return 0.45 * (Math.max(dx, dz) + 0.414 * Math.min(dx, dz))
+      return this.smoothest * (Math.max(dx, dz) + 0.414 * Math.min(dx, dz))
     }
-    const heap = new Heap()
+    const { heap, done } = this
+    heap.clear()
     const first = from.z * GRID + from.x
     this.score[first] = 0
     this.from[first] = -1
     this.stamp[first] = this.run
     heap.push(guess(from.x, from.z), first)
-    const done = new Set<number>()
     while (heap.size) {
-      const i = heap.pop()[1]
-      if (done.has(i)) continue
-      done.add(i)
+      const i = heap.pop()
+      if (done[i] === this.run) continue
+      done[i] = this.run
       const x = i % GRID
       const z = Math.floor(i / GRID)
       if (inside(x, z)) {
@@ -141,10 +145,12 @@ export class PathFinder {
         for (let n = i; n >= 0; n = this.from[n]) route.push({ x: n % GRID, z: Math.floor(n / GRID) })
         return route.reverse()
       }
-      for (const [dx, dz] of STEPS) {
+      for (let k = 0; k < STEPS.length; k++) {
+        const dx = STEPS[k][0]
+        const dz = STEPS[k][1]
         const nx = x + dx
         const nz = z + dz
-        if (!this.terrain.inBounds(nx, nz)) continue
+        if (nx < 0 || nz < 0 || nx >= GRID || nz >= GRID) continue
         const n = nz * GRID + nx
         const target = inside(nx, nz)
         const c = this.cost[n]
@@ -169,6 +175,8 @@ export class PathFinder {
     for (let z = 0; z < GRID; z++) {
       for (let x = 0; x < GRID; x++) this.cost[z * GRID + x] = this.costOf(x, z)
     }
+    // Never guessing above the smoothest surface there is keeps routes the best there are.
+    this.smoothest = this.cost.reduce((least, c) => (c < least ? c : least), Infinity)
     this.area.fill(0)
     let label = 0
     for (let i = 0; i < this.cost.length; i++) {
@@ -233,7 +241,7 @@ export interface Person {
   hat: string
   route: Tile[] | null
   leg: number
-  goal: string
+  goal: number
   tripTime: number
   /** Takes a bike where there is a lane for it. */
   cycles?: boolean
@@ -256,12 +264,16 @@ const BIKE_GAP = 0.8
 const SQUEEZE = 1.2
 
 export function newPerson(id: number, x: number, z: number, shirt: string, hat: string): Person {
-  return { id, x, z, shownX: x, shownZ: z, heading: Math.PI / 2, visible: true, moving: false, pose: 'stand', prop: null, shirt, hat, route: null, leg: 0, goal: '', tripTime: 0 }
+  return { id, x, z, shownX: x, shownZ: z, heading: Math.PI / 2, visible: true, moving: false, pose: 'stand', prop: null, shirt, hat, route: null, leg: 0, goal: -1, tripTime: 0 }
 }
+
+/** An area as one number, which is quick to compare, and back again. */
+const goalOf = (r: TileRect): number => ((r.x * GRID + r.z) * GRID + r.w) * GRID + r.d
+export const areaOf = (goal: number): TileRect => ({ x: Math.floor(goal / GRID ** 3), z: Math.floor(goal / GRID ** 2) % GRID, w: Math.floor(goal / GRID) % GRID, d: goal % GRID })
 
 /** Move someone along their route, asking for a new one when the goal or the map changes. */
 export function walkTo(p: Person, rect: TileRect, finder: PathFinder, dt: number, pace = 1): 'walking' | 'arrived' | 'stuck' {
-  const goal = `${rect.x},${rect.z},${rect.w},${rect.d}`
+  const goal = goalOf(rect)
   if (p.goal !== goal) {
     p.goal = goal
     p.route = null
@@ -419,6 +431,11 @@ const LOOK: Record<Archetype, { shirts: string[]; hat: string }> = {
 /** How much each kind of guest likes golf. */
 const GOLF_LIKING: Record<Archetype, number> = { member: 2, yachter: 0.7, vacationer: 0.6, outdoorsman: 0.15, spectator: 0, athlete: 1.8 }
 /** Chance of wanting a room for the night. */
+/** Those who come of their own accord, and not for an event or by boat. */
+const VISITS: Partial<Record<Archetype, boolean>> = { member: true, vacationer: true, outdoorsman: true }
+/** How full a resort is before beds are kept, and the share of places that day visitors always have. */
+const BUSY = 0.7
+const DAY_SHARE = 0.3
 const STAYS_OVER: Record<Archetype, number> = { member: 0.12, yachter: 0.6, vacationer: 0.8, outdoorsman: 0.95, spectator: 0.12, athlete: 0.4 }
 /** Where to add something for guests who have run out of things to do. */
 const FALLBACK: Partial<Record<Archetype, Dept>> = { member: 'racket', athlete: 'racket', yachter: 'resort', vacationer: 'beach', outdoorsman: 'hunting' }
@@ -656,7 +673,12 @@ export class AgentManager {
       this.arrivals += (this.demandPerDay * dt * (24 / 14)) / DAY_SECONDS
       while (this.arrivals >= 1) {
         this.arrivals--
-        if (this.guests.length + this.enRoute < this.limit) this.arrive(this.pickKind(demand))
+        const here = this.guests.length + this.enRoute
+        if (here >= this.limit) continue
+        const kind = this.pickKind(demand)
+        // Once day places have gone, only those who want a bed set out.
+        if (VISITS[kind] && this.dayFull && this.random() >= STAYS_OVER[kind]) continue
+        this.arrive(kind)
       }
     }
     this.stepRallies(dt)
@@ -664,6 +686,17 @@ export class AgentManager {
     this.riders = this.guests.filter((g) => g.riding && g.pose === 'bike' && g.visible && !g.aboard)
     for (const g of this.guests) this.update(g, dt)
     this.guests = this.guests.filter((g) => g.activity !== 'gone')
+  }
+
+  /** Whether a busy resort should keep its last places for people who will sleep in its empty beds. */
+  get dayFull(): boolean {
+    const { limit } = this
+    if (this.guests.length + this.enRoute < limit * BUSY) return false
+    const { total, taken } = this.rooms
+    if (taken >= total) return false
+    let day = 0
+    for (const g of this.guests) if (g.roomId < 0) day++
+    return day >= Math.max(limit * DAY_SHARE, limit - total)
   }
 
   private pickKind(demand: AgentManager['demand']): Archetype {
@@ -853,7 +886,8 @@ export class AgentManager {
       this.onTicket(ticket)
       this.onSale({ x, z, amount: ticket })
     }
-    if (r() < STAYS_OVER[kind]) this.bookRoom(g)
+    const wants = r() < STAYS_OVER[kind]
+    if (wants || (VISITS[kind] && this.dayFull)) this.bookRoom(g)
     this.guests.push(g)
     this.economy.state.today.arrivals++
     return g

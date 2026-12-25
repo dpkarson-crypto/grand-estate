@@ -22,7 +22,7 @@ import { clock, loadPhotos } from './photos'
 import { Flora } from './Flora'
 import { Backdrop } from './Backdrop'
 import { TERRAINS } from './Landforms'
-import { makeRoom } from './instances'
+import { bigPartsFirst, makeRoom } from './instances'
 import { courtHalf } from './levels'
 import { BoatYard, modelGeometry, pierGeometry, pinModel } from './meshes'
 import type { ModelType } from './meshes'
@@ -707,7 +707,6 @@ export class WorldRenderer {
     this.shot = shot
     this.clouds.update(weather, dt, this.daylight.air)
     if (this.daylight.update(hour, weather, this.clouds.flash)) this.gl.shadowMap.needsUpdate = true
-    this.updateSites(sites)
     ;(this.scene.background as THREE.Color).copy(this.daylight.sea).multiply(DEEP)
     ;(this.scene.background as THREE.Color).multiply(this.tone.setRGB(...TERRAINS[this.terrain.land.kind].water))
     this.sunward.value.copy(this.daylight.sun.position).sub(this.daylight.sun.target.position).normalize()
@@ -718,6 +717,8 @@ export class WorldRenderer {
     const wide = this.zoom * Math.max(1, this.container.clientWidth / Math.max(1, this.container.clientHeight))
     const reach = close ? 95 : Math.min(190, wide * 1.35 + 8)
     if (this.flora.look(ax, az, reach, close || this.zoom < 22, this.sharpness > 0.55 && (this.zoom < 24 || close), !close && this.zoom > 48)) this.gl.shadowMap.needsUpdate = true
+    this.lookAtObjects(ax, az, close ? 170 : reach + 6, !close && this.zoom > 48)
+    this.updateSites(sites)
     const span = close ? 42 : Math.min(118, wide * 1.15 + 6)
     if (this.daylight.cover(ax, Math.max(0, this.terrain.groundAt(ax, az)), az, span)) {
       this.gl.shadowMap.needsUpdate = true
@@ -842,6 +843,7 @@ export class WorldRenderer {
       mesh = this.addInstanced(modelGeometry(type, level), 4)
       mesh.geometry.setAttribute('aCut', new THREE.InstancedBufferAttribute(new Float32Array(4), 1))
       this.instanced.set(key, mesh)
+      this.plainly.set(mesh, bigPartsFirst(mesh.geometry, 0.3))
     }
     return mesh
   }
@@ -1005,20 +1007,12 @@ export class WorldRenderer {
   }
 
   private syncObjects(): void {
-    const ids = new Map<THREE.InstancedMesh, number[]>([...this.instanced.values()].map((mesh) => [mesh, []]))
-    const m = new THREE.Matrix4()
+    this.standing = []
     const q = new THREE.Quaternion()
     const up = new THREE.Vector3(0, 1, 0)
     const one = new THREE.Vector3(1, 1, 1)
     this.pinGroup.clear()
     this.flags.length = 0
-    const counts = new Map<THREE.InstancedMesh, number>()
-    for (const o of this.course.objects.values()) {
-      if (isTree(o.type) || isWild(o.type) || o.type === 'pin') continue
-      const mesh = this.modelOf(o.type, this.course.levelOf(o))
-      counts.set(mesh, (counts.get(mesh) ?? 0) + 1)
-    }
-    for (const [mesh, n] of counts) makeRoom(mesh, n)
     for (const o of this.course.objects.values()) {
       if (isTree(o.type) || isWild(o.type)) continue
       const p = this.positionOf(o)
@@ -1031,31 +1025,46 @@ export class WorldRenderer {
       }
       q.setFromAxisAngle(up, (-o.turn * Math.PI) / 2)
       const mesh = this.modelOf(o.type, this.course.levelOf(o))
-      let list = ids.get(mesh)
-      if (!list) ids.set(mesh, (list = []))
-      mesh.setMatrixAt(list.length, m.compose(p, q, one))
-      list.push(o.id)
+      this.standing.push({ id: o.id, mesh, matrix: new THREE.Matrix4().compose(p, q, one), x: p.x, z: p.z })
     }
-    for (const [mesh, list] of ids) {
-      mesh.visible = list.length > 0
-      mesh.count = list.length
-      mesh.instanceMatrix.needsUpdate = true
-      // Picking caches this, and it is stale once anything moves.
-      mesh.boundingSphere = null
-      this.instanceIds.set(mesh, list)
-    }
-    const padel = this.instanced.get('padel/1')
-    this.panes.count = padel?.count ?? 0
-    for (let i = 0; i < this.panes.count; i++) {
-      padel!.getMatrixAt(i, m)
-      this.panes.setMatrixAt(i, m)
-    }
-    this.panes.instanceMatrix.needsUpdate = true
+    this.shown.reach = 0
     this.syncRegatta()
     this.syncGates()
     this.clearLinks()
     this.course.holes.forEach((hole, i) => this.addLink(hole, i + 1))
   }
+
+  /** Draw what stands near the view. A margin around it means small moves cost nothing. */
+  private lookAtObjects(x: number, z: number, reach: number, plain: boolean): void {
+    const s = this.shown
+    if (s.reach && s.plain === plain && Math.hypot(s.x - x, s.z - z) < 18 && reach <= s.reach && s.reach < reach * 1.7 + 30) return
+    const margin = reach + 24
+    this.shown = { x, z, reach: margin, plain }
+    const ids = new Map<THREE.InstancedMesh, typeof this.standing>([...this.instanced.values()].map((mesh) => [mesh, []]))
+    for (const o of this.standing) if (Math.hypot(o.x - x, o.z - z) < margin) ids.get(o.mesh)!.push(o)
+    for (const [mesh, list] of ids) {
+      makeRoom(mesh, list.length)
+      list.forEach((o, i) => mesh.setMatrixAt(i, o.matrix))
+      mesh.visible = list.length > 0
+      mesh.count = list.length
+      mesh.geometry.setDrawRange(0, plain ? this.plainly.get(mesh)! : Infinity)
+      mesh.instanceMatrix.needsUpdate = true
+      // Picking caches this, and it is stale once anything moves.
+      mesh.boundingSphere = null
+      this.instanceIds.set(mesh, list.map((o) => o.id))
+    }
+    const padel = ids.get(this.instanced.get('padel/1')!) ?? []
+    this.panes.count = padel.length
+    padel.forEach((o, i) => this.panes.setMatrixAt(i, o.matrix))
+    this.panes.instanceMatrix.needsUpdate = true
+    // Building sites are cut by their place in the list.
+    if (this.sitesDrawn) this.sitesDrawn = 'moved'
+    this.gl.shadowMap.needsUpdate = true
+  }
+  private standing: { id: number; mesh: THREE.InstancedMesh; matrix: THREE.Matrix4; x: number; z: number }[] = []
+  private shown = { x: 0, z: 0, reach: 0, plain: false }
+  /** How much of each model to draw from high up. */
+  private readonly plainly = new Map<THREE.InstancedMesh, number>()
 
   private positionOf(o: PlacedObject): THREE.Vector3 {
     const c = this.course.centerOf(o)

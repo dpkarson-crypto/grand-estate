@@ -60,8 +60,9 @@ export type Parts = THREE.BufferGeometry[]
 export const base = (w: number, d: number, color = '#cbbfa8') => part(box(w - 0.1, 0.5, d - 0.1), color, { at: [0, -0.19, 0] })
 export const ball = (r: number) => new THREE.IcosahedronGeometry(r, 0)
 /** A clipped evergreen ball. */
-export const shrub = (r: number) => {
-  const g = new THREE.IcosahedronGeometry(r, 4)
+/** Clipped greenery. Small plants that come by the hundred need far less detail. */
+export const shrub = (r: number, detail = 4) => {
+  const g = new THREE.IcosahedronGeometry(r, detail)
   const p = g.getAttribute('position')
   const v = new THREE.Vector3()
   for (let i = 0; i < p.count; i++) {
