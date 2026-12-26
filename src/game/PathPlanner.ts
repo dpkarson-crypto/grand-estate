@@ -155,7 +155,7 @@ export function smoothLine(points: { x: number; z: number }[], reach: number): {
 }
 
 /** Tiles under a line, each sharing an edge with the next. */
-function tilesUnder(line: { x: number; z: number }[]): number[] {
+export function tilesUnder(line: { x: number; z: number }[]): number[] {
   const out: number[] = []
   const push = (x: number, z: number) => {
     const i = z * GRID + x

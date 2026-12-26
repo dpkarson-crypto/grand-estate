@@ -60,7 +60,7 @@ vec4 pavingAt(sampler2D map, vec2 p) {
   // Only a road carries on past the edge of the map, into the country.
   vec2 out2 = max(-p, p - ${GRID}.0); float past = max(out2.x, out2.y);
   float home = step(past, 0.0);
-  return v * vec4(home, home, 1.0 - smoothstep(30.0, 60.0, past), home) * step(min(out2.x, out2.y), 0.0);
+  return v * vec4(home, home, 1.0 - smoothstep(88.0, 94.0, past), home) * step(min(out2.x, out2.y), 0.0);
 }
 float seg(vec2 p, vec2 a, vec2 b) { vec2 d = b - a; return length(p - a - d * clamp(dot(p - a, d) / dot(d, d), 0.0, 1.0)); }
 /** Distance to a painted bicycle, about 0.7 long. */

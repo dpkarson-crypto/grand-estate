@@ -5,7 +5,7 @@ import type { Land } from './Landforms'
 import { sketch } from './mapSketch'
 import { MAX_FILES, ResortFiles, adoptOldSaves, browserStore } from './ResortFiles'
 import type { FileFacts, FileInfo } from './ResortFiles'
-import { EconomyManager, GOALS, demolitionRefund, incomeOf, newEconomy, profitOf, surfaceCost, upkeepPerDay } from './EconomyManager'
+import { EconomyManager, GOALS, demolitionRefund, incomeOf, newEconomy, profitOf, surfaceCost, upkeepPerDay, waysUpkeep } from './EconomyManager'
 import type { DayRecord, EconomyState, GoalFacts, Tier } from './EconomyManager'
 import { calendar, creditLimit, duesPerDay, enterpriseValue, marketingPerDay, memberTarget, perksOf } from './Club'
 import type { Budget, ClubState } from './Club'
@@ -15,6 +15,8 @@ import type { Dept, Part } from './catalog'
 import type { Shortage } from './Demand'
 import { LEVEL_NAMES, isHunt, paidFor, termsAt, topLevel, upgradeCost, upkeepAt } from './levels'
 import { effectText } from './Services'
+import { layArrivals } from './Arrivals'
+import { PORTS, Transport, isPort } from './Transport'
 import { StaffManager } from './StaffManager'
 import { EventManager, placeName } from './EventManager'
 import type { ClubEvent, EventKind, FinalResult } from './EventManager'
@@ -313,6 +315,7 @@ export class GameEngine {
   readonly marina: MarinaManager
   readonly agents: AgentManager
   readonly traffic: Traffic
+  readonly transport: Transport
   readonly staff: StaffManager
   readonly events: EventManager
   readonly preserve: PreserveManager
@@ -390,6 +393,10 @@ export class GameEngine {
     this.marina = new MarinaManager(this.terrain, this.course, this.economy)
     this.agents = new AgentManager(this.terrain, this.course, this.economy)
     this.traffic = new Traffic(this.terrain, this.course, this.economy, this.agents)
+    this.transport = new Transport(this.terrain, this.course, this.economy, this.agents, this.marina)
+    this.transport.onCall = (c) => {
+      if (this.building) this.sound.play(c.type === 'ferryport' ? 'horn' : 'plane', this.loudness(...this.portAt(c.id)) * 0.7)
+    }
     this.staff = new StaffManager(this.course, this.economy, this.agents, this.marina)
     this.events = new EventManager(this.course, this.economy, this.agents, this.staff)
     this.preserve = new PreserveManager(this.terrain, this.course, this.economy)
@@ -419,6 +426,7 @@ export class GameEngine {
     const resumed = this.resume()
     if (!resumed.ok) {
       this.plantTrees(DEFAULT_LAND.seed)
+      this.economy.state.given = layArrivals(this.terrain, this.course, this.marina)
       this.welcome = true
     }
     this.renderer = new WorldRenderer(container, this.terrain, this.course, this.marina)
@@ -444,6 +452,17 @@ export class GameEngine {
 
   private get building(): boolean {
     return !this.playing
+  }
+
+  private portAt(id: number): [number, number] {
+    const o = this.course.objects.get(id)
+    const c = o ? this.course.centerOf(o) : { x: 0, z: 0 }
+    return [c.x, c.z]
+  }
+
+  /** Whether this building came with the land. */
+  private isGiven(id: number): boolean {
+    return this.economy.state.given.ids.includes(id)
   }
 
   /** How well a spot is heard from where the camera is. */
@@ -1138,13 +1157,14 @@ export class GameEngine {
     })
   }
 
-  /** Untouched land with the opening money. */
+  /** Fresh land with a way in and the opening money. */
   private layOut(land: Land): void {
     this.terrain.generate(land)
     this.course.restore([], [], false)
     this.marina.restoreOwned([])
     this.economy.restore(newEconomy())
     this.plantTrees(land.seed)
+    this.economy.state.given = layArrivals(this.terrain, this.course, this.marina)
     this.resetLife()
     this.operations.climate = TERRAINS[land.kind].sky
   }
@@ -1173,7 +1193,7 @@ export class GameEngine {
 
   /** Point the camera at the buildings, or at good open ground when there are none. */
   private showResort(jump = false): void {
-    const built = this.course.built.filter((o) => OBJECT_DEFS[o.type].protected).map((o) => this.course.centerOf(o))
+    const built = this.course.built.filter((o) => OBJECT_DEFS[o.type].protected && !this.isGiven(o.id)).map((o) => this.course.centerOf(o))
     const mean = (k: 'x' | 'z') => built.reduce((sum, c) => sum + c[k], 0) / built.length
     const { x, z } = built.length ? { x: mean('x'), z: mean('z') } : this.terrain.clearing()
     this.renderer.lookAt(x, z, 34)
@@ -1302,6 +1322,8 @@ export class GameEngine {
       guests: this.agents.guests,
       staff: this.staff.members,
       vehicles: this.traffic.vehicles,
+      crafts: this.transport.crafts,
+      highway: this.economy.state.given.road,
       rallies: this.agents.rallies.values(),
       animals: this.preserve.animals,
       hour: this.economy.hour,
@@ -1338,6 +1360,7 @@ export class GameEngine {
       const step = Math.min(left, MAX_STEP_SECONDS)
       this.agents.step(step)
       this.traffic.step(step)
+      this.transport.step(step)
       this.staff.step(step)
       this.marina.step(step)
       if (!hunting) this.preserve.step(step, people)
@@ -1367,9 +1390,11 @@ export class GameEngine {
   private dailyUpkeep(): { buildings: number; grounds: number } {
     const key = `${this.course.version}/${this.terrain.surfaceVersion}/${Object.keys(this.economy.state.works).length}`
     if (key !== this.upkeep.key) {
-      this.upkeep = { key, ...upkeepPerDay(this.course.objects.values(), this.terrain.surfaces, (id) => this.economy.unfinished(id), (o) => this.course.levelOf(o)) }
+      this.upkeep = { key, ...upkeepPerDay(this.course.objects.values(), this.terrain.surfaces, (id) => this.economy.unfinished(id) || this.isGiven(id), (o) => this.course.levelOf(o)) }
       // Reading what is open also brings the service effects up to date.
       const { open } = this.operations
+      // The roads, paths and pier that came with the land are kept up for free.
+      this.upkeep.grounds -= Math.min(this.economy.state.given.upkeep, waysUpkeep(this.terrain.surfaces))
       this.upkeep.grounds *= TERRAINS[this.terrain.land.kind].turf
       this.perks = perksOf(open, this.course.holes.length)
       this.valueEstate()
@@ -1797,7 +1822,7 @@ export class GameEngine {
   /** Demolish everything in an area, piers included, and pay out what it is worth. */
   private clearArea(rect: TileRect): void {
     let refund = 0
-    for (const o of this.course.clear(rect)) refund += demolitionRefund(o) + this.marina.sell(o.id, o.type)
+    for (const o of this.course.clear(rect)) refund += (this.isGiven(o.id) ? 0 : demolitionRefund(o)) + this.marina.sell(o.id, o.type)
     const piers = this.marina.liftPiers(rect)
     refund += (piers.lifted * surfaceCost(Surface.Pier)) / 2
     if (refund) this.economy.build(-refund)
@@ -2117,6 +2142,7 @@ export class GameEngine {
   private resetLife(): void {
     this.agents.reset()
     this.traffic.reset()
+    this.transport.reset()
     this.preserve.reset()
     this.staff.reset()
     this.marina.reset()
@@ -2401,6 +2427,15 @@ export class GameEngine {
       facts.push(['Makes', `${Math.round(output)} ${unit} a day`], ['Worth', `${usd(output * price)} a day`], ['In store', `${Math.round(this.economy.state.supplies.lines[recipe.good].stock)} ${unit}`])
     }
     if (o.type === 'storehouse') facts.push(['Room for each good', String(storageOf(this.operations.open, this.economy.boost.store))], ['Food lost each night', 'Two thirds less'])
+    if (isPort(o.type)) {
+      const { fare, seats, vessel } = PORTS[o.type]
+      const craft = this.transport.crafts.find((c) => c.id === o.id)
+      const open = this.transport.reachable(o)
+      facts.push(['Brings', `Up to ${seats} guests a trip`], ['Next', !craft || !open ? 'None' : craft.phase === 'docked' ? `The ${vessel} is in` : craft.phase === 'in' ? `The ${vessel} is coming in` : craft.party.length ? `${craft.party.length} waiting to travel` : 'When guests want to come'])
+      facts.push(['Arrived today', String(s.visits)], ['Fares today', `${usd(s.income)} at ${usd(fare)} each`])
+      facts.push(['Running cost', this.isGiven(o.id) ? 'None. It came with the land' : `${usd(upkeepAt(o.type, 1) * (1 - this.economy.boost.upkeep))} a day`])
+      return { ...base, trouble: open ? base.trouble : 'No ferry can get in. It needs medium water all the way from the dock to the open sea', condition, tier: null, profit: s.lastIncome - (this.isGiven(o.id) ? 0 : upkeepAt(o.type, 1)), slip: null }
+    }
     if (WORK_UPKEEP[o.type]) facts.push(['Running cost', `${usd(upkeepAt(o.type, this.course.levelOf(o)) * (1 - this.economy.boost.upkeep))} a day`])
     if (o.type === 'gate') facts.push(['Guests arrive', 'Here, on foot or by car'])
     const parking = catalogEntry(o.type)?.parking
@@ -2466,7 +2501,7 @@ export class GameEngine {
 
   private refundOf(o: PlacedObject): number {
     const boat = this.marina.owned.has(o.id) && isSlip(o.type) ? SLIP_TERMS[o.type].ownCost / 2 : 0
-    return demolitionRefund(o) + boat
+    return (this.isGiven(o.id) ? 0 : demolitionRefund(o)) + boat
   }
 
   private sailView(): SailView | null {

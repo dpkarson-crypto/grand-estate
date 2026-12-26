@@ -4,6 +4,7 @@ import { TERRAIN_KINDS } from './Landforms'
 import type { TerrainKind } from './Landforms'
 import { connectedPiers } from './MarinaManager'
 import { TerrainManager } from './TerrainManager'
+import { isPort } from './Transport'
 import { GRID, OBJECT_DEFS, Surface, isTree, isWild } from './types'
 import type { ObjectType, Tile, TileRect } from './types'
 
@@ -113,7 +114,8 @@ function fill(kind: TerrainKind, seed: number, sets: number, holes: number) {
   let done = 0
   let fairways = 0
   for (let set = 0; set < sets && !short.length; set++) {
-    short = LIST.filter((t) => !settle(t))
+    // One airport and one ferry dock serve a whole resort.
+    short = LIST.filter((t) => !(set && isPort(t)) && !settle(t))
     if (!short.length) done++
     if (set) continue
     // Two full golf courses, each hole with a fairway 8 wide.

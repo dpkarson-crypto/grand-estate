@@ -198,10 +198,10 @@ export class Traffic {
     const { crossing } = streetsOf(this.terrain)
     const run = (i: number, step: number) => {
       let n = 1
-      for (const way of [step, -step]) for (let j = i + way; n < 5 && j >= 0 && j < this.road.length && this.road[j]; j += way) n++
+      for (const way of [step, -step]) for (let j = i + way; n < 7 && j >= 0 && j < this.road.length && this.road[j]; j += way) n++
       return n
     }
-    for (let i = 0; i < this.road.length; i++) this.box[i] = this.road[i] && (crossing[i] || (run(i, 1) > 3 && run(i, GRID) > 3)) ? 1 : 0
+    for (let i = 0; i < this.road.length; i++) this.box[i] = this.road[i] && (crossing[i] || (run(i, 1) > 5 && run(i, GRID) > 5)) ? 1 : 0
   }
 
   private inBox(p: Spot): boolean {
@@ -252,14 +252,32 @@ export class Traffic {
     return tile
   }
 
+  /** The road tile nearest to where the pier of a ferry dock meets the land, or -1. */
+  private quayside(rect: TileRect): number {
+    const { terrain } = this
+    const seen = new Set<number>()
+    const queue = [...tilesIn({ x: rect.x - 1, z: rect.z - 1, w: rect.w + 2, d: rect.d + 2 })].filter((t) => terrain.tileSurface(t.x, t.z) === Surface.Pier)
+    for (const t of queue) {
+      if (seen.size > 400) break
+      for (const n of tilesIn({ x: t.x - 2, z: t.z - 2, w: 5, d: 5 })) if (this.road[n.z * GRID + n.x]) return n.z * GRID + n.x
+      for (const [dx, dz] of AHEAD) {
+        const i = (t.z + dz) * GRID + t.x + dx
+        if (!inMap(t.x + dx, t.z + dz) || seen.has(i) || terrain.tileSurface(t.x + dx, t.z + dz) !== Surface.Pier) continue
+        seen.add(i)
+        queue.push(at(i))
+      }
+    }
+    return -1
+  }
+
   private findStops(): void {
     const { course, economy } = this
     const all: Stop[] = []
     let gate: PlacedObject | undefined
     for (const o of course.built) {
-      if (!wantsPath(o.type) || o.type === 'tee' || economy.unfinished(o.id)) continue
+      if ((!wantsPath(o.type) && o.type !== 'ferryport') || o.type === 'tee' || economy.unfinished(o.id)) continue
       const rect = course.rectOf(o)
-      const tile = this.doorstep(o)
+      const tile = o.type === 'ferryport' ? this.quayside(rect) : this.doorstep(o)
       if (tile < 0) continue
       if (o.type === 'gate') gate = o
       all.push({ tile, rect, drop: o.type === 'clubhouse' ? 3 : isLodging(o.type) ? 1.5 : 0 })
@@ -356,7 +374,8 @@ export class Traffic {
   private keepShuttles(): void {
     const main = this.stops.length ? this.piece[this.stops[0].tile] : 0
     const length = main ? this.piece.reduce((n, p) => n + (p === main ? 1 : 0), 0) : 0
-    const wanted = this.economy.state.shuttles && this.stops.length >= SHUTTLE_STOPS && length >= SHUTTLE_ROAD ? Math.min(3, Math.ceil(length / 110)) : 0
+    // The road that came with the land is long from the start, so only what is added to it calls for more shuttles.
+    const wanted = this.economy.state.shuttles && this.stops.length >= SHUTTLE_STOPS && length >= SHUTTLE_ROAD ? Math.min(3, Math.max(1, Math.ceil((length - this.economy.state.given.tiles) / 110))) : 0
     const running = this.vehicles.filter((v) => v.kind === 'shuttle')
     for (const v of running.slice(wanted)) {
       this.unload(v)

@@ -92,6 +92,8 @@ export interface EconomyState {
   bestStars: number
   /** Whether shuttles may run where the roads are long enough. */
   shuttles: boolean
+  /** The road, airport and dock that came with the land. They cost nothing to keep and pay nothing back. */
+  given: Given
 }
 
 const perCategory = (n: number) => Object.fromEntries(CATEGORIES.map((c) => [c, n])) as Record<Category, number>
@@ -133,6 +135,7 @@ export function newEconomy(): EconomyState {
     party: null,
     bestStars: 0,
     shuttles: true,
+    given: { ids: [], road: [], tiles: 0, upkeep: 0 },
   }
 }
 
@@ -146,6 +149,13 @@ export function upkeepPerDay(objects: Iterable<PlacedObject>, surfaces: Uint8Arr
   return { buildings, grounds }
 }
 
+/** What roads, paths and piers cost to keep each day. */
+export function waysUpkeep(surfaces: Uint8Array): number {
+  let sum = 0
+  for (const s of surfaces) if (s === Surface.Road || s === Surface.Path || s === Surface.Pier) sum += UPKEEP_OF.get(s) ?? 0
+  return sum
+}
+
 /** Half the price back for anything substantial. Clearing plants costs a little. */
 export function demolitionRefund(o: PlacedObject): number {
   const def = OBJECT_DEFS[o.type]
@@ -153,6 +163,18 @@ export function demolitionRefund(o: PlacedObject): number {
 }
 
 export const surfaceCost = (s: Surface) => SURFACES[s].cost
+
+/** What came with the land. */
+export interface Given {
+  /** Buildings, by id. */
+  ids: number[]
+  /** The middle of the main road from the edge of the map inwards: x, z, x, z. */
+  road: number[]
+  /** Road tiles laid with it. */
+  tiles: number
+  /** What its roads, paths and pier would cost to keep each day. */
+  upkeep: number
+}
 
 /** What falls due at midnight. */
 export interface Bills {

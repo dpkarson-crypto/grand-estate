@@ -34,6 +34,8 @@ import { ParticleRenderer } from './ParticleRenderer'
 import type { Animal } from './PreserveManager'
 import { WildlifeRenderer } from './WildlifeRenderer'
 import { streetsOf } from './Streets'
+import { CraftRenderer } from './CraftRenderer'
+import type { Craft } from './Transport'
 import { VehicleRenderer } from './VehicleRenderer'
 import type { Vehicle } from './Traffic'
 import { PeopleRenderer } from './PeopleRenderer'
@@ -67,12 +69,19 @@ const CURSOR_COLORS: Record<CursorTone, string> = { neutral: '#ffffff', valid: '
 
 
 /** What to draw this frame besides the land and buildings. */
+/** How far the main road is drawn past the edge of the map, and where its side lines run. */
+const BEYOND = 90
+const EDGE_LINE = 1.22
+
 export interface Frame {
   round: GolfRound | null
   sail: { boat: SailingSimulator; slipId: number; flogging: boolean } | null
   guests: readonly Guest[]
   staff: readonly Person[]
   vehicles: readonly Vehicle[]
+  crafts: readonly Craft[]
+  /** The middle of the main road that came with the land: x, z, x, z. */
+  highway: readonly number[]
   rallies: Iterable<Rally>
   animals: readonly Animal[]
   /** Time of day in hours. */
@@ -157,6 +166,9 @@ export class WorldRenderer {
   /** See-through model of the building about to go up. */
   private readonly ghost = new THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertMaterial>(new THREE.BufferGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, transparent: true, opacity: 0.72 }))
   /** Tiles about to be paved or planted. */
+  private readonly crafts = new CraftRenderer()
+  private readonly lines = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshLambertMaterial({ color: '#e8e4d4', side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }))
+  private linesFor = ''
   private readonly marks = new THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.62, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }))
   private marked: Tile[] | null = null
   private readonly cursor: THREE.LineSegments<THREE.BufferGeometry, THREE.LineBasicMaterial>
@@ -285,6 +297,8 @@ export class WorldRenderer {
     this.ghost.visible = false
     this.ghost.renderOrder = 4
     this.scene.add(this.ghost)
+    this.lines.frustumCulled = false
+    this.lines.receiveShadow = true
     this.marks.visible = false
     this.marks.frustumCulled = false
     this.marks.renderOrder = 3
@@ -297,6 +311,7 @@ export class WorldRenderer {
     this.people = new PeopleRenderer(container, (x, z) => terrain.groundAt(x, z) + courtLift(course, x, z))
     this.wildlife = new WildlifeRenderer((x, z) => terrain.groundAt(x, z))
     this.cars = new VehicleRenderer((x, z) => terrain.groundAt(x, z))
+    this.scene.add(this.lines, this.crafts.group)
     this.scene.add(this.cars.group, this.people.group, this.wildlife.group, this.particles.group)
 
     this.panes = this.addInstanced(padelPanes(), 400)
@@ -696,7 +711,7 @@ export class WorldRenderer {
     this.gl.setPixelRatio(Math.min(window.devicePixelRatio, 2) * this.sharpness)
   }
 
-  render({ round, sail, guests, staff, vehicles, rallies, animals, hour, mini, weather, sites }: Frame): void {
+  render({ round, sail, guests, staff, vehicles, crafts, highway, rallies, animals, hour, mini, weather, sites }: Frame): void {
     this.timer.update()
     const dt = Math.min(this.timer.getDelta(), 0.1)
     if (this.adaptive) this.keepPace(this.timer.getDelta())
@@ -744,6 +759,13 @@ export class WorldRenderer {
     this.updateGuide(mini?.guide ?? null, time)
     this.updateCamera(dt)
     this.cars.update(vehicles)
+    this.crafts.update(crafts, time, (c) => {
+      const o = c.type === 'airport' && this.course.objects.get(c.id)
+      const at = o && this.course.centerOf(o)
+      return at ? this.terrain.heightAt(at.x, at.z) + 0.06 : 0
+    })
+    for (const c of crafts) if (c.type === 'ferryport' && c.speed > 0.4 && c.shown > 0.5) this.foam.emit(-2e6 - c.id, c.x - Math.cos(c.heading) * 2.4, c.z - Math.sin(c.heading) * 2.4, 0.34)
+    this.paintLines(highway)
     this.wildlife.update(animals, time, mini?.clay ?? null, this.closeness === 1 ? (mini?.weapon ?? null) : null, this.eye)
     this.particles.update(dt)
     this.updateFloaters(dt)
@@ -814,6 +836,7 @@ export class WorldRenderer {
     this.clearLinks()
     this.yard.dispose()
     this.people.dispose()
+    this.crafts.dispose()
     for (const f of this.floaters) f.element.remove()
     this.pinKit.geometries.forEach((g) => g.dispose())
     this.pinKit.materials.forEach((m) => m.dispose())
@@ -855,6 +878,60 @@ export class WorldRenderer {
     mesh.frustumCulled = false
     this.scene.add(mesh)
     return mesh
+  }
+
+  /** Paint a broken line down the middle of the main road and a solid one along each side, as far as the road still runs. */
+  private paintLines(road: readonly number[]): void {
+    const key = `${road.length}/${road[0]}/${road[1]}/${this.terrain.surfaceVersion}/${this.terrain.heightVersion}`
+    if (key === this.linesFor) return
+    this.linesFor = key
+    const pos: number[] = []
+    const points: { x: number; z: number }[] = []
+    for (let i = 0; i < road.length; i += 2) points.push({ x: road[i], z: road[i + 1] })
+    if (points.length > 1) {
+      // The road is seen to run on into the country.
+      const [a, b] = points
+      const far = Math.hypot(a.x - b.x, a.z - b.z)
+      const out = Array.from({ length: BEYOND / 2 }, (_, k) => ({ x: a.x + ((a.x - b.x) / far) * (BEYOND - k * 2), z: a.z + ((a.z - b.z) / far) * (BEYOND - k * 2) }))
+      points.unshift(...out)
+    }
+    const { terrain } = this
+    const isRoad = (x: number, z: number) => !terrain.inBounds(Math.floor(x), Math.floor(z)) || terrain.tileSurface(Math.floor(x), Math.floor(z)) === Surface.Road
+    const height = (x: number, z: number) => (terrain.inBounds(Math.floor(x), Math.floor(z)) ? terrain.heightAt(x, z) : terrain.beyond(x, z)) + 0.022
+    let run = 0
+    for (let i = 1; i < points.length; i++) {
+      const [a, b] = [points[i - 1], points[i]]
+      const [before, after] = [points[Math.max(0, i - 2)], points[Math.min(points.length - 1, i + 1)]]
+      const length = Math.hypot(b.x - a.x, b.z - a.z)
+      if (length < 1e-3) continue
+      const across = (p: { x: number; z: number }, q: { x: number; z: number }) => {
+        const l = Math.hypot(q.x - p.x, q.z - p.z) || 1
+        return { x: -(q.z - p.z) / l, z: (q.x - p.x) / l }
+      }
+      // Shared normals keep each line whole round a bend.
+      const [na, nb] = [across(before, b), across(a, after)]
+      const steps = Math.max(1, Math.round(length / 0.5))
+      for (let k = 0; k < steps; k++) {
+        const [f, g] = [k / steps, (k + 1) / steps]
+        const dash = (run + length * f) % 3 < 1.6
+        for (const off of dash ? [-EDGE_LINE, 0, EDGE_LINE] : [-EDGE_LINE, EDGE_LINE]) {
+          const at = (t: number, w: number) => ({ x: a.x + (b.x - a.x) * t + (na.x + (nb.x - na.x) * t) * w, z: a.z + (b.z - a.z) * t + (na.z + (nb.z - na.z) * t) * w })
+          const mid = at((f + g) / 2, off)
+          // Leave gaps where another road or a path joins.
+          const beside = at((f + g) / 2, off * 1.75)
+          const joined = off !== 0 && terrain.inBounds(Math.floor(beside.x), Math.floor(beside.z)) && isPaved(terrain.tileSurface(Math.floor(beside.x), Math.floor(beside.z)))
+          if (!isRoad(mid.x, mid.z) || joined) continue
+          const w = off ? 0.03 : 0.04
+          const [p, q, r, s] = [at(f, off - w), at(f, off + w), at(g, off - w), at(g, off + w)]
+          for (const v of [p, q, r, r, q, s]) pos.push(v.x, height(v.x, v.z), v.z)
+        }
+      }
+      run += length
+    }
+    this.lines.geometry.dispose()
+    this.lines.geometry = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
+    this.lines.geometry.setAttribute('normal', new THREE.Float32BufferAttribute(pos.map((_, i) => (i % 3 === 1 ? 1 : 0)), 3))
+    this.lines.visible = pos.length > 0
   }
 
   /** Copy changed simulation data to the GPU. */

@@ -153,6 +153,7 @@ function NewResort({ engine, first, onBack, onClose }: { engine: GameEngine; fir
                 <span className="font-semibold">{TERRAINS[k].name}</span>
                 <span className="text-sm leading-snug">{TERRAINS[k].about}</span>
                 <span className="text-sm leading-snug font-medium">{TERRAINS[k].edge}</span>
+                <span className="text-sm leading-snug">{k === 'islands' ? 'Guests come by air and by ferry' : 'Guests come by road, by air and by ferry'}</span>
               </span>
             </label>
           ))}

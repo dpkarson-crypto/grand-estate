@@ -2,7 +2,7 @@
 
 export type SoundName =
   | 'coin' | 'thud' | 'knock' | 'pop' | 'happy' | 'buzz' | 'whoosh' | 'strike' | 'putt' | 'cup' | 'splash'
-  | 'horn' | 'flap' | 'thwack' | 'bounce' | 'glass' | 'net' | 'whistle' | 'applause' | 'clack' | 'rifle' | 'shotgun' | 'shatter' | 'fanfare' | 'gate' | 'thunder'
+  | 'horn' | 'plane' | 'flap' | 'thwack' | 'bounce' | 'glass' | 'net' | 'whistle' | 'applause' | 'clack' | 'rifle' | 'shotgun' | 'shatter' | 'fanfare' | 'gate' | 'thunder'
 
 export interface Ambience {
   /** Each 0 to 1. */
@@ -265,6 +265,10 @@ export class SoundManager {
         break
       case 'horn':
         for (const f of [147, 185, 220]) this.tone(f, f, 0, 1.5, 0.11 * v, 'sawtooth', 0.09)
+        break
+      case 'plane':
+        for (const f of [92, 95]) this.tone(f * 1.25, f * 0.8, 0, 3.4, 0.07 * v, 'sawtooth', 1.2)
+        this.hiss('lowpass', 700, 240, 0, 3.2, 0.2 * v, 0.5, 1.2)
         break
       case 'flap':
         ;[0, 0.07, 0.15].forEach((t) => this.hiss('bandpass', 700, 260, t, 0.09, 0.3 * v, 0.9))

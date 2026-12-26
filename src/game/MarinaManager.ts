@@ -435,11 +435,16 @@ export class MarinaManager {
 
   /** Dijkstra over navigable tiles, keeping clear of the shallows where there is room. */
   private findRoute(slip: PlacedObject, draft: number): Tile[] | null {
+    return this.routeFrom(this.course.centerOf(slip), draft, slip.id)
+  }
+
+  /** The way out to sea from any point on the water. A vessel may cross its own berth, but not what stands on `solid` ground. */
+  routeFrom(c: { x: number; z: number }, draft: number, ownId: number, solid?: (x: number, z: number) => boolean): Tile[] | null {
     const size = GRID * GRID
     const distance = new Float32Array(size).fill(Infinity)
     const from = new Int32Array(size).fill(-1)
     const heap = new Heap()
-    const c = this.course.centerOf(slip)
+    const open = (x: number, z: number) => this.navigable(x, z, draft, ownId) && !solid?.(x, z)
     const start = Math.floor(c.z) * GRID + Math.floor(c.x)
     distance[start] = 0
     heap.push(0, start)
@@ -457,8 +462,8 @@ export class MarinaManager {
       for (const [dx, dz] of NEIGHBOURS) {
         const nx = x + dx
         const nz = z + dz
-        if (!this.navigable(nx, nz, draft, slip.id)) continue
-        const crowded = NEIGHBOURS.some(([ox, oz]) => this.terrain.inBounds(nx + ox, nz + oz) && !this.navigable(nx + ox, nz + oz, draft, slip.id))
+        if (!open(nx, nz)) continue
+        const crowded = NEIGHBOURS.some(([ox, oz]) => this.terrain.inBounds(nx + ox, nz + oz) && !open(nx + ox, nz + oz))
         const next = Math.fround(d + (crowded ? 3 : 1))
         const n = nz * GRID + nx
         if (next < distance[n]) {

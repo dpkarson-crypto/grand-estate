@@ -80,7 +80,7 @@ const CORE_ITEMS: Record<Category, Item[]> = {
   ],
   streets: [
     CONNECT, ...[Surface.Road, Surface.Sidewalk, Surface.BikeLane, Surface.Path, Surface.CartPath].map(paint), place('gate', DoorOpen),
-    ...(['parkbays', 'parklot', 'parkgarage', 'valetstand', 'bikehire'] as const).map((t) => place(t, ICONS[t])), place('bench', Armchair), place('lantern', LampFloor), BULLDOZE,
+    ...(['parkbays', 'parklot', 'parkgarage', 'valetstand', 'bikehire', 'airport', 'ferryport'] as const).map((t) => place(t, ICONS[t])), place('bench', Armchair), place('lantern', LampFloor), BULLDOZE,
   ],
   golf: [place('tee', RectangleHorizontal), place('pin', Flag), BULLDOZE],
   resort: [

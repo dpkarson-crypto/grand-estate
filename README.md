@@ -35,6 +35,8 @@ Buildings, slips and docks wait for you to press **Build**. Until then you can m
 
 **Vehicles** use Estate Roads. Guests drive in from an Entrance Gate on the road, or from the edge of the map if the road runs that far, and are dropped at the Clubhouse or a hotel. Once three places share a road, a shuttle links them and picks up guests who have a long walk. Longer roads get up to three, at $120 a day each. The Office, under Money, turns them on and off. There are no traffic queues to manage. Cars set off spaced apart, and other new guests walk in. If a door is taken, guests step out just short of it. A vehicle that still gets stuck fades from view and finishes its trip.
 
+**The way in.** Every new resort comes with an airport and a ferry dock, and all but the Island Chain with a main road from the edge of the map to the clearing in the middle. They cost nothing to keep, and pay nothing back if you pull them down. Cars, planes (up to 9 guests) and ferries (up to 14) share the arrivals, and guests go home the way they came. Travellers pay $18 to fly and $8 to sail. More airports ($120,000) are under Resort and more ferry docks ($45,000) under Marina, and both are under Streets. A ferry dock stands against the end of a pier and needs medium water all the way out to sea. Resorts saved before this keep their land as it was, and can build both.
+
 **Streets.** Auto-Connect can also lay a road with sidewalks, or with bike lanes as well, and adds them to roads that are already there. Crossings appear where sidewalks face each other over a road, and vehicles stop for people on them. Guests walk on sidewalks, stroll, jog, chat and sit on benches. They cycle, keeping a gap, along stretches of bike lane of at least six tiles, at about twice walking speed. Without a sidewalk they walk at the edge of the road.
 
 **Parking.** Roadside Parking (6 cars), a Parking Lot (14) and a Parking Garage (40) charge each car and need an Estate Road at the entrance. A car waits until the guests who came in it leave. Dear parking costs goodwill, and drivers go elsewhere if they can. With a Valet Stand, guests step out at the door and the car is parked for them. It is brought back when the whole party is on its way out. Anyone who leaves before the rest of their party does not wait for it.
@@ -66,7 +68,7 @@ With no tool in hand, click a building or slip to see how it earns.
 
 ## Departments and levels
 
-The estate has seven departments: golf, resort, marina, racket, beach, hunting and farm. The catalogue holds 219 building types on top of the original set, and every department has five sides.
+The estate has seven departments: golf, resort, marina, racket, beach, hunting and farm. The catalogue holds 221 building types on top of the original set, and every department has five sides.
 
 | Side | Hunting, as an example |
 | --- | --- |
@@ -158,6 +160,8 @@ People, trees, water and materials are drawn with photo textures and real daylig
 | `types.ts` | Shared types and tuning tables for surfaces, objects and clubs |
 | `TerrainManager.ts` | Heightmap, sculpting, slope limit and painted surfaces |
 | `PathPlanner.ts` | Auto-Connect: which paths to propose, and laying them |
+| `Arrivals.ts` | Lays the main road, airport and ferry dock of a new resort |
+| `Transport.ts`, `CraftRenderer.ts` | Planes and ferries, and how they are drawn |
 | `Traffic.ts`, `VehicleRenderer.ts` | Guest cars and shuttles, and how they are drawn |
 | `Streets.ts`, `Parking.ts` | Crossings and cycling, and the way in and out of each parking bay |
 | `Scatter.ts` | What to plant over an area, and how densely |

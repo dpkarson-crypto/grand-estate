@@ -835,15 +835,26 @@ export class AgentManager {
 
   /** Yachting guests step ashore from a boat that has just tied up. */
   disembark(slip: PlacedObject, party: number): void {
+    const c = this.pierBeside(slip)
+    if (!c) return
+    for (let i = 0; i < party && this.guests.length < this.limit; i++) this.admit('yachter', c.x, c.z, slip.id)
+  }
+
+  /** A guest steps off a plane or a ferry. They go home the same way. */
+  stepAshore(kind: Archetype, port: PlacedObject): Guest | null {
+    if (this.guests.length >= this.limit) return null
+    const at = port.type === 'airport' ? toWorld(port, (this.random() - 0.5) * 2.4, OBJECT_DEFS.airport.size[1] / 2 + 0.4) : this.pierBeside(port)
+    return at && this.admit(kind, at.x, at.z, port.id)
+  }
+
+  private pierBeside(slip: PlacedObject): { x: number; z: number } | null {
     const middle = this.course.centerOf(slip)
     const r = this.course.rectOf(slip)
     // They step onto the pier beside the boat, not into the water under it.
     const [pier] = [...tilesIn({ x: r.x - 1, z: r.z - 1, w: r.w + 2, d: r.d + 2 })]
       .filter((t) => this.finder.isOpen(t.x, t.z))
       .sort((a, b) => Math.hypot(a.x + 0.5 - middle.x, a.z + 0.5 - middle.z) - Math.hypot(b.x + 0.5 - middle.x, b.z + 0.5 - middle.z))
-    if (!pier) return
-    const c = { x: pier.x + 0.5, z: pier.z + 0.5 }
-    for (let i = 0; i < party && this.guests.length < this.limit; i++) this.admit('yachter', c.x, c.z, slip.id)
+    return pier ? { x: pier.x + 0.5, z: pier.z + 0.5 } : null
   }
 
   private admit(kind: Archetype, x: number, z: number, slipId: number): Guest {
@@ -1679,7 +1690,7 @@ export class AgentManager {
     const stand = slip ? undefined : this.course.objects.get(g.valetId ?? -1)
     if (stand && !this.collect(g, this.course.rectOf(stand), dt)) return
     const exit = slip ?? stand ?? this.course.objects.get(g.lotId ?? -1) ?? this.entrance()
-    if (exit && !stand && this.walk(g, this.course.rectOf(exit), dt) === 'walking') return
+    if (exit && !stand && this.walk(g, doorOf(exit, this.course), dt) === 'walking') return
     const room = this.stats.get(g.roomId)
     if (room) {
       room.inUse = Math.max(0, room.inUse - 1)
@@ -1728,4 +1739,12 @@ export class AgentManager {
     if (s) s.inUse = Math.max(0, s.inUse - 1)
     Object.assign(g, { targetId: -1, visible: true, shownX: g.x, shownZ: g.z, activity: 'idle', pose: 'stand', prop: null, seat: -1, guided: false, jog: false, cycles: true, benchId: undefined, timer: 0.4 + this.random() })
   }
+}
+
+/** Where people go in. An airport is long, and only its terminal has doors. */
+function doorOf(o: PlacedObject, course: CourseManager): TileRect {
+  if (o.type !== 'airport') return course.rectOf(o)
+  const [a, b] = [toWorld(o, -1.5, 4.5), toWorld(o, 1.5, 4.5)]
+  const [x, z] = [Math.floor(Math.min(a.x, b.x)), Math.floor(Math.min(a.z, b.z))]
+  return { x, z, w: Math.floor(Math.max(a.x, b.x)) - x + 1, d: Math.floor(Math.max(a.z, b.z)) - z + 1 }
 }

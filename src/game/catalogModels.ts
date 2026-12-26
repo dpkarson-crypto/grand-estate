@@ -1060,6 +1060,114 @@ export const CATALOG_MODELS: Record<CatalogType, Build> = {
     block(p, 0.16, 0.04, 0.05, '#2f6fd0', 0.95, 0.46, 0.7)
     bush(p, -1.2, 0.75, 0.13)
   },
+  airport: (p) => {
+    // The runway lies along the north side, the apron in the middle and the terminal to the south. Transport.ts holds the way planes take.
+    plot(p, 30, 10, LAWN)
+    const tar = (x: number, z: number, w: number, d: number, y = 0.06) => block(p, w, 0.012, d, '#4b4e53', x, y, z)
+    const paint = (x: number, z: number, w: number, d: number, color = '#eceae2') => block(p, w, 0.008, d, color, x, 0.071, z)
+    tar(0, -3.2, 29.8, 3)
+    tar(0, 0.2, 27.2, 3.9)
+    tar(0, 3.95, 9.4, 1.9)
+    for (const s of [-1, 1]) {
+      paint(0, -3.2 + s * 1.36, 29.4, 0.05)
+      for (let i = 0; i < 8; i++) paint(s * 13.9, -4.35 + i * 0.33, 1.3, 0.16)
+      paint(s * 10.6, -3.2, 1.2, 0.5)
+      // Where planes hold before the runway.
+      paint(s * 12.4, -1.55, 1.7, 0.04, '#e3b52c')
+      paint(s * 12.8, -1.1, 0.05, 1.3, '#e3b52c')
+    }
+    for (let x = -8.6; x <= 8.7; x += 1.72) paint(x, -3.2, 0.95, 0.07)
+    paint(0, 0, 25.6, 0.05, '#e3b52c')
+    paint(1.5, 0.3, 0.05, 0.6, '#e3b52c')
+    // Lights along the runway.
+    for (let x = -14.4; x <= 14.5; x += 1.8) for (const z of [-4.82, -1.6]) drum(p, 0.03, 0.07, LAMP, x, 0.09, z, 0.03, 6)
+
+    // The terminal: a glass hall under a wide roof, with the control tower beside it.
+    const st: Style = { ...resort, wall: '#eef0ec', roof: '#5f6b70', accent: '#1f6b4a' }
+    wing(p, st, { w: 6.2, d: 1.5, z: 3.25, roof: 'none', shopfront: true, every: 1.2 })
+    for (let i = 0; i < 9; i++) glass(p, -2.7 + i * 0.675, 0.42, 2.48, 0.56, 0.46, 2)
+    block(p, 7, 0.09, 2.15, '#5f6b70', 0, 0.83, 3.3)
+    block(p, 7.06, 0.05, 2.2, WHITE, 0, 0.77, 3.3)
+    block(p, 2.6, 0.24, 1.3, '#eef0ec', 0, 0.98, 3.2)
+    for (let i = 0; i < 4; i++) for (const [z, turn] of [[3.86, 0], [2.54, 2]] as const) glass(p, -0.95 + i * 0.63, 0.98, z, 0.52, 0.15, turn)
+    block(p, 2.8, 0.06, 1.5, '#5f6b70', 0, 1.13, 3.2)
+    for (const x of [-3.2, -1.6, 1.6, 3.2]) drum(p, 0.035, 0.72, WHITE, x, 0.41, 4.26, 0.035, 8)
+    sign(p, 0, 0.93, 4.36, 1.5, '#1f6b4a')
+    drum(p, 0.34, 1.5, '#eef0ec', 4.3, 0.8, 3.2, 0.28, 16)
+    drum(p, 0.42, 0.06, '#5f6b70', 4.3, 1.55, 3.2, 0.5, 16)
+    drum(p, 0.45, 0.32, GLASS, 4.3, 1.74, 3.2, 0.52, 10)
+    drum(p, 0.56, 0.06, '#1f6b4a', 4.3, 1.93, 3.2, 0.5, 16)
+    drum(p, 0.012, 0.6, STEEL, 4.3, 2.25, 3.2, 0.012, 6)
+    drum(p, 0.03, 0.05, '#d32a20', 4.3, 2.56, 3.2, 0.03, 8)
+
+    // Hangars, with their doors open to the apron.
+    for (const [x, w] of [[-10.9, 4.2], [-6.5, 3]] as const) {
+      tar(x, 2.4, w, 1)
+      const shell = new THREE.CylinderGeometry(w / 2, w / 2, 2.1, 28, 1, false, -Math.PI / 2, Math.PI)
+      p.push(part(shell.rotateX(-Math.PI / 2).scale(1, 0.62, 1), '#c3cacc', { at: [x, 0.06, 3.7] }))
+      block(p, w * 0.7, w * 0.21, 0.04, '#23282c', x, 0.06 + w * 0.105, 2.64)
+      for (const s of [-1, 1]) block(p, w * 0.17, w * 0.2, 0.05, '#1f6b4a', x + s * w * 0.36, 0.06 + w * 0.1, 2.62)
+    }
+    // Fuel, a baggage train and the windsock.
+    for (const x of [8.3, 9.4]) {
+      drum(p, 0.42, 0.62, WHITE, x, 0.37, 3.6, 0.42, 20)
+      drum(p, 0.42, 0.07, '#c9301f', x, 0.5, 3.6, 0.425, 20)
+      drum(p, 0.42, 0.08, '#dfe3e3', x, 0.72, 3.6, 0.2, 20)
+    }
+    fence(p, 8.85, 3.6, 2.5, 1.4, 0.24, STEEL)
+    vehicle(p, 6.7, 3.1, '#d9a92c', { length: 1, h: 0.34 })
+    for (let i = 0; i < 3; i++) {
+      block(p, 0.36, 0.05, 0.26, '#3b5f8a', -2.4 - i * 0.44, 0.15, 1.7)
+      block(p, 0.24, 0.13, 0.18, ['#7a3b2a', '#33443a', '#26292d'][i], -2.4 - i * 0.44, 0.24, 1.7)
+    }
+    block(p, 0.4, 0.2, 0.24, '#d9a92c', -1.9, 0.2, 1.7)
+    drum(p, 0.025, 1.1, WHITE, 13.4, 0.6, 3.6, 0.02, 8)
+    for (let i = 0; i < 4; i++) p.push(part(new THREE.CylinderGeometry(0.1 - i * 0.015, 0.115 - i * 0.015, 0.17, 12), i % 2 ? WHITE : '#e8652a', { at: [13.4 + 0.1 + i * 0.165, 1.1 - i * 0.03, 3.6], turn: [0, 0, -Math.PI / 2 - 0.18] }))
+    for (const x of [-4.2, 5.4]) hedgerow(p, x, 4.72, 1.2)
+    for (const x of [11.2, 12.2, -13.6]) tree(p, x, 3.7, 0.8)
+    for (const x of [-4.4, 4.7]) lamp(p, x, 4.5, 0.7)
+  },
+  ferryport: (p) => {
+    // Deck on the left, with the pier to the south of it. The ferry lies in the open water on the right. The water is at y = 0.
+    const y = 0.35
+    for (const x of [-2.32, -1.5, -0.68]) for (let z = -3.7; z <= 3.8; z += 1.5) drum(p, 0.06, 2, '#6b4a2e', x, -0.7, z, 0.06, 8)
+    block(p, 2, 0.1, 8, DECK, -1.5, y - 0.05, 0)
+    for (let z = -3.9; z < 4; z += 0.2) block(p, 1.98, 0.006, 0.012, '#7d5a38', -1.5, y + 0.001, z)
+    block(p, 0.07, 0.16, 8, '#5a3d25', -0.52, y - 0.08, 0)
+    // The waiting room.
+    const st: Style = { ...marina, wall: '#f4f2ea', roof: '#2a5f7f', accent: '#1f6b4a', kind: 'hip' }
+    wing(p, st, { w: 1.2, d: 2.6, x: -1.75, z: -0.2, y, every: 1.7, roof: 'hip', door: false })
+    block(p, 0.05, 0.46, 0.34, '#1f6b4a', -1.13, y + 0.28, 0.5)
+    awning(p, -1.02, y + 0.62, -0.2, 0.2, '#1f6b4a')
+    sign(p, -1.75, y + 0.62, 1.14, 0.9, '#1c3a5c')
+    clock(p, -1.75, y + 1.02, 1.14, 0.1)
+    // Two gangways out to where the ferry lies.
+    for (const z of [-1.6, 1.4]) {
+      block(p, 0.62, 0.035, 0.46, STEEL, -0.32, y + 0.03, z)
+      for (const s of [-1, 1]) {
+        block(p, 0.62, 0.02, 0.02, WHITE, -0.32, y + 0.26, z + s * 0.22)
+        for (const x of [-0.6, -0.04]) block(p, 0.02, 0.24, 0.02, WHITE, x, y + 0.14, z + s * 0.22)
+      }
+    }
+    // Rails, bollards, fenders, lamps and benches.
+    for (let z = -3.8; z <= 3.9; z += 0.7) block(p, 0.03, 0.26, 0.03, WHITE, -2.44, y + 0.13, z)
+    block(p, 0.03, 0.03, 7.8, WHITE, -2.44, y + 0.26, 0)
+    for (const z of [-3.4, -0.1, 3]) {
+      drum(p, 0.06, 0.16, '#26292d', -0.7, y + 0.08, z, 0.075, 10)
+      p.push(part(cylinder(0.09, 0.09, 0.32, 12), '#1b1d20', { at: [-0.44, 0.12, z + 0.4] }))
+    }
+    for (const z of [-3.6, 1.9, 3.6]) {
+      drum(p, 0.02, 0.7, STEEL, -2.2, y + 0.35, z, 0.016, 8)
+      drum(p, 0.06, 0.1, LAMP, -2.2, y + 0.75, z, 0.06, 10)
+    }
+    for (const z of [2.2, 2.9]) bench(p, -1.4, z, 0.6, y)
+    ring(p, 0.11, 0.028, '#d8463c', -1.12, y + 0.34, -1, [0, Math.PI / 2, 0])
+    // Dolphins mark the way in.
+    for (const z of [-3.8, 3.8]) {
+      for (const [dx, dz] of [[0, 0], [0.16, 0.05], [0.06, 0.16]]) drum(p, 0.06, 2, '#6b4a2e', 2.25 + dx * 0.6, -0.35, z + dz * 0.6, 0.06, 8)
+      drum(p, 0.13, 0.08, WHITE, 2.29, 0.68, z + 0.03, 0.13, 12)
+    }
+  },
   firestation: (p) => {
     house(p, { ...resort, wall: '#a5402f', roof: '#4a4f57' }, 3, 2, 1, { front: 0.25, n: 1, roof: 'flat', door: false, sides: 'nw' })
     for (const x of [-0.75, 0.25]) {

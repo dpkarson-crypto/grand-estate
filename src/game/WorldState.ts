@@ -2,7 +2,7 @@ import { AUDIENCES, newClub } from './Club'
 import type { Budget, ClubState } from './Club'
 import { CourseManager, sizeOf } from './CourseManager'
 import { CATEGORIES, HISTORY_DAYS, SHELF_SIZE, TIERS, emptyDay, newEconomy } from './EconomyManager'
-import type { DayRecord, EconomyManager, EconomyState } from './EconomyManager'
+import type { DayRecord, EconomyManager, EconomyState, Given } from './EconomyManager'
 import { parseEvents } from './EventManager'
 import { MAX_LOAN, MAX_PRICE, MIN_PRICE, PARTIES, PERFECT, TEAM, WORN_OUT } from './GameBalanceConfig'
 import type { MarinaManager } from './MarinaManager'
@@ -415,6 +415,15 @@ function enlarge(small: Pick<WorldState, 'heights' | 'surfaces'>, grid: number, 
   return { heights: terrain.heights, surfaces: terrain.surfaces, trees }
 }
 
+/** Resorts from before roads came with the land have none. */
+function parseGiven(v: unknown): Given {
+  if (!isRecord(v)) return { ids: [], road: [], tiles: 0, upkeep: 0 }
+  const numbers = (list: unknown, most: number) => listOf(list, (n): n is number => typeof n === 'number' && Number.isFinite(n)).slice(0, most)
+  const road = numbers(v.road, 4000).map((n) => Math.min(GRID, Math.max(0, n)))
+  const count = (n: unknown) => (typeof n === 'number' && n > 0 ? Math.min(GRID * GRID, n) : 0)
+  return { ids: numbers(v.ids, 10), road: road.slice(0, road.length - (road.length % 2)), tiles: Math.round(count(v.tiles)), upkeep: count(v.upkeep) }
+}
+
 function parseEconomy(v: unknown): EconomyState {
   if (!isRecord(v)) throw damaged()
   const money = (n: unknown): number => {
@@ -479,6 +488,7 @@ function parseEconomy(v: unknown): EconomyState {
     party: parseParty(v.party),
     bestStars: number(v.bestStars, 0, 5, 0),
     shuttles: v.shuttles !== false,
+    given: parseGiven(v.given),
   }
 }
 
